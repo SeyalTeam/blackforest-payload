@@ -307,9 +307,14 @@ const ProductTimeReport: React.FC = () => {
   const [viewMode, setViewMode] = useState<'list' | 'grid' | 'combine'>('list')
   const [cardStageFilters, setCardStageFilters] = useState<Record<string, StageKey | null>>({})
   const [selectedTableFilterKey, setSelectedTableFilterKey] = useState<string | null>(null)
+  const [selectedProductFilterKey, setSelectedProductFilterKey] = useState<string | null>(null)
   const [currentUser, setCurrentUser] = useState<{ id: string; name: string; role: string } | null>(null)
   const [selectedCardItems, setSelectedCardItems] = useState<Record<string, string[]>>({})
   const [updatingCardKey, setUpdatingCardKey] = useState<string | null>(null)
+  const [openCallMenuKey, setOpenCallMenuKey] = useState<string | null>(null)
+  const [callStatusByKey, setCallStatusByKey] = useState<
+    Record<string, { role: StageKey; state: 'calling' | 'called' | 'failed' }>
+  >({})
   const [activeStageFilter, setActiveStageFilter] = useState<StageKey | null>(null)
   const [selectedBranch, setSelectedBranch] = useState<string>('')
   const [selectedKitchen, setSelectedKitchen] = useState<string>('')
@@ -1363,7 +1368,7 @@ const ProductTimeReport: React.FC = () => {
         : rawTable
       const cleanSection = rawSection.toLowerCase() === 'shared tables' ? '' : rawSection
       const label = cleanTable
-        ? `Table ${cleanSection ? `${cleanSection} ${cleanTable}` : cleanTable}`
+        ? `${cleanSection ? `${cleanSection} ${cleanTable}` : cleanTable}`
         : rawSection || (stationType === 'counter' ? 'Counter' : `#${entry.billNumber}`)
 
       const rawKot = (entry.kotNumber || '').trim()
@@ -1531,6 +1536,7 @@ const ProductTimeReport: React.FC = () => {
     >()
 
     tableRows.forEach((entry, idx) => {
+      if (getItemStage(entry, stationType) === 'completed') return
       const groupKey = entry.productId || entry.productName || `prod-${idx}`
       const qty = typeof entry.quantity === 'number' && Number.isFinite(entry.quantity) && entry.quantity > 0 ? entry.quantity : 1
       const billKey = entry.billingId || entry.billNumber || `bill-${idx}`
@@ -1554,7 +1560,70 @@ const ProductTimeReport: React.FC = () => {
     })
 
     return Array.from(groupsMap.values()).sort((a, b) => b.totalQuantity - a.totalQuantity)
-  }, [tableRows])
+  }, [tableRows, stationType])
+
+  const combinePriorityButtons = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      {
+        key: string
+        label: string
+        totalQuantity: number
+        hasExceeded: boolean
+        isFinished: boolean
+      }
+    >()
+
+    displayDetails.forEach((entry, idx) => {
+      if (getItemStage(entry, stationType) === 'completed') return
+      const key = entry.productId || entry.productName || `prod-${idx}`
+      const qty = typeof entry.quantity === 'number' && Number.isFinite(entry.quantity) && entry.quantity > 0 ? entry.quantity : 1
+      const billDone = ['completed', 'settled', 'settlement', 'cancelled'].includes(
+        String(entry.billStatus || '').toLowerCase(),
+      )
+      const itemDone =
+        billDone ||
+        isTimestampPresent(entry.deliveredAt) ||
+        entry.waiterDeliverTime != null ||
+        String(entry.itemStatus || '').toLowerCase() === 'delivered'
+      const itemExceeded =
+        entry.status === 'exceeded' ||
+        entry.chefStatus === 'exceeded' ||
+        entry.supervisorStatus === 'exceeded' ||
+        entry.waiterStatus === 'exceeded'
+
+      const existing = groupsMap.get(key)
+      if (!existing) {
+        groupsMap.set(key, {
+          key,
+          label: entry.productName || '--',
+          totalQuantity: qty,
+          hasExceeded: itemExceeded,
+          isFinished: itemDone,
+        })
+      } else {
+        existing.totalQuantity += qty
+        if (itemExceeded) existing.hasExceeded = true
+        if (!itemDone) existing.isFinished = false
+      }
+    })
+
+    return Array.from(groupsMap.values()).sort((a, b) => b.totalQuantity - a.totalQuantity)
+  }, [displayDetails, stationType])
+
+  useEffect(() => {
+    if (
+      selectedProductFilterKey &&
+      !combinePriorityButtons.some((btn) => btn.key === selectedProductFilterKey)
+    ) {
+      setSelectedProductFilterKey(null)
+    }
+  }, [selectedProductFilterKey, combinePriorityButtons])
+
+  const filteredProductWiseGroups = useMemo(() => {
+    if (!selectedProductFilterKey) return productWiseGroups
+    return productWiseGroups.filter((g) => g.key === selectedProductFilterKey)
+  }, [productWiseGroups, selectedProductFilterKey])
 
   const topCategoryRows = useMemo(() => {
     const categoryCountMap = new Map<
@@ -1896,10 +1965,71 @@ const ProductTimeReport: React.FC = () => {
     }
   }
 
+  const handleCallRoleForCard = async (
+    cardKey: string,
+    role: StageKey,
+    group: {
+      billingId: string
+      tableNumber: string
+      section: string
+    },
+  ) => {
+    setOpenCallMenuKey(null)
+    setCallStatusByKey((prev) => ({
+      ...prev,
+      [cardKey]: { role, state: 'calling' },
+    }))
+    try {
+      const payload: Record<string, unknown> = {
+        targetRole: role,
+        source: 'admin_dashboard',
+      }
+      if (selectedBranch && selectedBranch !== 'all') {
+        payload.branchId = selectedBranch
+      }
+      if (group.billingId) {
+        payload.billId = group.billingId
+      }
+      if (group.section) {
+        payload.section = group.section
+      }
+      if (group.tableNumber) {
+        payload.tableNumber = group.tableNumber
+      }
+
+      const res = await fetch('/api/call-waiter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      if (!res.ok) {
+        throw new Error(`Call failed (HTTP ${res.status})`)
+      }
+      setCallStatusByKey((prev) => ({
+        ...prev,
+        [cardKey]: { role, state: 'called' },
+      }))
+    } catch {
+      setCallStatusByKey((prev) => ({
+        ...prev,
+        [cardKey]: { role, state: 'failed' },
+      }))
+    } finally {
+      setTimeout(() => {
+        setCallStatusByKey((prev) => {
+          const next = { ...prev }
+          delete next[cardKey]
+          return next
+        })
+      }, 2500)
+    }
+  }
+
   const handleClearAllFilters = () => {
     setIsLive(false)
     setActiveStageFilter(null)
     setSelectedTableFilterKey(null)
+    setSelectedProductFilterKey(null)
     setStationType('kitchen')
     setSelectedBranch('')
     setSelectedKitchen('')
@@ -2204,42 +2334,203 @@ const ProductTimeReport: React.FC = () => {
         )}
       </div>
 
-      {tablePriorityButtons.length > 0 && (
+      {viewMode === 'combine' && combinePriorityButtons.length > 0 && (
+        <div className="pt-table-priority-bar" role="group" aria-label="Filter by product priority">
+          <button
+            type="button"
+            className={`pt-table-priority-btn pt-table-all-btn ${selectedProductFilterKey === null ? 'is-active' : ''}`}
+            onClick={() => setSelectedProductFilterKey(null)}
+            aria-pressed={selectedProductFilterKey === null}
+          >
+            <span>All Products</span>
+            <span className="pt-table-priority-count">{combinePriorityButtons.length}</span>
+          </button>
+
+          <div className="pt-table-priority-marquee-viewport">
+            <div
+              className={`pt-table-priority-marquee-track ${
+                combinePriorityButtons.length > 5 ? 'is-marquee' : ''
+              }`}
+              style={
+                combinePriorityButtons.length > 5
+                  ? { animationDuration: `${Math.max(90, combinePriorityButtons.length * 10)}s` }
+                  : undefined
+              }
+            >
+              {combinePriorityButtons.map((btn) => {
+                const isSelected = selectedProductFilterKey === btn.key
+                const toneClass = btn.hasExceeded
+                  ? 'is-exceeded'
+                  : btn.isFinished
+                    ? 'is-done'
+                    : 'is-ontime'
+                return (
+                  <button
+                    key={`${btn.key}-pa`}
+                    type="button"
+                    className={`pt-table-priority-btn ${toneClass} ${isSelected ? 'is-active' : ''}`}
+                    onClick={() =>
+                      setSelectedProductFilterKey((prev) => (prev === btn.key ? null : btn.key))
+                    }
+                    aria-pressed={isSelected}
+                    title={`${btn.label} (${btn.totalQuantity})`}
+                  >
+                    <svg className="pt-table-dish-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 18h18" />
+                      <path d="M5 18a7 7 0 0 1 14 0" />
+                      <path d="M12 8V6" />
+                      <circle cx="12" cy="5" r="1" />
+                    </svg>
+                    <span className="pt-table-priority-name">{btn.label}</span>
+                    <span className="pt-table-priority-count">{btn.totalQuantity}</span>
+                  </button>
+                )
+              })}
+
+              {combinePriorityButtons.length > 5 && (
+                <>
+                  <span className="pt-table-marquee-gap" aria-hidden="true" />
+                  {combinePriorityButtons.map((btn, idx) => {
+                    const isSelected = selectedProductFilterKey === btn.key
+                    const toneClass = btn.hasExceeded
+                      ? 'is-exceeded'
+                      : btn.isFinished
+                        ? 'is-done'
+                        : 'is-ontime'
+                    return (
+                      <button
+                        key={`${btn.key}-pb`}
+                        type="button"
+                        className={`pt-table-priority-btn ${toneClass} ${isSelected ? 'is-active' : ''} ${idx === 0 ? 'is-cycle-start' : ''}`}
+                        onClick={() =>
+                          setSelectedProductFilterKey((prev) => (prev === btn.key ? null : btn.key))
+                        }
+                        aria-pressed={isSelected}
+                        title={`${btn.label} (${btn.totalQuantity})`}
+                      >
+                        <svg className="pt-table-dish-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 18h18" />
+                          <path d="M5 18a7 7 0 0 1 14 0" />
+                          <path d="M12 8V6" />
+                          <circle cx="12" cy="5" r="1" />
+                        </svg>
+                        <span className="pt-table-priority-name">{btn.label}</span>
+                        <span className="pt-table-priority-count">{btn.totalQuantity}</span>
+                      </button>
+                    )
+                  })}
+                  <span className="pt-table-marquee-gap" aria-hidden="true" />
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {viewMode !== 'combine' && tablePriorityButtons.length > 0 && (
         <div className="pt-table-priority-bar" role="group" aria-label="Filter by table priority">
           <button
             type="button"
-            className={`pt-table-priority-btn ${selectedTableFilterKey === null ? 'is-active' : ''}`}
+            className={`pt-table-priority-btn pt-table-all-btn ${selectedTableFilterKey === null ? 'is-active' : ''}`}
             onClick={() => setSelectedTableFilterKey(null)}
             aria-pressed={selectedTableFilterKey === null}
           >
             <span>All Tables</span>
             <span className="pt-table-priority-count">{tablePriorityButtons.length}</span>
           </button>
-          {tablePriorityButtons.map((btn) => {
-            const isSelected = selectedTableFilterKey === btn.key
-            return (
-              <button
-                key={btn.key}
-                type="button"
-                className={`pt-table-priority-btn ${isSelected ? 'is-active' : ''} ${btn.hasExceeded ? 'is-exceeded' : ''} ${btn.isFinished ? 'is-done' : ''}`}
-                onClick={() =>
-                  setSelectedTableFilterKey((prev) => (prev === btn.key ? null : btn.key))
-                }
-                aria-pressed={isSelected}
-                title={`${btn.label}${btn.kotShort ? ` (${btn.kotShort})` : ''}`}
-              >
-                <span className="pt-table-priority-name">
-                  {btn.label}
-                  {btn.isShared && btn.kotShort ? ` (${btn.kotShort})` : ''}
-                </span>
-                <LiveElapsedTimer
-                  orderedAt={btn.orderedAt}
-                  isFinished={btn.isFinished}
-                  fallbackMinutes={btn.maxElapsedMins}
-                />
-              </button>
-            )
-          })}
+
+          <div className="pt-table-priority-marquee-viewport">
+            <div
+              className={`pt-table-priority-marquee-track ${
+                tablePriorityButtons.length > 5 ? 'is-marquee' : ''
+              }`}
+              style={
+                tablePriorityButtons.length > 5
+                  ? { animationDuration: `${Math.max(80, tablePriorityButtons.length * 8)}s` }
+                  : undefined
+              }
+            >
+              {tablePriorityButtons.map((btn) => {
+                const isSelected = selectedTableFilterKey === btn.key
+                const toneClass = btn.hasExceeded
+                  ? 'is-exceeded'
+                  : btn.isFinished
+                    ? 'is-done'
+                    : 'is-ontime'
+                return (
+                  <button
+                    key={`${btn.key}-a`}
+                    type="button"
+                    className={`pt-table-priority-btn ${toneClass} ${isSelected ? 'is-active' : ''}`}
+                    onClick={() =>
+                      setSelectedTableFilterKey((prev) => (prev === btn.key ? null : btn.key))
+                    }
+                    aria-pressed={isSelected}
+                    title={`${btn.label}${btn.kotShort ? ` (${btn.kotShort})` : ''}`}
+                  >
+                    <svg className="pt-table-dish-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 18h18" />
+                      <path d="M5 18a7 7 0 0 1 14 0" />
+                      <path d="M12 8V6" />
+                      <circle cx="12" cy="5" r="1" />
+                    </svg>
+                    <span className="pt-table-priority-name">
+                      {btn.label}
+                      {btn.isShared && btn.kotShort ? ` (${btn.kotShort})` : ''}
+                    </span>
+                    <LiveElapsedTimer
+                      orderedAt={btn.orderedAt}
+                      isFinished={btn.isFinished}
+                      fallbackMinutes={btn.maxElapsedMins}
+                    />
+                  </button>
+                )
+              })}
+
+              {tablePriorityButtons.length > 5 && (
+                <>
+                  <span className="pt-table-marquee-gap" aria-hidden="true" />
+                  {tablePriorityButtons.map((btn, idx) => {
+                    const isSelected = selectedTableFilterKey === btn.key
+                    const toneClass = btn.hasExceeded
+                      ? 'is-exceeded'
+                      : btn.isFinished
+                        ? 'is-done'
+                        : 'is-ontime'
+                    return (
+                      <button
+                        key={`${btn.key}-b`}
+                        type="button"
+                        className={`pt-table-priority-btn ${toneClass} ${isSelected ? 'is-active' : ''} ${idx === 0 ? 'is-cycle-start' : ''}`}
+                        onClick={() =>
+                          setSelectedTableFilterKey((prev) => (prev === btn.key ? null : btn.key))
+                        }
+                        aria-pressed={isSelected}
+                        title={`${btn.label}${btn.kotShort ? ` (${btn.kotShort})` : ''}`}
+                      >
+                        <svg className="pt-table-dish-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 18h18" />
+                          <path d="M5 18a7 7 0 0 1 14 0" />
+                          <path d="M12 8V6" />
+                          <circle cx="12" cy="5" r="1" />
+                        </svg>
+                        <span className="pt-table-priority-name">
+                          {btn.label}
+                          {btn.isShared && btn.kotShort ? ` (${btn.kotShort})` : ''}
+                        </span>
+                        <LiveElapsedTimer
+                          orderedAt={btn.orderedAt}
+                          isFinished={btn.isFinished}
+                          fallbackMinutes={btn.maxElapsedMins}
+                        />
+                      </button>
+                    )
+                  })}
+                  <span className="pt-table-marquee-gap" aria-hidden="true" />
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -2578,7 +2869,6 @@ const ProductTimeReport: React.FC = () => {
                       return acc == null ? val : Math.max(acc, val)
                     }, null)
 
-                    const activeCardRole = cardStageFilters[group.key] || null
                     const roleCounts: Record<StageKey, number> = {
                       chef: 0,
                       supervisor: 0,
@@ -2590,30 +2880,34 @@ const ProductTimeReport: React.FC = () => {
                         roleCounts[st] += 1
                       }
                     })
+                    const rawActiveCardRole = cardStageFilters[group.key] || null
+                    const activeCardRole =
+                      rawActiveCardRole && roleCounts[rawActiveCardRole] > 0 ? rawActiveCardRole : null
                     const visibleCardItems = activeCardRole
                       ? group.items.filter((item) => getItemStage(item, stationType) === activeCardRole)
                       : group.items
-                    const cardRoleOptions: { key: StageKey; label: string }[] =
+                    const cardRoleOptions: { key: StageKey; label: string }[] = (
                       stationType === 'counter'
                         ? [
-                            { key: 'supervisor', label: 'SUPERVISOR' },
+                            { key: 'supervisor' as StageKey, label: 'SUPERVISOR' },
                             {
-                              key: 'waiter',
+                              key: 'waiter' as StageKey,
                               label: group.waiterName
                                 ? `WAITER - ${group.waiterName.toUpperCase()}`
                                 : 'WAITER',
                             },
                           ]
                         : [
-                            { key: 'chef', label: 'CHEF' },
-                            { key: 'supervisor', label: 'SUPERVISOR' },
+                            { key: 'chef' as StageKey, label: 'CHEF' },
+                            { key: 'supervisor' as StageKey, label: 'SUPERVISOR' },
                             {
-                              key: 'waiter',
+                              key: 'waiter' as StageKey,
                               label: group.waiterName
                                 ? `WAITER - ${group.waiterName.toUpperCase()}`
                                 : 'WAITER',
                             },
                           ]
+                    ).filter((roleOpt) => roleCounts[roleOpt.key] > 0)
 
                     const primaryTitle = shortKotLabel
                       ? `${tableDisplay || orderTypeLabel} - ${shortKotLabel}`
@@ -2630,12 +2924,8 @@ const ProductTimeReport: React.FC = () => {
                               {isSharedTable && (
                                 <span className="pt-kot-shared-pill">Shared Table</span>
                               )}
-                              <span className="pt-kot-header-dining">
-                                <span className={`pt-kot-order-type ${group.tableNumber || group.section ? 'is-dinein' : ''}`}>
-                                  {orderTypeLabel}
-                                </span>
-                                <span className="pt-kot-meta-dot">·</span>
-                                <span className="pt-kot-meta-time">{formatRailwayTime(group.orderedAt)}</span>
+                              <span className="pt-kot-start-time" title="Ordered time">
+                                {formatRailwayTime(group.orderedAt)}
                               </span>
                             </div>
                             <LiveElapsedTimer
@@ -2645,31 +2935,33 @@ const ProductTimeReport: React.FC = () => {
                             />
                           </div>
 
-                          <div className="pt-kot-card-status-row">
-                            <div className="pt-kot-role-filter-group" role="group" aria-label="Filter items by role">
-                              {cardRoleOptions.map((roleOpt) => {
-                                const isActiveRole = activeCardRole === roleOpt.key
-                                const count = roleCounts[roleOpt.key]
-                                return (
-                                  <button
-                                    key={roleOpt.key}
-                                    type="button"
-                                    className={`pt-kot-role-filter-btn role-${roleOpt.key} ${isActiveRole ? 'is-active' : ''}`}
-                                    onClick={() =>
-                                      setCardStageFilters((prev) => ({
-                                        ...prev,
-                                        [group.key]: prev[group.key] === roleOpt.key ? null : roleOpt.key,
-                                      }))
-                                    }
-                                    aria-pressed={isActiveRole}
-                                  >
-                                    <span>{roleOpt.label}</span>
-                                    {count > 0 && <span className="pt-kot-role-count">{count}</span>}
-                                  </button>
-                                )
-                              })}
+                          {cardRoleOptions.length > 0 && (
+                            <div className="pt-kot-card-status-row">
+                              <div className="pt-kot-role-filter-group" role="group" aria-label="Filter items by role">
+                                {cardRoleOptions.map((roleOpt) => {
+                                  const isActiveRole = activeCardRole === roleOpt.key
+                                  const count = roleCounts[roleOpt.key]
+                                  return (
+                                    <button
+                                      key={roleOpt.key}
+                                      type="button"
+                                      className={`pt-kot-role-filter-btn role-${roleOpt.key} ${isActiveRole ? 'is-active' : ''}`}
+                                      onClick={() =>
+                                        setCardStageFilters((prev) => ({
+                                          ...prev,
+                                          [group.key]: prev[group.key] === roleOpt.key ? null : roleOpt.key,
+                                        }))
+                                      }
+                                      aria-pressed={isActiveRole}
+                                    >
+                                      <span>{roleOpt.label}</span>
+                                      <span className="pt-kot-role-count">{count}</span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
                             </div>
-                          </div>
+                          )}
                         </div>
 
                         <div className="pt-kot-card-items">
@@ -2867,25 +3159,63 @@ const ProductTimeReport: React.FC = () => {
                             )
                           })()}
 
-                          <button
-                            type="button"
-                            className="pt-kot-secondary-btn"
-                            onClick={() => {
-                              if (!group.billingId) return
-                              setSelectedBillRow(group.primaryEntry)
-                              setIsReceiptModalOpen(true)
-                            }}
-                            disabled={!group.billingId}
-                            title="Open Receipt Details"
-                            aria-label="Open Receipt Details"
-                          >
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                              <polyline points="14 2 14 8 20 8" />
-                              <line x1="16" y1="13" x2="8" y2="13" />
-                              <line x1="16" y1="17" x2="8" y2="17" />
-                            </svg>
-                          </button>
+                          <div className="pt-kot-call-wrap">
+                            {openCallMenuKey === group.key && (
+                              <div className="pt-kot-call-menu" role="menu" aria-label="Call staff for table">
+                                <button
+                                  type="button"
+                                  className="pt-kot-call-menu-item"
+                                  role="menuitem"
+                                  onClick={() => handleCallRoleForCard(group.key, 'chef', group)}
+                                >
+                                  Call Chef
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pt-kot-call-menu-item"
+                                  role="menuitem"
+                                  onClick={() => handleCallRoleForCard(group.key, 'supervisor', group)}
+                                >
+                                  Call Supervisor
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pt-kot-call-menu-item"
+                                  role="menuitem"
+                                  onClick={() => handleCallRoleForCard(group.key, 'waiter', group)}
+                                >
+                                  {group.waiterName ? `Call Waiter (${group.waiterName})` : 'Call Waiter'}
+                                </button>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              className={`pt-kot-secondary-btn ${
+                                callStatusByKey[group.key]?.state === 'called'
+                                  ? 'is-called'
+                                  : callStatusByKey[group.key]?.state === 'failed'
+                                    ? 'is-failed'
+                                    : ''
+                              }`}
+                              onClick={() =>
+                                setOpenCallMenuKey((prev) => (prev === group.key ? null : group.key))
+                              }
+                              disabled={!group.billingId || callStatusByKey[group.key]?.state === 'calling'}
+                              title={
+                                callStatusByKey[group.key]?.state === 'called'
+                                  ? `Called ${callStatusByKey[group.key]?.role}`
+                                  : callStatusByKey[group.key]?.state === 'failed'
+                                    ? 'Call failed'
+                                    : 'Call Chef / Supervisor / Waiter'
+                              }
+                              aria-label="Call Staff"
+                              aria-expanded={openCallMenuKey === group.key}
+                            >
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="m6.2 4.8 2.1-1.3a1.2 1.2 0 0 1 1.7.5l1.6 3.1a1.2 1.2 0 0 1-.3 1.5L9.8 10a13 13 0 0 0 4.1 4.1l1.3-1.5a1.2 1.2 0 0 1 1.5-.3l3.1 1.6a1.2 1.2 0 0 1 .5 1.7l-1.3 2.1a2.4 2.4 0 0 1-2.5 1.1A15.8 15.8 0 0 1 4.9 7.3a2.4 2.4 0 0 1 1.3-2.5Z" />
+                              </svg>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )
@@ -2897,16 +3227,15 @@ const ProductTimeReport: React.FC = () => {
             <div className="pt-kot-grid-wrap">
               {loadingBillDetails && <p className="state">Loading...</p>}
               {!loadingBillDetails && billDetailsError && <p className="state error">{billDetailsError}</p>}
-              {!loadingBillDetails && !billDetailsError && productWiseGroups.length === 0 && (
+              {!loadingBillDetails && !billDetailsError && filteredProductWiseGroups.length === 0 && (
                 <p className="state">
                   {activeStageFilter ? `No products currently in ${activeStageFilter} stage.` : 'No details found.'}
                 </p>
               )}
-              {!loadingBillDetails && !billDetailsError && productWiseGroups.length > 0 && (
+              {!loadingBillDetails && !billDetailsError && filteredProductWiseGroups.length > 0 && (
                 <div className="pt-kot-grid">
-                  {productWiseGroups.map((prodGroup) => {
+                  {filteredProductWiseGroups.map((prodGroup) => {
                     const filterKey = `combine-${prodGroup.key}`
-                    const activeCardRole = cardStageFilters[filterKey] || null
                     const roleCounts: Record<StageKey, number> = {
                       chef: 0,
                       supervisor: 0,
@@ -2918,20 +3247,24 @@ const ProductTimeReport: React.FC = () => {
                         roleCounts[st] += 1
                       }
                     })
+                    const rawActiveCardRole = cardStageFilters[filterKey] || null
+                    const activeCardRole =
+                      rawActiveCardRole && roleCounts[rawActiveCardRole] > 0 ? rawActiveCardRole : null
                     const visibleItems = activeCardRole
                       ? prodGroup.items.filter((item) => getItemStage(item, stationType) === activeCardRole)
                       : prodGroup.items
-                    const cardRoleOptions: { key: StageKey; label: string }[] =
+                    const cardRoleOptions: { key: StageKey; label: string }[] = (
                       stationType === 'counter'
                         ? [
-                            { key: 'supervisor', label: 'SUPERVISOR' },
-                            { key: 'waiter', label: 'WAITER' },
+                            { key: 'supervisor' as StageKey, label: 'SUPERVISOR' },
+                            { key: 'waiter' as StageKey, label: 'WAITER' },
                           ]
                         : [
-                            { key: 'chef', label: 'CHEF' },
-                            { key: 'supervisor', label: 'SUPERVISOR' },
-                            { key: 'waiter', label: 'WAITER' },
+                            { key: 'chef' as StageKey, label: 'CHEF' },
+                            { key: 'supervisor' as StageKey, label: 'SUPERVISOR' },
+                            { key: 'waiter' as StageKey, label: 'WAITER' },
                           ]
+                    ).filter((roleOpt) => roleCounts[roleOpt.key] > 0)
                     const hasAnyExceeded = prodGroup.items.some(
                       (item) =>
                         item.status === 'exceeded' ||
@@ -2963,31 +3296,33 @@ const ProductTimeReport: React.FC = () => {
                             </div>
                           </div>
 
-                          <div className="pt-kot-card-status-row">
-                            <div className="pt-kot-role-filter-group" role="group" aria-label="Filter tables by role">
-                              {cardRoleOptions.map((roleOpt) => {
-                                const isActiveRole = activeCardRole === roleOpt.key
-                                const count = roleCounts[roleOpt.key]
-                                return (
-                                  <button
-                                    key={roleOpt.key}
-                                    type="button"
-                                    className={`pt-kot-role-filter-btn role-${roleOpt.key} ${isActiveRole ? 'is-active' : ''}`}
-                                    onClick={() =>
-                                      setCardStageFilters((prev) => ({
-                                        ...prev,
-                                        [filterKey]: prev[filterKey] === roleOpt.key ? null : roleOpt.key,
-                                      }))
-                                    }
-                                    aria-pressed={isActiveRole}
-                                  >
-                                    <span>{roleOpt.label}</span>
-                                    {count > 0 && <span className="pt-kot-role-count">{count}</span>}
-                                  </button>
-                                )
-                              })}
+                          {cardRoleOptions.length > 0 && (
+                            <div className="pt-kot-card-status-row">
+                              <div className="pt-kot-role-filter-group" role="group" aria-label="Filter tables by role">
+                                {cardRoleOptions.map((roleOpt) => {
+                                  const isActiveRole = activeCardRole === roleOpt.key
+                                  const count = roleCounts[roleOpt.key]
+                                  return (
+                                    <button
+                                      key={roleOpt.key}
+                                      type="button"
+                                      className={`pt-kot-role-filter-btn role-${roleOpt.key} ${isActiveRole ? 'is-active' : ''}`}
+                                      onClick={() =>
+                                        setCardStageFilters((prev) => ({
+                                          ...prev,
+                                          [filterKey]: prev[filterKey] === roleOpt.key ? null : roleOpt.key,
+                                        }))
+                                      }
+                                      aria-pressed={isActiveRole}
+                                    >
+                                      <span>{roleOpt.label}</span>
+                                      <span className="pt-kot-role-count">{count}</span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
                             </div>
-                          </div>
+                          )}
                         </div>
 
                         <div className="pt-kot-card-items">
