@@ -345,6 +345,17 @@ const AttendanceReport: React.FC = () => {
   const [selectedEmployee, setSelectedEmployee] = useState<string[]>(['all'])
   const [selectedStatus, setSelectedStatus] = useState<string>('all')
   const [selectedPunchType, setSelectedPunchType] = useState<string>('all')
+  const [viewMode, setViewMode] = useState<'list' | 'combined'>('list')
+  const [calendarMonth, setCalendarMonth] = useState<Date>(() => {
+    const now = new Date()
+    return new Date(now.getFullYear(), now.getMonth(), 1)
+  })
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null)
+  const [singleEmpDayFilter, setSingleEmpDayFilter] = useState<'all' | 'full-day' | 'half-day'>('all')
+  const [combinedData, setCombinedData] = useState<AttendanceReportData | null>(null)
+  const [combinedLoading, setCombinedLoading] = useState(false)
+  const combinedCacheRef = React.useRef<Record<string, AttendanceReportData>>({})
+  const lastDataCacheKeyRef = React.useRef<string>('')
   const [showExportMenu, setShowExportMenu] = useState(false)
   const [selectedItemForModal, setSelectedItemForModal] = useState<AttendanceItem | null>(null)
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
@@ -424,6 +435,56 @@ const AttendanceReport: React.FC = () => {
     return Math.round((workSeconds / 3600) * hourlyRate)
   }
 
+  const getSalaryBreakdown = (item: AttendanceItem) => {
+    const base = item.employeeSalary || 0
+    const dutyHours = item.employeeWorkingHours && item.employeeWorkingHours > 0 ? item.employeeWorkingHours : 12
+    const dutySec = dutyHours * 3600
+    const workSec = item.totalWorkSeconds || 0
+    const extraSec =
+      item.extraSeconds != null && item.extraSeconds > 0
+        ? item.extraSeconds
+        : Math.max(0, workSec - dutySec)
+
+    const totalSal = getDailySalary(item)
+    if (!base || totalSal === 0) {
+      return { baseAmount: 0, extraSec, extraAmount: 0, totalAmount: 0 }
+    }
+
+    const salaryType = item.employeeSalaryType || 'hourly'
+    if (salaryType === 'monthly' || salaryType === 'daily') {
+      return { baseAmount: totalSal, extraSec, extraAmount: 0, totalAmount: totalSal }
+    }
+
+    const hourlyRate = base / 30 / dutyHours
+    const regularSec = Math.min(workSec, dutySec)
+    const baseAmount = Math.round((regularSec / 3600) * hourlyRate)
+    const extraAmount = extraSec > 0 ? Math.round((extraSec / 3600) * hourlyRate) : 0
+    return {
+      baseAmount,
+      extraSec,
+      extraAmount,
+      totalAmount: baseAmount + extraAmount,
+    }
+  }
+
+  const filterByPunchType = useCallback((items: AttendanceItem[], punchType: string) => {
+    if (punchType === 'all') return items
+    return items.filter((item) => {
+      const inType = getPunchInType(item)
+      const outType = getPunchOutType(item)
+      const hasAutoOut = item.activities?.some((a: any) => a.punchOutType === 'auto') || outType === 'auto'
+      const hasManualOut = item.activities?.some((a: any) => a.punchOut && a.punchOutType !== 'auto') || (item.lastPunchOut && outType === 'manual')
+      const hasAutoIn = item.activities?.some((a: any) => a.punchInType === 'auto') || inType === 'auto'
+      const hasManualIn = item.activities?.some((a: any) => a.punchIn && a.punchInType !== 'auto') || (item.firstPunchIn && inType === 'manual')
+
+      if (punchType === 'manual_punch_in') return hasManualIn
+      if (punchType === 'auto_punch_in') return hasAutoIn
+      if (punchType === 'manual_punch_out') return hasManualOut
+      if (punchType === 'auto_punch_out') return hasAutoOut
+      return true
+    })
+  }, [])
+
   const { displayItems, isAggregatedView } = useMemo(() => {
     if (!data) return { displayItems: [], isAggregatedView: false }
     const startStr = startDate ? toLocalDateStr(startDate) : ''
@@ -431,24 +492,7 @@ const AttendanceReport: React.FC = () => {
     const isMulti = startStr && endStr && startStr !== endStr
     const isSingleEmployeeSelected = selectedEmployee.length === 1 && selectedEmployee[0] !== 'all'
 
-    let items = data.items
-
-    if (selectedPunchType !== 'all') {
-      items = items.filter((item) => {
-        const inType = getPunchInType(item)
-        const outType = getPunchOutType(item)
-        const hasAutoOut = item.activities?.some((a: any) => a.punchOutType === 'auto') || outType === 'auto'
-        const hasManualOut = item.activities?.some((a: any) => a.punchOut && a.punchOutType !== 'auto') || (item.lastPunchOut && outType === 'manual')
-        const hasAutoIn = item.activities?.some((a: any) => a.punchInType === 'auto') || inType === 'auto'
-        const hasManualIn = item.activities?.some((a: any) => a.punchIn && a.punchInType !== 'auto') || (item.firstPunchIn && inType === 'manual')
-
-        if (selectedPunchType === 'manual_punch_in') return hasManualIn
-        if (selectedPunchType === 'auto_punch_in') return hasAutoIn
-        if (selectedPunchType === 'manual_punch_out') return hasManualOut
-        if (selectedPunchType === 'auto_punch_out') return hasAutoOut
-        return true
-      })
-    }
+    let items = filterByPunchType(data.items, selectedPunchType)
 
     if (!isMulti || isSingleEmployeeSelected) {
       if (isSingleEmployeeSelected) {
@@ -621,6 +665,244 @@ const AttendanceReport: React.FC = () => {
     }
   }, [displayItems, isAggregatedView])
 
+  const isSingleEmployeeSelected = selectedEmployee.length === 1 && selectedEmployee[0] !== 'all'
+
+  const combinedCalendarData = useMemo(() => {
+    const year = calendarMonth.getFullYear()
+    const month = calendarMonth.getMonth()
+    const firstDayOfMonth = new Date(year, month, 1)
+    const daysInMonth = new Date(year, month + 1, 0).getDate()
+    const startDayOfWeek = firstDayOfMonth.getDay() // 0 = Sun
+
+    const calendarCells: { dateStr: string; dayNum: number | null }[] = []
+    for (let i = 0; i < startDayOfWeek; i++) {
+      calendarCells.push({ dateStr: '', dayNum: null })
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateObj = new Date(year, month, d)
+      calendarCells.push({ dateStr: toLocalDateStr(dateObj), dayNum: d })
+    }
+    while (calendarCells.length % 7 !== 0) {
+      calendarCells.push({ dateStr: '', dayNum: null })
+    }
+
+    let rawItems = combinedData?.items || []
+    rawItems = filterByPunchType(rawItems, selectedPunchType)
+
+    if (isSingleEmployeeSelected) {
+      const empId = selectedEmployee[0]
+      rawItems = rawItems.filter(
+        (item) =>
+          item.employeeObjectId === empId ||
+          item.userId === empId ||
+          item.employeeId === empId,
+      )
+    }
+
+    const itemsByDate: Record<string, AttendanceItem[]> = {}
+    const presentCountByDate: Record<string, number> = {}
+    const halfDayCountByDate: Record<string, number> = {}
+    const workSecondsByDate: Record<string, number> = {}
+
+    rawItems.forEach((item) => {
+      const ds = item.dateString
+      if (!ds) return
+      if (!itemsByDate[ds]) itemsByDate[ds] = []
+      itemsByDate[ds].push(item)
+
+      const isPresent =
+        item.dayType !== 'on_leave' &&
+        item.dayType !== 'week_off' &&
+        item.dayType !== 'holiday' &&
+        ((item.totalWorkSeconds || 0) > 0 ||
+          item.status === 'active' ||
+          item.status === 'on_break' ||
+          !!item.firstPunchIn)
+
+      if (isPresent) {
+        presentCountByDate[ds] = (presentCountByDate[ds] || 0) + 1
+      }
+      if (getDayTypeDisplay(item)?.className === 'half-day') {
+        halfDayCountByDate[ds] = (halfDayCountByDate[ds] || 0) + 1
+      }
+      workSecondsByDate[ds] = (workSecondsByDate[ds] || 0) + (item.totalWorkSeconds || 0)
+    })
+
+    const selectedDateItems = selectedCalendarDate
+      ? (itemsByDate[selectedCalendarDate] || []).filter(
+          (item) =>
+            item.dayType !== 'on_leave' &&
+            item.dayType !== 'week_off' &&
+            item.dayType !== 'holiday' &&
+            ((item.totalWorkSeconds || 0) > 0 ||
+              item.status === 'active' ||
+              item.status === 'on_break' ||
+              !!item.firstPunchIn),
+        )
+      : []
+
+    // Overall monthly combined summary per employee (when no specific date is selected)
+    const empSummaryMap: Record<
+      string,
+      {
+        id: string
+        filterId: string
+        employeeName: string
+        role: string
+        fixedSalary: number
+        daysPresent: number
+        halfDays: number
+        leaveDays: number
+        totalWorkSeconds: number
+        totalExtraSeconds: number
+        baseSalary: number
+        extraSalary: number
+        totalSalary: number
+      }
+    > = {}
+
+    const todayStr = toLocalDateStr(new Date())
+    let elapsedDaysInMonth = 0
+    for (let d = 1; d <= daysInMonth; d++) {
+      if (toLocalDateStr(new Date(year, month, d)) <= todayStr) {
+        elapsedDaysInMonth++
+      }
+    }
+
+    rawItems.forEach((item) => {
+      const isPresent =
+        item.dayType !== 'on_leave' &&
+        item.dayType !== 'week_off' &&
+        item.dayType !== 'holiday' &&
+        ((item.totalWorkSeconds || 0) > 0 ||
+          item.status === 'active' ||
+          item.status === 'on_break' ||
+          !!item.firstPunchIn)
+      if (!isPresent) return
+
+      const key = item.employeeObjectId || item.employeeId || item.userId || item.employeeName
+      const filterId = item.employeeObjectId || item.userId
+      if (!empSummaryMap[key]) {
+        empSummaryMap[key] = {
+          id: key,
+          filterId,
+          employeeName: item.employeeName,
+          role: item.employeeTeam || item.userRole || 'STAFF',
+          fixedSalary: item.employeeSalary || 0,
+          daysPresent: 0,
+          halfDays: 0,
+          leaveDays: 0,
+          totalWorkSeconds: 0,
+          totalExtraSeconds: 0,
+          baseSalary: 0,
+          extraSalary: 0,
+          totalSalary: 0,
+        }
+      }
+      if (item.employeeSalary && empSummaryMap[key].fixedSalary === 0) {
+        empSummaryMap[key].fixedSalary = item.employeeSalary
+      }
+      const bd = getSalaryBreakdown(item)
+      empSummaryMap[key].daysPresent += 1
+      if (
+        (item.status === 'closed' || !!item.lastPunchOut) &&
+        getDayTypeDisplay(item)?.className === 'half-day'
+      ) {
+        empSummaryMap[key].halfDays += 1
+      }
+      empSummaryMap[key].totalWorkSeconds += item.totalWorkSeconds || 0
+      empSummaryMap[key].totalExtraSeconds += bd.extraSec
+      empSummaryMap[key].baseSalary += bd.baseAmount
+      empSummaryMap[key].extraSalary += bd.extraAmount
+      empSummaryMap[key].totalSalary += bd.totalAmount
+    })
+
+    Object.values(empSummaryMap).forEach((emp) => {
+      emp.leaveDays = Math.max(0, elapsedDaysInMonth - emp.daysPresent)
+    })
+
+    const overallEmployeeRows = Object.values(empSummaryMap).sort(
+      (a, b) => b.totalWorkSeconds - a.totalWorkSeconds,
+    )
+
+    // Single employee monthly breakdown
+    const singleEmpMeta = isSingleEmployeeSelected
+      ? employees.find((e) => e.id === selectedEmployee[0])
+      : undefined
+    const firstEmpItem = rawItems[0]
+    const singleEmployeeName = singleEmpMeta?.name || firstEmpItem?.employeeName || 'Employee'
+    const singleEmployeeRole = singleEmpMeta?.team || firstEmpItem?.employeeTeam || firstEmpItem?.userRole || 'STAFF'
+    const singleEmployeeFixedSalary =
+      rawItems.find((r) => (r.employeeSalary || 0) > 0)?.employeeSalary || 0
+
+    const allSingleEmployeeRows = [...rawItems].sort((a, b) => a.dateString.localeCompare(b.dateString))
+    const singleEmployeeRows =
+      singleEmpDayFilter === 'all'
+        ? allSingleEmployeeRows
+        : allSingleEmployeeRows.filter(
+            (r) => getDayTypeDisplay(r)?.className === singleEmpDayFilter,
+          )
+    const singleEmployeeTotalWorkSec = allSingleEmployeeRows.reduce((sum, r) => sum + (r.totalWorkSeconds || 0), 0)
+    const singleEmployeeBaseSalary = allSingleEmployeeRows.reduce((sum, r) => sum + getSalaryBreakdown(r).baseAmount, 0)
+    const singleEmployeeBonusSalary = allSingleEmployeeRows.reduce((sum, r) => sum + getSalaryBreakdown(r).extraAmount, 0)
+    const singleEmployeeTotalSalary = singleEmployeeBaseSalary + singleEmployeeBonusSalary
+
+    const overallBaseSalary = overallEmployeeRows.reduce((sum, e) => sum + e.baseSalary, 0)
+    const overallBonusSalary = overallEmployeeRows.reduce((sum, e) => sum + e.extraSalary, 0)
+    const overallTotalSalary = overallBaseSalary + overallBonusSalary
+
+    const selectedDateBaseSalary = selectedDateItems.reduce((sum, r) => sum + getSalaryBreakdown(r).baseAmount, 0)
+    const selectedDateBonusSalary = selectedDateItems.reduce((sum, r) => sum + getSalaryBreakdown(r).extraAmount, 0)
+    const selectedDateTotalSalary = selectedDateBaseSalary + selectedDateBonusSalary
+
+    let singleEmployeeFullDays = 0
+    let singleEmployeeHalfDays = 0
+    let singleEmployeeLeaveDays = 0
+    if (isSingleEmployeeSelected) {
+      const todayStr = toLocalDateStr(new Date())
+      for (let d = 1; d <= daysInMonth; d++) {
+        const ds = toLocalDateStr(new Date(year, month, d))
+        if (ds > todayStr) continue
+        const dayList = itemsByDate[ds] || []
+        if (dayList.length === 0) {
+          singleEmployeeLeaveDays++
+        } else {
+          const dt = getDayTypeDisplay(dayList[0])
+          if (dt?.className === 'full-day') singleEmployeeFullDays++
+          else if (dt?.className === 'half-day') singleEmployeeHalfDays++
+          else if (dayList[0].dayType === 'on_leave') singleEmployeeLeaveDays++
+        }
+      }
+    }
+
+    return {
+      calendarCells,
+      itemsByDate,
+      presentCountByDate,
+      halfDayCountByDate,
+      workSecondsByDate,
+      selectedDateItems,
+      selectedDateBaseSalary,
+      selectedDateBonusSalary,
+      selectedDateTotalSalary,
+      overallEmployeeRows,
+      overallBaseSalary,
+      overallBonusSalary,
+      overallTotalSalary,
+      singleEmployeeName,
+      singleEmployeeRole,
+      singleEmployeeFixedSalary,
+      singleEmployeeRows,
+      singleEmployeeTotalWorkFormatted: singleEmployeeTotalWorkSec > 0 ? formatSeconds(singleEmployeeTotalWorkSec) : '0m',
+      singleEmployeeBaseSalary,
+      singleEmployeeBonusSalary,
+      singleEmployeeTotalSalary,
+      singleEmployeeFullDays,
+      singleEmployeeHalfDays,
+      singleEmployeeLeaveDays,
+    }
+  }, [calendarMonth, combinedData, selectedPunchType, isSingleEmployeeSelected, selectedEmployee, selectedCalendarDate, employees, filterByPunchType, singleEmpDayFilter])
+
   const roleOptions: SelectOption[] = [
     { value: 'all', label: 'All Roles' },
     { value: 'waiter', label: 'Waiter' },
@@ -743,59 +1025,68 @@ const AttendanceReport: React.FC = () => {
     fetchMetadata()
   }, [])
 
+  const runAttendanceQuery = useCallback(async (startStr: string, endStr: string) => {
+    const branchParam = selectedBranch.includes('all') ? 'all' : selectedBranch.join(',')
+    let effectiveRoles = selectedRoles
+    if (activeRoleFilter !== 'all') {
+      effectiveRoles = [activeRoleFilter]
+    }
+    const roleParam = effectiveRoles.includes('all') ? 'all' : effectiveRoles.join(',')
+    const empParam = selectedEmployee.includes('all') ? 'all' : selectedEmployee.join(',')
+
+    const res = await fetch('/api/graphql', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query: ATTENDANCE_REPORT_QUERY,
+        variables: {
+          filter: {
+            startDate: startStr,
+            endDate: endStr,
+            branch: branchParam,
+            role: roleParam,
+            employee: empParam,
+            status: selectedStatus === 'all' ? null : selectedStatus,
+          },
+        },
+      }),
+    })
+
+    if (!res.ok) {
+      throw new Error(`Failed to fetch report (HTTP ${res.status})`)
+    }
+
+    const json = (await res.json()) as AttendanceReportQueryResponse
+    if (Array.isArray(json.errors) && json.errors.length > 0) {
+      throw new Error(json.errors[0]?.message || 'Failed to fetch attendance report')
+    }
+
+    const report = json.data?.attendanceReport
+    if (!report) {
+      throw new Error('No attendance report data returned')
+    }
+    return report
+  }, [selectedBranch, selectedRoles, activeRoleFilter, selectedEmployee, selectedStatus])
+
   const fetchReport = useCallback(async () => {
     if (!startDate || !endDate) return
 
     setLoading(true)
     setError('')
 
+    const startStr = toLocalDateStr(startDate)
+    const endStr = toLocalDateStr(endDate)
+    const branchParam = selectedBranch.includes('all') ? 'all' : selectedBranch.join(',')
+    const effectiveRoles = activeRoleFilter !== 'all' ? [activeRoleFilter] : selectedRoles
+    const roleParam = effectiveRoles.includes('all') ? 'all' : effectiveRoles.join(',')
+    const empParam = selectedEmployee.includes('all') ? 'all' : selectedEmployee.join(',')
+    const filterKey = `${branchParam}_${roleParam}_${empParam}_${selectedStatus}`
+
     try {
-      const startStr = toLocalDateStr(startDate)
-      const endStr = toLocalDateStr(endDate)
-
-      const branchParam = selectedBranch.includes('all') ? 'all' : selectedBranch.join(',')
-      
-      let effectiveRoles = selectedRoles
-      if (activeRoleFilter !== 'all') {
-        effectiveRoles = [activeRoleFilter]
-      }
-      const roleParam = effectiveRoles.includes('all') ? 'all' : effectiveRoles.join(',')
-      const empParam = selectedEmployee.includes('all') ? 'all' : selectedEmployee.join(',')
-
-      const res = await fetch('/api/graphql', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          query: ATTENDANCE_REPORT_QUERY,
-          variables: {
-            filter: {
-              startDate: startStr,
-              endDate: endStr,
-              branch: branchParam,
-              role: roleParam,
-              employee: empParam,
-              status: selectedStatus === 'all' ? null : selectedStatus,
-            },
-          },
-        }),
-      })
-
-      if (!res.ok) {
-        throw new Error(`Failed to fetch report (HTTP ${res.status})`)
-      }
-
-      const json = (await res.json()) as AttendanceReportQueryResponse
-      if (Array.isArray(json.errors) && json.errors.length > 0) {
-        throw new Error(json.errors[0]?.message || 'Failed to fetch attendance report')
-      }
-
-      const report = json.data?.attendanceReport
-      if (!report) {
-        throw new Error('No attendance report data returned')
-      }
-
+      const report = await runAttendanceQuery(startStr, endStr)
+      lastDataCacheKeyRef.current = filterKey
       setData(report)
     } catch (err) {
       console.error('Attendance report error:', err)
@@ -803,11 +1094,88 @@ const AttendanceReport: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [startDate, endDate, selectedBranch, selectedRoles, activeRoleFilter, selectedEmployee, selectedStatus])
+  }, [startDate, endDate, runAttendanceQuery, selectedBranch, selectedRoles, activeRoleFilter, selectedEmployee, selectedStatus])
+
+  const fetchCombinedMonthReport = useCallback(async (forceRefresh = false) => {
+    if (viewMode !== 'combined') return
+    const year = calendarMonth.getFullYear()
+    const month = calendarMonth.getMonth()
+    const monthStart = new Date(year, month, 1)
+    const monthEnd = new Date(year, month + 1, 0)
+    const monthStartStr = toLocalDateStr(monthStart)
+    const monthEndStr = toLocalDateStr(monthEnd)
+
+    const branchParam = selectedBranch.includes('all') ? 'all' : selectedBranch.join(',')
+    const effectiveRoles = activeRoleFilter !== 'all' ? [activeRoleFilter] : selectedRoles
+    const roleParam = effectiveRoles.includes('all') ? 'all' : effectiveRoles.join(',')
+    const empParam = selectedEmployee.includes('all') ? 'all' : selectedEmployee.join(',')
+    const filterKey = `${branchParam}_${roleParam}_${empParam}_${selectedStatus}`
+    const cacheKey = `${monthStartStr}_${monthEndStr}_${filterKey}`
+
+    // 1. Reuse already-loaded `data` ONLY if it has the exact same filterKey and covers this month
+    if (!forceRefresh && data && startDate && endDate && lastDataCacheKeyRef.current === filterKey) {
+      const dataStartStr = toLocalDateStr(startDate)
+      const dataEndStr = toLocalDateStr(endDate)
+      const todayStr = toLocalDateStr(new Date())
+      const isCurrentMonth = year === new Date().getFullYear() && month === new Date().getMonth()
+      const effectiveEndNeeded = isCurrentMonth && todayStr < monthEndStr ? todayStr : monthEndStr
+
+      if (dataStartStr <= monthStartStr && dataEndStr >= effectiveEndNeeded) {
+        combinedCacheRef.current[cacheKey] = data
+        setCombinedData(data)
+        return
+      }
+    }
+
+    // 2. If `all` employees is already cached for this month+branch+role+status, reuse it instantly for single-employee drilldown
+    const allCacheKey = `${monthStartStr}_${monthEndStr}_${branchParam}_${roleParam}_all_${selectedStatus}`
+    if (!forceRefresh && empParam !== 'all' && combinedCacheRef.current[allCacheKey]) {
+      setCombinedData(combinedCacheRef.current[allCacheKey])
+      return
+    }
+
+    // 3. Reuse cached monthly data if available
+    if (!forceRefresh && combinedCacheRef.current[cacheKey]) {
+      setCombinedData(combinedCacheRef.current[cacheKey])
+      return
+    }
+
+    setCombinedLoading(true)
+    try {
+      const report = await runAttendanceQuery(monthStartStr, monthEndStr)
+      combinedCacheRef.current[cacheKey] = report
+      setCombinedData(report)
+    } catch (err) {
+      console.error('Combined attendance report error:', err)
+    } finally {
+      setCombinedLoading(false)
+    }
+  }, [viewMode, calendarMonth, runAttendanceQuery, data, startDate, endDate, selectedBranch, selectedRoles, activeRoleFilter, selectedEmployee, selectedStatus])
 
   useEffect(() => {
     fetchReport()
   }, [fetchReport])
+
+  useEffect(() => {
+    fetchCombinedMonthReport()
+  }, [fetchCombinedMonthReport])
+
+  // Sync calendar month when user picks a new startDate; auto-select date only for single-day ranges (Today/Yesterday)
+  useEffect(() => {
+    if (startDate) {
+      setCalendarMonth((prev) => {
+        if (prev.getFullYear() === startDate.getFullYear() && prev.getMonth() === startDate.getMonth()) {
+          return prev
+        }
+        return new Date(startDate.getFullYear(), startDate.getMonth(), 1)
+      })
+      if (endDate && toLocalDateStr(startDate) === toLocalDateStr(endDate)) {
+        setSelectedCalendarDate(toLocalDateStr(startDate))
+      } else {
+        setSelectedCalendarDate(null)
+      }
+    }
+  }, [startDate, endDate])
 
   const branchOptions = useMemo<SelectOption[]>(
     () => [{ value: 'all', label: 'All Branches' }, ...branches.map((b) => ({ value: b.id, label: b.name }))],
@@ -1233,6 +1601,23 @@ const AttendanceReport: React.FC = () => {
               {data && <span className="title-badge">{data.items.length} Records</span>}
             </h1>
             <div className="title-actions">
+              <div className="view-mode-toggle" role="group" aria-label="Attendance View Mode">
+                <button
+                  type="button"
+                  className={`view-mode-btn ${viewMode === 'list' ? 'active' : ''}`}
+                  onClick={() => setViewMode('list')}
+                >
+                  List
+                </button>
+                <button
+                  type="button"
+                  className={`view-mode-btn ${viewMode === 'combined' ? 'active' : ''}`}
+                  onClick={() => setViewMode('combined')}
+                >
+                  Combined
+                </button>
+              </div>
+
               <div className="export-container">
                 <button
                   className="export-btn"
@@ -1253,7 +1638,15 @@ const AttendanceReport: React.FC = () => {
               </div>
               {showExportMenu && <div className="export-backdrop" onClick={() => setShowExportMenu(false)} />}
 
-              <button className="reset-btn" onClick={() => fetchReport()} title="Refresh Report" type="button">
+              <button
+                className="reset-btn"
+                onClick={() => {
+                  fetchReport()
+                  if (viewMode === 'combined') fetchCombinedMonthReport()
+                }}
+                title="Refresh Report"
+                type="button"
+              >
                 <svg
                   width="18"
                   height="18"
@@ -1524,8 +1917,8 @@ const AttendanceReport: React.FC = () => {
       {loading && <div className="loading-state">Loading attendance report...</div>}
       {error && <div className="error-message">{error}</div>}
 
-      {/* Main Attendance Table */}
-      {!loading && data && (
+      {/* Main Attendance Table (List View) */}
+      {viewMode === 'list' && !loading && data && (
         <div className="table-container">
           <table className="report-table">
             <thead>
@@ -1789,6 +2182,580 @@ const AttendanceReport: React.FC = () => {
               </tfoot>
             )}
           </table>
+        </div>
+      )}
+
+      {/* Combined Calendar + Detail Split View */}
+      {viewMode === 'combined' && (
+        <div className="combined-view-container">
+          {/* Left Side: Monthly Calendar */}
+          <div className="combined-calendar-pane">
+            <div className="calendar-pane-header">
+              <div className="calendar-nav-group">
+                <button
+                  type="button"
+                  className="calendar-nav-btn"
+                  onClick={() => {
+                    setCalendarMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))
+                    setSelectedCalendarDate(null)
+                  }}
+                  title="Previous Month"
+                >
+                  ‹
+                </button>
+                <h2 className="calendar-month-title">
+                  {calendarMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                </h2>
+                <button
+                  type="button"
+                  className="calendar-nav-btn"
+                  onClick={() => {
+                    setCalendarMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))
+                    setSelectedCalendarDate(null)
+                  }}
+                  title="Next Month"
+                >
+                  ›
+                </button>
+              </div>
+
+              {isSingleEmployeeSelected && (
+                <div className="calendar-total-badge">
+                  Total Work: <strong>{combinedCalendarData.singleEmployeeTotalWorkFormatted}</strong>
+                </div>
+              )}
+            </div>
+
+            {combinedLoading && (
+              <div className="combined-loading-bar">Loading monthly attendance...</div>
+            )}
+
+            <div className="calendar-weekdays-row">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
+                <div key={day} className="calendar-weekday-cell">
+                  {day}
+                </div>
+              ))}
+            </div>
+
+            <div className="calendar-days-grid">
+              {combinedCalendarData.calendarCells.map((cell, idx) => {
+                if (!cell.dayNum) {
+                  return <div key={`empty-${idx}`} className="calendar-day-cell empty" />
+                }
+
+                const isSelected = cell.dateStr === selectedCalendarDate
+                const todayStr = toLocalDateStr(new Date())
+                const isToday = cell.dateStr === todayStr
+                const presentCount = combinedCalendarData.presentCountByDate[cell.dateStr] || 0
+                const halfDayCount = combinedCalendarData.halfDayCountByDate[cell.dateStr] || 0
+                const workSec = combinedCalendarData.workSecondsByDate[cell.dateStr] || 0
+                const dayItems = combinedCalendarData.itemsByDate[cell.dateStr] || []
+                const dayTypeInfo =
+                  isSingleEmployeeSelected && dayItems.length > 0
+                    ? getDayTypeDisplay(dayItems[0])
+                    : null
+                let dayTypeClass = ''
+                if (isSingleEmployeeSelected) {
+                  if (dayTypeInfo?.className === 'full-day') {
+                    dayTypeClass = 'day-full-day'
+                  } else if (dayTypeInfo?.className === 'half-day') {
+                    dayTypeClass = 'day-half-day'
+                  } else if (dayItems[0]?.dayType === 'on_leave' || (dayItems.length === 0 && cell.dateStr <= todayStr)) {
+                    dayTypeClass = 'day-absent'
+                  } else if (dayTypeInfo?.className === 'other') {
+                    dayTypeClass = 'day-other'
+                  }
+                }
+
+                return (
+                  <button
+                    key={cell.dateStr}
+                    type="button"
+                    className={`calendar-day-cell ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''} ${
+                      presentCount > 0 || workSec > 0 ? 'has-data' : ''
+                    } ${dayTypeClass}`}
+                    onClick={() => setSelectedCalendarDate(isSelected ? null : cell.dateStr)}
+                  >
+                    <span className="day-number">{cell.dayNum}</span>
+                    <div className="day-metric">
+                      {isSingleEmployeeSelected ? (
+                        workSec > 0 ? (
+                          <span className="work-pill">{formatSeconds(workSec)}</span>
+                        ) : dayItems.length > 0 ? (
+                          <span className="status-pill-muted">
+                            {getDayTypeDisplay(dayItems[0])?.label || '0m'}
+                          </span>
+                        ) : (
+                          <span className="empty-metric">-</span>
+                        )
+                      ) : (
+                        <div className="day-metric-row">
+                          <span className={`present-pill ${presentCount > 0 ? 'active' : 'zero'}`}>
+                            <span className="present-unit">P-</span>
+                            <span className="present-num">{presentCount}</span>
+                          </span>
+                          {halfDayCount > 0 && (
+                            <span className="halfday-pill">
+                              HD-{halfDayCount}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Right Side: Detail Table */}
+          <div className="combined-detail-pane">
+            {isSingleEmployeeSelected ? (
+              <>
+                <div className="detail-pane-header single-emp-header">
+                  <div className="detail-header-top">
+                    <div>
+                      <h3 style={{ textTransform: 'uppercase' }}>
+                        {combinedCalendarData.singleEmployeeName}
+                      </h3>
+                      <span className="detail-role-sub">
+                        {combinedCalendarData.singleEmployeeRole}
+                        {combinedCalendarData.singleEmployeeFixedSalary > 0
+                          ? ` - ₹${combinedCalendarData.singleEmployeeFixedSalary.toLocaleString()}`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="detail-summary-pills">
+                      <div className="header-stat-cards">
+                        <div className="header-stat-card salary-card">
+                          <span className="stat-label">SALARY</span>
+                          <strong className="stat-value">₹{combinedCalendarData.singleEmployeeBaseSalary.toLocaleString()}</strong>
+                        </div>
+                        <div className="header-stat-card bonus-card">
+                          <span className="stat-label">BONUS</span>
+                          <strong className="stat-value">₹{combinedCalendarData.singleEmployeeBonusSalary.toLocaleString()}</strong>
+                        </div>
+                        <div className="header-stat-card total-card">
+                          <span className="stat-label">TOTAL</span>
+                          <strong className="stat-value">₹{combinedCalendarData.singleEmployeeTotalSalary.toLocaleString()}</strong>
+                        </div>
+                      </div>
+                      <span className="summary-pill work">
+                        Work: {combinedCalendarData.singleEmployeeTotalWorkFormatted}
+                      </span>
+                      <button
+                        type="button"
+                        className="clear-date-btn"
+                        onClick={() => {
+                          setSelectedEmployee(['all'])
+                          setSelectedCalendarDate(null)
+                          setSingleEmpDayFilter('all')
+                        }}
+                      >
+                        ← All Employees
+                      </button>
+                    </div>
+                  </div>
+                  <div className="detail-filter-row">
+                    <button
+                      type="button"
+                      className={`summary-pill full-day filterable ${singleEmpDayFilter === 'full-day' ? 'active-filter' : ''}`}
+                      onClick={() =>
+                        setSingleEmpDayFilter((prev) => (prev === 'full-day' ? 'all' : 'full-day'))
+                      }
+                      title="Filter Full Days"
+                    >
+                      Full Day: {combinedCalendarData.singleEmployeeFullDays}
+                    </button>
+                    <button
+                      type="button"
+                      className={`summary-pill half-day filterable ${singleEmpDayFilter === 'half-day' ? 'active-filter' : ''}`}
+                      onClick={() =>
+                        setSingleEmpDayFilter((prev) => (prev === 'half-day' ? 'all' : 'half-day'))
+                      }
+                      title="Filter Half Days"
+                    >
+                      Half Day: {combinedCalendarData.singleEmployeeHalfDays}
+                    </button>
+                    <span className="summary-pill leave">
+                      Leave: {combinedCalendarData.singleEmployeeLeaveDays}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="detail-table-scroll">
+                  <table className="combined-detail-table">
+                    <thead>
+                      <tr>
+                        <th>DATE</th>
+                        <th className="text-center">WORK TIME</th>
+                        <th className="text-right">SALARY</th>
+                        <th className="text-center">EXTRA HRS</th>
+                        <th className="text-right">EXTRA AMT</th>
+                        <th className="text-right">TOTAL</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {combinedCalendarData.singleEmployeeRows.length > 0 ? (
+                        combinedCalendarData.singleEmployeeRows.map((item) => {
+                          const isDateSelected = item.dateString === selectedCalendarDate
+                          const bd = getSalaryBreakdown(item)
+                          return (
+                            <tr
+                              key={item.id}
+                              className={`clickable-row ${isDateSelected ? 'selected-date-row' : ''}`}
+                              onClick={() => setSelectedItemForModal(item)}
+                            >
+                              <td>
+                                <span className="date-main">
+                                  {dayjs(item.dateString).format('DD MMM YYYY')}
+                                </span>
+                                <span className="date-sub">
+                                  {dayjs(item.dateString).format('dddd')}
+                                </span>
+                              </td>
+                              <td className="text-center">
+                                <strong className="work-val">
+                                  {item.totalWorkFormatted || '0m'}
+                                </strong>
+                              </td>
+                              <td className="text-right">
+                                <strong className="salary-val">
+                                  ₹{bd.baseAmount.toLocaleString()}
+                                </strong>
+                              </td>
+                              <td className="text-center">
+                                <strong className="extra-val">
+                                  {bd.extraSec > 0 ? formatSeconds(bd.extraSec) : '-'}
+                                </strong>
+                              </td>
+                              <td className="text-right">
+                                <strong className="extra-val">
+                                  {bd.extraAmount > 0 ? `₹${bd.extraAmount.toLocaleString()}` : '-'}
+                                </strong>
+                              </td>
+                              <td className="text-right">
+                                <strong className="salary-val">
+                                  ₹{bd.totalAmount.toLocaleString()}
+                                </strong>
+                              </td>
+                            </tr>
+                          )
+                        })
+                      ) : (
+                        <tr>
+                          <td colSpan={6} className="no-data-cell">
+                            No attendance records for this month.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                    {combinedCalendarData.singleEmployeeRows.length > 0 && (() => {
+                      const totWork = combinedCalendarData.singleEmployeeRows.reduce((s, r) => s + (r.totalWorkSeconds || 0), 0)
+                      const totBase = combinedCalendarData.singleEmployeeRows.reduce((s, r) => s + getSalaryBreakdown(r).baseAmount, 0)
+                      const totExtraSec = combinedCalendarData.singleEmployeeRows.reduce((s, r) => s + getSalaryBreakdown(r).extraSec, 0)
+                      const totExtraAmt = combinedCalendarData.singleEmployeeRows.reduce((s, r) => s + getSalaryBreakdown(r).extraAmount, 0)
+                      const totAmt = combinedCalendarData.singleEmployeeRows.reduce((s, r) => s + getSalaryBreakdown(r).totalAmount, 0)
+                      return (
+                        <tfoot>
+                          <tr>
+                            <td><strong>TOTAL ({combinedCalendarData.singleEmployeeRows.length}d)</strong></td>
+                            <td className="text-center"><strong className="work-val">{totWork > 0 ? formatSeconds(totWork) : '0m'}</strong></td>
+                            <td className="text-right"><strong className="salary-val">₹{totBase.toLocaleString()}</strong></td>
+                            <td className="text-center"><strong className="extra-val">{totExtraSec > 0 ? formatSeconds(totExtraSec) : '-'}</strong></td>
+                            <td className="text-right"><strong className="extra-val">{totExtraAmt > 0 ? `₹${totExtraAmt.toLocaleString()}` : '-'}</strong></td>
+                            <td className="text-right"><strong className="salary-val">₹{totAmt.toLocaleString()}</strong></td>
+                          </tr>
+                        </tfoot>
+                      )
+                    })()}
+                  </table>
+                </div>
+              </>
+            ) : selectedCalendarDate ? (
+              <>
+                <div className="detail-pane-header">
+                  <div>
+                    <h3>{dayjs(selectedCalendarDate).format('ddd, DD MMM YYYY')}</h3>
+                    <span className="detail-role-sub">Present Employees</span>
+                  </div>
+                  <div className="detail-summary-pills">
+                    <div className="header-stat-cards">
+                      <div className="header-stat-card salary-card">
+                        <span className="stat-label">SALARY</span>
+                        <strong className="stat-value">₹{combinedCalendarData.selectedDateBaseSalary.toLocaleString()}</strong>
+                      </div>
+                      <div className="header-stat-card bonus-card">
+                        <span className="stat-label">BONUS</span>
+                        <strong className="stat-value">₹{combinedCalendarData.selectedDateBonusSalary.toLocaleString()}</strong>
+                      </div>
+                      <div className="header-stat-card total-card">
+                        <span className="stat-label">TOTAL</span>
+                        <strong className="stat-value">₹{combinedCalendarData.selectedDateTotalSalary.toLocaleString()}</strong>
+                      </div>
+                    </div>
+                    <span className="summary-pill present">
+                      {combinedCalendarData.selectedDateItems.length} Present
+                    </span>
+                    <button
+                      type="button"
+                      className="clear-date-btn"
+                      onClick={() => setSelectedCalendarDate(null)}
+                    >
+                      Show Overall
+                    </button>
+                  </div>
+                </div>
+
+                <div className="detail-table-scroll">
+                  <table className="combined-detail-table">
+                    <thead>
+                      <tr>
+                        <th>EMPLOYEE</th>
+                        <th className="text-center">WORK TIME</th>
+                        <th className="text-right">SALARY</th>
+                        <th className="text-center">EXTRA HRS</th>
+                        <th className="text-right">EXTRA AMT</th>
+                        <th className="text-right">TOTAL</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {combinedCalendarData.selectedDateItems.length > 0 ? (
+                        combinedCalendarData.selectedDateItems.map((item) => {
+                          const bd = getSalaryBreakdown(item)
+                          return (
+                            <tr
+                              key={item.id}
+                              className="clickable-row"
+                              onClick={() => setSelectedItemForModal(item)}
+                            >
+                              <td>
+                                <div className="emp-name-stack">
+                                  <span className="emp-name-main">{item.employeeName}</span>
+                                  <span className="emp-role-sub">
+                                    {item.employeeTeam || item.userRole || 'STAFF'}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="text-center">
+                                <strong className="work-val">
+                                  {item.totalWorkFormatted || '0m'}
+                                </strong>
+                              </td>
+                              <td className="text-right">
+                                <strong className="salary-val">
+                                  ₹{bd.baseAmount.toLocaleString()}
+                                </strong>
+                              </td>
+                              <td className="text-center">
+                                <strong className="extra-val">
+                                  {bd.extraSec > 0 ? formatSeconds(bd.extraSec) : '-'}
+                                </strong>
+                              </td>
+                              <td className="text-right">
+                                <strong className="extra-val">
+                                  {bd.extraAmount > 0 ? `₹${bd.extraAmount.toLocaleString()}` : '-'}
+                                </strong>
+                              </td>
+                              <td className="text-right">
+                                <strong className="salary-val">
+                                  ₹{bd.totalAmount.toLocaleString()}
+                                </strong>
+                              </td>
+                            </tr>
+                          )
+                        })
+                      ) : (
+                        <tr>
+                          <td colSpan={6} className="no-data-cell">
+                            No employees present on this date.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                    {combinedCalendarData.selectedDateItems.length > 0 && (() => {
+                      const totWork = combinedCalendarData.selectedDateItems.reduce((s, r) => s + (r.totalWorkSeconds || 0), 0)
+                      const totBase = combinedCalendarData.selectedDateItems.reduce((s, r) => s + getSalaryBreakdown(r).baseAmount, 0)
+                      const totExtraSec = combinedCalendarData.selectedDateItems.reduce((s, r) => s + getSalaryBreakdown(r).extraSec, 0)
+                      const totExtraAmt = combinedCalendarData.selectedDateItems.reduce((s, r) => s + getSalaryBreakdown(r).extraAmount, 0)
+                      const totAmt = combinedCalendarData.selectedDateItems.reduce((s, r) => s + getSalaryBreakdown(r).totalAmount, 0)
+                      return (
+                        <tfoot>
+                          <tr>
+                            <td><strong>TOTAL ({combinedCalendarData.selectedDateItems.length})</strong></td>
+                            <td className="text-center"><strong className="work-val">{totWork > 0 ? formatSeconds(totWork) : '0m'}</strong></td>
+                            <td className="text-right"><strong className="salary-val">₹{totBase.toLocaleString()}</strong></td>
+                            <td className="text-center"><strong className="extra-val">{totExtraSec > 0 ? formatSeconds(totExtraSec) : '-'}</strong></td>
+                            <td className="text-right"><strong className="extra-val">{totExtraAmt > 0 ? `₹${totExtraAmt.toLocaleString()}` : '-'}</strong></td>
+                            <td className="text-right"><strong className="salary-val">₹{totAmt.toLocaleString()}</strong></td>
+                          </tr>
+                        </tfoot>
+                      )
+                    })()}
+                  </table>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="detail-pane-header">
+                  <div>
+                    <h3>
+                      {calendarMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                    </h3>
+                    <span className="detail-role-sub">Combined Monthly Summary</span>
+                  </div>
+                  <div className="detail-summary-pills">
+                    <div className="header-stat-cards">
+                      <div className="header-stat-card salary-card">
+                        <span className="stat-label">SALARY</span>
+                        <strong className="stat-value">₹{combinedCalendarData.overallBaseSalary.toLocaleString()}</strong>
+                      </div>
+                      <div className="header-stat-card bonus-card">
+                        <span className="stat-label">BONUS</span>
+                        <strong className="stat-value">₹{combinedCalendarData.overallBonusSalary.toLocaleString()}</strong>
+                      </div>
+                      <div className="header-stat-card total-card">
+                        <span className="stat-label">TOTAL</span>
+                        <strong className="stat-value">₹{combinedCalendarData.overallTotalSalary.toLocaleString()}</strong>
+                      </div>
+                    </div>
+                    <span className="summary-pill present">
+                      {combinedCalendarData.overallEmployeeRows.length} Employees
+                    </span>
+                  </div>
+                </div>
+
+                <div className="detail-table-scroll">
+                  <table className="combined-detail-table">
+                    <thead>
+                      <tr>
+                        <th>EMPLOYEE</th>
+                        <th className="text-right">FIXED SAL</th>
+                        <th className="text-center">DAYS</th>
+                        {dateRangePreset !== 'today' && dateRangePreset !== 'yesterday' && (
+                          <>
+                            <th className="text-center">HALF</th>
+                            <th className="text-center">LEAVE</th>
+                          </>
+                        )}
+                        <th className="text-center">WORK TIME</th>
+                        <th className="text-right">SALARY</th>
+                        <th className="text-center">EXTRA HRS</th>
+                        <th className="text-right">EXTRA AMT</th>
+                        <th className="text-right">TOTAL</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {combinedCalendarData.overallEmployeeRows.length > 0 ? (
+                        combinedCalendarData.overallEmployeeRows.map((emp) => {
+                          const showHalfLeave =
+                            dateRangePreset !== 'today' && dateRangePreset !== 'yesterday'
+                          return (
+                            <tr
+                              key={emp.id}
+                              className="clickable-row"
+                              onClick={() => {
+                                if (emp.filterId) {
+                                  setSelectedEmployee([emp.filterId])
+                                  setSelectedCalendarDate(null)
+                                  setSingleEmpDayFilter('all')
+                                }
+                              }}
+                            >
+                              <td>
+                                <div className="emp-name-stack">
+                                  <span className="emp-name-main">{emp.employeeName}</span>
+                                  <span className="emp-role-sub">{emp.role}</span>
+                                </div>
+                              </td>
+                              <td className="text-right">
+                                <strong className="fixed-sal-val">
+                                  {emp.fixedSalary > 0 ? `₹${emp.fixedSalary.toLocaleString()}` : '-'}
+                                </strong>
+                              </td>
+                              <td className="text-center">
+                                <strong className="days-val">{emp.daysPresent}</strong>
+                              </td>
+                              {showHalfLeave && (
+                                <>
+                                  <td className="text-center">
+                                    <strong className="half-val">{emp.halfDays}</strong>
+                                  </td>
+                                  <td className="text-center">
+                                    <strong className="leave-val">{emp.leaveDays}</strong>
+                                  </td>
+                                </>
+                              )}
+                              <td className="text-center">
+                                <strong className="work-val">
+                                  {emp.totalWorkSeconds > 0 ? formatSeconds(emp.totalWorkSeconds) : '0m'}
+                                </strong>
+                              </td>
+                              <td className="text-right">
+                                <strong className="salary-val">
+                                  ₹{emp.baseSalary.toLocaleString()}
+                                </strong>
+                              </td>
+                              <td className="text-center">
+                                <strong className="extra-val">
+                                  {emp.totalExtraSeconds > 0 ? formatSeconds(emp.totalExtraSeconds) : '-'}
+                                </strong>
+                              </td>
+                              <td className="text-right">
+                                <strong className="extra-val">
+                                  {emp.extraSalary > 0 ? `₹${emp.extraSalary.toLocaleString()}` : '-'}
+                                </strong>
+                              </td>
+                              <td className="text-right">
+                                <strong className="salary-val">
+                                  ₹{emp.totalSalary.toLocaleString()}
+                                </strong>
+                              </td>
+                            </tr>
+                          )
+                        })
+                      ) : (
+                        <tr>
+                          <td
+                            colSpan={
+                              dateRangePreset !== 'today' && dateRangePreset !== 'yesterday' ? 10 : 8
+                            }
+                            className="no-data-cell"
+                          >
+                            No attendance records found for this month.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                    {combinedCalendarData.overallEmployeeRows.length > 0 && (() => {
+                      const showHalfLeave =
+                        dateRangePreset !== 'today' && dateRangePreset !== 'yesterday'
+                      const totWork = combinedCalendarData.overallEmployeeRows.reduce((s, e) => s + e.totalWorkSeconds, 0)
+                      const totBase = combinedCalendarData.overallEmployeeRows.reduce((s, e) => s + e.baseSalary, 0)
+                      const totExtraSec = combinedCalendarData.overallEmployeeRows.reduce((s, e) => s + e.totalExtraSeconds, 0)
+                      const totExtraAmt = combinedCalendarData.overallEmployeeRows.reduce((s, e) => s + e.extraSalary, 0)
+                      const totAmt = combinedCalendarData.overallEmployeeRows.reduce((s, e) => s + e.totalSalary, 0)
+                      return (
+                        <tfoot>
+                          <tr>
+                            <td colSpan={showHalfLeave ? 5 : 3}>
+                              <strong>TOTAL ({combinedCalendarData.overallEmployeeRows.length} Employees)</strong>
+                            </td>
+                            <td className="text-center"><strong className="work-val">{totWork > 0 ? formatSeconds(totWork) : '0m'}</strong></td>
+                            <td className="text-right"><strong className="salary-val">₹{totBase.toLocaleString()}</strong></td>
+                            <td className="text-center"><strong className="extra-val">{totExtraSec > 0 ? formatSeconds(totExtraSec) : '-'}</strong></td>
+                            <td className="text-right"><strong className="extra-val">{totExtraAmt > 0 ? `₹${totExtraAmt.toLocaleString()}` : '-'}</strong></td>
+                            <td className="text-right"><strong className="salary-val">₹{totAmt.toLocaleString()}</strong></td>
+                          </tr>
+                        </tfoot>
+                      )
+                    })()}
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 
