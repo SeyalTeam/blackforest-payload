@@ -18,6 +18,8 @@ import { Companies } from './collections/Companies'
 import Departments from './collections/Departments'
 import Categories from './collections/Categories'
 import Products from './collections/Products'
+import Recipes from './collections/Recipes'
+import RecipeVideos from './collections/RecipeVideos'
 import RawMaterialCategories from './collections/RawMaterialCategories'
 import RawMaterials from './collections/RawMaterials'
 import RawMaterialDealers from './collections/RawMaterialDealers'
@@ -76,6 +78,7 @@ import { InventoryReportGlobal } from './globals/InventoryReport'
 import { getInventoryReportHandler } from './endpoints/getInventoryReport'
 import { StockOrderReportGlobal } from './globals/StockOrderReport'
 import { getStockOrderReportHandler } from './endpoints/getStockOrderReport'
+import { getStockOrderInvoiceHandler } from './endpoints/getStockOrderInvoice'
 import { getAfterstockCustomerReportHandler } from './endpoints/getAfterstockCustomerReport'
 import { AfterstockCustomerReportGlobal } from './globals/AfterstockCustomerReport'
 import { getReviewReportHandler } from './endpoints/getReviewReport'
@@ -107,8 +110,10 @@ import { ReturnOrderReportGlobal } from './globals/ReturnOrderReport'
 import { ReportGraphGlobal } from './globals/ReportGraph'
 import { MessagesChatGlobal } from './globals/MessagesChat'
 import { BranchGeoSettings } from './globals/BranchGeoSettings'
+import { FactorySettings } from './globals/FactorySettings'
 import { NetworkStatus } from './globals/NetworkStatus'
 import { getNetworkStatusHandler } from './endpoints/getNetworkStatus'
+import { getChefProductsAndMenuHandler, reviewRecipeHandler } from './endpoints/recipeActions'
 import { downloadHandler, uploadHandler, pingHandler } from './endpoints/speedtest'
 import Tables from './collections/Tables'
 import Kitchens from './collections/Kitchens'
@@ -636,6 +641,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     OtherProductsInventoryReportGlobal,
     RawMaterialInventoryReportGlobal,
     BranchGeoSettings,
+    FactorySettings,
     NetworkStatus,
     WidgetSettingsGlobal,
     CustomerOfferSettings,
@@ -659,6 +665,8 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     Departments,
     Categories,
     Products,
+    Recipes,
+    RecipeVideos,
     RawMaterialCategories,
     RawMaterials,
     RawMaterialDealers,
@@ -836,6 +844,11 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       path: '/reports/stock-order',
       method: 'get',
       handler: withReportSecondDb('stock-order', getStockOrderReportHandler),
+    },
+    {
+      path: '/reports/stock-order/invoice',
+      method: 'get',
+      handler: withReportSecondDb('stock-order', getStockOrderInvoiceHandler),
     },
     {
       path: '/reports/afterstock-customer',
@@ -1212,6 +1225,16 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       method: 'post',
       handler: testReportSecondDbHandler,
     },
+    {
+      path: '/chef/my-products-menu',
+      method: 'get',
+      handler: getChefProductsAndMenuHandler,
+    },
+    {
+      path: '/recipes/:id/review',
+      method: 'post',
+      handler: reviewRecipeHandler,
+    },
   ],
 
   globals: allGlobals.map(wrapGlobal),
@@ -1243,10 +1266,13 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
         'apk-files': {
           prefix: 'blackforest/uploads/apk',
         },
+        'recipe-videos': {
+          prefix: 'blackforest/uploads/recipe-videos',
+        },
         'bank-statements': {
           prefix: 'blackforest/uploads/bank-statements',
         },
-      },
+      } as any,
       bucket: r2Env.S3_BUCKET || '',
       config: {
         credentials: {

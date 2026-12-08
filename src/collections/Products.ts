@@ -108,7 +108,9 @@ const Products: CollectionConfig = {
       user?.role === 'superadmin' ||
       user?.role === 'admin' ||
       user?.role === 'company' ||
-      user?.role === 'branch',
+      user?.role === 'branch' ||
+      user?.role === 'chef' ||
+      user?.role === 'kitchen',
     update: () => true, // Made public to allow updates without authentication
     delete: ({ req: { user } }) => user?.role === 'superadmin',
   },
@@ -116,6 +118,9 @@ const Products: CollectionConfig = {
     beforeChange: [
 	      async ({ data, req, operation, originalDoc: _originalDoc }) => {
         if (operation === 'create') {
+          if (req.user && !data.createdBy) {
+            data.createdBy = req.user.id
+          }
           // Generate sequential productId
           const lastProduct = await req.payload.find({
             collection: 'products',
@@ -443,6 +448,40 @@ const Products: CollectionConfig = {
       required: false, // Made optional for manual entry
       admin: {
         position: 'sidebar', // Moved to sidebar, after images
+      },
+    },
+    {
+      name: 'createdBy',
+      type: 'relationship',
+      relationTo: 'users',
+      required: false,
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+      },
+    },
+    {
+      name: 'recipeStatus',
+      type: 'select',
+      defaultValue: 'none',
+      options: [
+        { label: 'No Recipe', value: 'none' },
+        { label: 'Draft', value: 'draft' },
+        { label: 'Pending for Approval', value: 'pending' },
+        { label: 'Approved (Standard)', value: 'approved' },
+        { label: 'Send Back', value: 'send_back' },
+      ],
+      admin: {
+        position: 'sidebar',
+      },
+    },
+    {
+      name: 'activeRecipe',
+      type: 'relationship',
+      relationTo: 'recipes' as any,
+      required: false,
+      admin: {
+        position: 'sidebar',
       },
     },
     {
