@@ -20,6 +20,9 @@ export type StockOrderReportInvoice = {
   isLive: boolean
   createdAt: string
   deliveryDate?: string
+  branchId?: string
+  branchName?: string
+  discountPercentage?: number
 }
 
 export type StockOrderReportDetail = {
@@ -27,6 +30,11 @@ export type StockOrderReportDetail = {
   categoryName: string
   departmentName: string
   price: number
+  discountedPrice?: number
+  discountPercentage?: number
+  gstRate?: number
+  hsnCode?: string
+  unit?: string
   invoiceNumber: string
   ordQty: number
   ordTime: string
@@ -39,6 +47,7 @@ export type StockOrderReportDetail = {
   recQty: number
   recTime: string
   difQty: number
+  branchId?: string
   branchName: string
   branchDisplay: string
   ordUpdatedByName?: string
@@ -234,6 +243,10 @@ export const getStockOrderReportData = async (
     productMap.set(p.id, {
       name: p.name,
       price: p.defaultPriceDetails?.price || 0,
+      gstRate: Number(p.defaultPriceDetails?.gst || 0) || 0,
+      hsnCode: typeof p.hsnCode === 'string' ? p.hsnCode : '',
+      unit: typeof p.defaultPriceDetails?.unit === 'string' ? p.defaultPriceDetails.unit : 'pcs',
+      branchOverrides: Array.isArray(p.branchOverrides) ? p.branchOverrides : [],
       categoryId: catId,
       categoryName: catData?.name || 'Uncategorized',
       departmentId: catData?.departmentId,
@@ -321,13 +334,25 @@ export const getStockOrderReportData = async (
   const detailsMap = new Map<string, any>()
   const invoiceNumbersMap = new Map<
     string,
-    { isLive: boolean; createdAt: string; deliveryDate?: string }
+    {
+      isLive: boolean
+      createdAt: string
+      deliveryDate?: string
+      branchId?: string
+      branchName?: string
+      discountPercentage?: number
+    }
   >()
   const chefSummaryMap = new Map<string, number>()
 
   orders.forEach((order) => {
     const branchId = typeof order.branch === 'object' ? order.branch?.id : order.branch
-    const branchName = typeof order.branch === 'object' ? order.branch?.name : (branchId ? branchLookupMap.get(String(branchId))?.name : 'Unknown')
+    const branchDoc = branchId ? branchLookupMap.get(String(branchId)) : null
+    const branchName = typeof order.branch === 'object' ? order.branch?.name : (branchDoc?.name || 'Unknown')
+    const branchDiscountPct = Math.min(
+      100,
+      Math.max(0, Number(branchDoc?.factoryDiscountPercentage || 0) || 0),
+    )
 
     const created = dayjs(order.createdAt).tz('Asia/Kolkata').format('YYYY-MM-DD')
     const delivery = dayjs(order.deliveryDate).tz('Asia/Kolkata').format('YYYY-MM-DD')
@@ -343,6 +368,9 @@ export const getStockOrderReportData = async (
         isLive,
         createdAt: order.createdAt,
         deliveryDate: order.deliveryDate,
+        branchId: branchId ? String(branchId) : undefined,
+        branchName: branchName || 'Unknown',
+        discountPercentage: branchDiscountPct,
       })
     }
 
@@ -461,11 +489,30 @@ export const getStockOrderReportData = async (
             initialBranchStats.set(branchCode, item.requiredQty || 0)
           }
 
+          const overrideGst = branchId && Array.isArray(productData.branchOverrides)
+            ? productData.branchOverrides.find((ov: any) => {
+                const ovBranchId = typeof ov?.branch === 'object' ? ov.branch?.id : ov?.branch
+                return String(ovBranchId || '') === String(branchId)
+              })?.gst
+            : undefined
+          const resolvedGstRate =
+            overrideGst != null && overrideGst !== '' && Number(overrideGst) > 0
+              ? Number(overrideGst)
+              : productData.gstRate || 0
+          const discountedPrice = Number(
+            ((productData.price || 0) * (1 - branchDiscountPct / 100)).toFixed(2),
+          )
+
           detailsMap.set(uniqueKey, {
             productName: productData.name,
             categoryName: productData.categoryName,
             departmentName: productData.departmentName,
             price: productData.price,
+            discountedPrice,
+            discountPercentage: branchDiscountPct,
+            gstRate: resolvedGstRate,
+            hsnCode: productData.hsnCode,
+            unit: productData.unit,
             invoiceNumber: order.invoiceNumber,
             ordQty: item.requiredQty || 0,
             ordTime: item.requiredDate,
@@ -478,6 +525,7 @@ export const getStockOrderReportData = async (
             recQty: item.receivedQty || 0,
             recTime: item.receivedDate,
             difQty: item.differenceQty || 0,
+            branchId: branchId ? String(branchId) : undefined,
             branchName: branchName,
             branchStats: initialBranchStats,
             ordUpdatedByName: ordUpdaterName,
@@ -512,7 +560,10 @@ export const getStockOrderReportData = async (
   if (!hasExplicitBranchFilter) {
     const { docs: allBranches } = await req.payload.find({
       collection: 'branches',
-      where: branchIds ? { id: { in: branchIds } } : undefined,
+      where: {
+        status: { not_equals: 'inactive' },
+        ...(branchIds ? { id: { in: branchIds } } : {}),
+      },
       limit: 1000,
       pagination: false,
     })
@@ -548,11 +599,14 @@ export const getStockOrderReportData = async (
     totals,
     details,
     invoiceNumbers: Array.from(invoiceNumbersMap.entries())
-      .map(([invoice, { isLive, createdAt, deliveryDate }]) => ({
+      .map(([invoice, { isLive, createdAt, deliveryDate, branchId, branchName, discountPercentage }]) => ({
         invoice,
         isLive,
         createdAt,
         deliveryDate,
+        branchId,
+        branchName,
+        discountPercentage,
       }))
       .sort((a, b) => {
         const t1 = new Date(a.createdAt || 0).getTime()

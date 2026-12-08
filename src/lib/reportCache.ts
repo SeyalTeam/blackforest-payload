@@ -89,19 +89,27 @@ const METADATA_TTL = 15 * 60 * 1000 // 15 minutes
 export type BranchOption = { id: string; name: string }
 export type DepartmentOption = { id: string; name: string }
 export type CategoryOption = { id: string; name: string; department?: any }
-export type ProductOption = { id: string; name: string; category?: any }
+export type ProductOption = {
+  id: string
+  name: string
+  category?: any
+  defaultPriceDetails?: { price?: number }
+  branchOverrides?: Array<{ branch?: any; price?: number }>
+}
 
 export async function fetchCachedBranches(bypassCache = false): Promise<BranchOption[]> {
   return fetchWithCache<BranchOption[]>(
-    'meta:branches',
+    'meta:branches:v2',
     async () => {
       const res = await fetch('/api/reports/branches')
       if (!res.ok) throw new Error('Failed to fetch branches')
       const json = await res.json()
-      return (json.docs || []).map((b: any) => ({
-        id: String(b.id || b._id),
-        name: String(b.name || 'Unknown Branch'),
-      }))
+      return (json.docs || [])
+        .filter((b: any) => b?.status !== 'inactive')
+        .map((b: any) => ({
+          id: String(b.id || b._id),
+          name: String(b.name || 'Unknown Branch'),
+        }))
     },
     METADATA_TTL,
     bypassCache,
@@ -110,9 +118,9 @@ export async function fetchCachedBranches(bypassCache = false): Promise<BranchOp
 
 export async function fetchCachedDepartments(bypassCache = false): Promise<DepartmentOption[]> {
   return fetchWithCache<DepartmentOption[]>(
-    'meta:departments',
+    'meta:departments:v2',
     async () => {
-      const res = await fetch('/api/departments?limit=1000&sort=name&pagination=false')
+      const res = await fetch('/api/departments?limit=0&sort=name&pagination=false&depth=0')
       if (!res.ok) throw new Error('Failed to fetch departments')
       const json = await res.json()
       return (json.docs || []).map((d: any) => ({
@@ -127,9 +135,9 @@ export async function fetchCachedDepartments(bypassCache = false): Promise<Depar
 
 export async function fetchCachedCategories(bypassCache = false): Promise<CategoryOption[]> {
   return fetchWithCache<CategoryOption[]>(
-    'meta:categories',
+    'meta:categories:v2',
     async () => {
-      const res = await fetch('/api/categories?limit=1000&sort=name&pagination=false')
+      const res = await fetch('/api/categories?limit=0&sort=name&pagination=false&depth=0')
       if (!res.ok) throw new Error('Failed to fetch categories')
       const json = await res.json()
       return (json.docs || []).map((c: any) => ({
@@ -145,15 +153,19 @@ export async function fetchCachedCategories(bypassCache = false): Promise<Catego
 
 export async function fetchCachedProducts(bypassCache = false): Promise<ProductOption[]> {
   return fetchWithCache<ProductOption[]>(
-    'meta:products',
+    'meta:products:v3',
     async () => {
-      const res = await fetch('/api/products?limit=1000&sort=name&pagination=false')
+      const res = await fetch(
+        '/api/products?limit=0&sort=name&pagination=false&depth=0&select[name]=true&select[category]=true&select[defaultPriceDetails]=true&select[branchOverrides]=true',
+      )
       if (!res.ok) throw new Error('Failed to fetch products')
       const json = await res.json()
       return (json.docs || []).map((p: any) => ({
         id: String(p.id || p._id),
         name: String(p.name || ''),
         category: p.category,
+        defaultPriceDetails: p.defaultPriceDetails,
+        branchOverrides: p.branchOverrides,
       }))
     },
     METADATA_TTL,

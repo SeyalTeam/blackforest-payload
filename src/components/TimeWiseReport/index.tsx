@@ -348,15 +348,17 @@ const TimeWiseReport: React.FC = () => {
   useEffect(() => {
     const fetchBranches = async () => {
       try {
-        const res = await fetch('/api/branches?limit=1000')
+        const res = await fetch('/api/reports/branches')
         if (!res.ok) return
         const json = await res.json()
         if (json.docs) {
           setBranches(
-            json.docs.map((b: any) => ({
-              id: String(b.id || b._id),
-              name: String(b.name || 'Unknown Branch'),
-            })),
+            json.docs
+              .filter((b: any) => b?.status !== 'inactive')
+              .map((b: any) => ({
+                id: String(b.id || b._id),
+                name: String(b.name || 'Unknown Branch'),
+              })),
           )
         }
       } catch (err) {

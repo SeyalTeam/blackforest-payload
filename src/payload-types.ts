@@ -212,6 +212,7 @@ export interface Config {
     'other-products-inventory-report': OtherProductsInventoryReport;
     'raw-material-inventory-report': RawMaterialInventoryReport;
     'branch-geo-settings': BranchGeoSetting;
+    'factory-settings': FactorySetting;
     'network-status': NetworkStatus;
     'widget-settings': WidgetSetting;
     'customer-offer-settings': CustomerOfferSetting;
@@ -261,6 +262,7 @@ export interface Config {
     'other-products-inventory-report': OtherProductsInventoryReportSelect<false> | OtherProductsInventoryReportSelect<true>;
     'raw-material-inventory-report': RawMaterialInventoryReportSelect<false> | RawMaterialInventoryReportSelect<true>;
     'branch-geo-settings': BranchGeoSettingsSelect<false> | BranchGeoSettingsSelect<true>;
+    'factory-settings': FactorySettingsSelect<false> | FactorySettingsSelect<true>;
     'network-status': NetworkStatusSelect<false> | NetworkStatusSelect<true>;
     'widget-settings': WidgetSettingsSelect<false> | WidgetSettingsSelect<true>;
     'customer-offer-settings': CustomerOfferSettingsSelect<false> | CustomerOfferSettingsSelect<true>;
@@ -334,12 +336,19 @@ export interface Branch {
   company: string | Company;
   name: string;
   address: string;
+  /**
+   * Branches set to Inactive are excluded from all report filters.
+   */
   status: 'active' | 'inactive' | 'others';
   gst: string;
   /**
    * Choose whether GST is inclusive or exclusive for this branch.
    */
   gstMode: 'inclusive' | 'exclusive';
+  /**
+   * Percentage reduced from product MRP/price when invoicing factory stock orders to this branch (e.g., 25 means ₹100 MRP is billed at ₹75).
+   */
+  factoryDiscountPercentage?: number | null;
   phone: string;
   email: string;
   /**
@@ -3300,6 +3309,7 @@ export interface BranchesSelect<T extends boolean = true> {
   status?: T;
   gst?: T;
   gstMode?: T;
+  factoryDiscountPercentage?: T;
   phone?: T;
   email?: T;
   branchPin?: T;
@@ -5418,6 +5428,42 @@ export interface BranchGeoSetting {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "factory-settings".
+ */
+export interface FactorySetting {
+  id: string;
+  company?: (string | null) | Company;
+  name?: string | null;
+  address?: string | null;
+  status?: ('active' | 'inactive' | 'others') | null;
+  gst?: string | null;
+  /**
+   * Default GST calculation mode for factory stock invoices.
+   */
+  gstMode?: ('inclusive' | 'exclusive') | null;
+  fssaiNumber?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  bankName?: string | null;
+  accountNumber?: string | null;
+  ifscCode?: string | null;
+  micrCode?: string | null;
+  factoryDetails?: string | null;
+  upiId?: string | null;
+  qrUpload?: (string | null) | Media;
+  /**
+   * Public IP for factory network identification.
+   */
+  ipAddress?: string | null;
+  /**
+   * IP address of the network printer at the factory.
+   */
+  printerIp?: string | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "network-status".
  */
 export interface NetworkStatus {
@@ -6755,6 +6801,7 @@ export interface MenuSetting {
               | 'database-sync-settings'
               | 'dealer-report'
               | 'expense-report'
+              | 'factory-settings'
               | 'gst-report'
               | 'instock-entry-report'
               | 'inventory-report'
@@ -7312,6 +7359,33 @@ export interface BranchGeoSettingsSelect<T extends boolean = true> {
             };
         id?: T;
       };
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "factory-settings_select".
+ */
+export interface FactorySettingsSelect<T extends boolean = true> {
+  company?: T;
+  name?: T;
+  address?: T;
+  status?: T;
+  gst?: T;
+  gstMode?: T;
+  fssaiNumber?: T;
+  phone?: T;
+  email?: T;
+  bankName?: T;
+  accountNumber?: T;
+  ifscCode?: T;
+  micrCode?: T;
+  factoryDetails?: T;
+  upiId?: T;
+  qrUpload?: T;
+  ipAddress?: T;
+  printerIp?: T;
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;

@@ -107,7 +107,11 @@ export const getCategoryWiseReportData = async (
             in: branchIds,
           },
         }
-      : undefined,
+      : {
+          status: {
+            not_equals: 'inactive',
+          },
+        },
     limit: 100,
     pagination: false,
   })

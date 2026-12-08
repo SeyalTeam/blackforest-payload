@@ -11,6 +11,8 @@ dayjs.tz.setDefault('Asia/Kolkata')
 
 export type DealerReportProductItem = {
   name: string
+  price?: number
+  unit?: string
   quantity?: number
   totalAmount?: number
   photoUrl?: string
@@ -191,6 +193,46 @@ const toNonEmptyString = (value: unknown, fallback = ''): string => {
   return fallback
 }
 
+const resolveProductPriceAndUnit = (
+  productDoc: any,
+  branchId: string,
+): { price?: number; unit?: string } => {
+  if (!productDoc || typeof productDoc !== 'object') return {}
+  const overrides = Array.isArray(productDoc.branchOverrides) ? productDoc.branchOverrides : []
+  const matchedOverride = branchId
+    ? overrides.find((ov: any) => toNonEmptyString(ov?.branch) === branchId)
+    : undefined
+
+  const overridePrice = matchedOverride?.price != null ? Number(matchedOverride.price) : NaN
+  const defaultPrice =
+    productDoc.defaultPriceDetails?.price != null ? Number(productDoc.defaultPriceDetails.price) : NaN
+  const overrideRate = matchedOverride?.rate != null ? Number(matchedOverride.rate) : NaN
+  const defaultRate =
+    productDoc.defaultPriceDetails?.rate != null ? Number(productDoc.defaultPriceDetails.rate) : NaN
+
+  let price: number | undefined
+  if (Number.isFinite(overridePrice) && overridePrice >= 0) {
+    price = overridePrice
+  } else if (Number.isFinite(defaultPrice) && defaultPrice >= 0) {
+    price = defaultPrice
+  } else if (Number.isFinite(overrideRate) && overrideRate >= 0) {
+    price = overrideRate
+  } else if (Number.isFinite(defaultRate) && defaultRate >= 0) {
+    price = defaultRate
+  }
+
+  const unit =
+    toNonEmptyString(matchedOverride?.unit).trim() ||
+    toNonEmptyString(productDoc.defaultPriceDetails?.unit).trim() ||
+    toNonEmptyString(productDoc.unit).trim() ||
+    (Array.isArray(productDoc.variants) && productDoc.variants.length > 0
+      ? toNonEmptyString(productDoc.variants[0]?.unit).trim()
+      : '') ||
+    undefined
+
+  return { price, unit }
+}
+
 export const getDealerReportData = async (
   req: PayloadRequest,
   args: DealerReportArgs = {},
@@ -350,8 +392,29 @@ export const getDealerReportData = async (
     {
       $lookup: {
         from: 'products',
-        localField: 'productsList.product',
-        foreignField: '_id',
+        let: {
+          prodIds: {
+            $map: {
+              input: { $ifNull: ['$productsList', []] },
+              as: 'item',
+              in: {
+                $convert: {
+                  input: '$$item.product',
+                  to: 'objectId',
+                  onError: '$$item.product',
+                  onNull: '$$item.product',
+                },
+              },
+            },
+          },
+        },
+        pipeline: [
+          {
+            $match: {
+              $expr: { $in: ['$_id', '$$prodIds'] },
+            },
+          },
+        ],
         as: 'productsListResolvedProducts',
       },
     },
@@ -409,6 +472,10 @@ export const getDealerReportData = async (
                 in: {
                   id: { $toString: '$$p._id' },
                   name: '$$p.name',
+                  unit: '$$p.unit',
+                  defaultPriceDetails: '$$p.defaultPriceDetails',
+                  branchOverrides: '$$p.branchOverrides',
+                  variants: '$$p.variants',
                 },
               },
             },
@@ -416,7 +483,14 @@ export const getDealerReportData = async (
               $map: {
                 input: '$resolvedProducts',
                 as: 'p',
-                in: '$$p.name',
+                in: {
+                  id: { $toString: '$$p._id' },
+                  name: '$$p.name',
+                  unit: '$$p.unit',
+                  defaultPriceDetails: '$$p.defaultPriceDetails',
+                  branchOverrides: '$$p.branchOverrides',
+                  variants: '$$p.variants',
+                },
               },
             },
           },
@@ -431,6 +505,7 @@ export const getDealerReportData = async (
   const groupsRaw = (await DealerBillingModel.aggregate(pipeline)) as RawDealerGroup[]
 
   const groups: DealerReportGroup[] = groupsRaw.map((group) => {
+    const branchId = toNonEmptyString(group._id)
     const sortedItems = (Array.isArray(group.items) ? [...group.items] : [])
       .sort((a, b) => {
         const aTime = new Date(toDateString(a.time)).getTime()
@@ -466,14 +541,13 @@ export const getDealerReportData = async (
         }
 
         if (Array.isArray(item.productsList) && item.productsList.length > 0) {
-          const resolvedMap = new Map<string, string>()
+          const resolvedMap = new Map<string, any>()
           if (Array.isArray(item.productsListResolvedProducts)) {
             item.productsListResolvedProducts.forEach((p: any) => {
               if (p && typeof p === 'object') {
                 const id = toNonEmptyString(p.id)
-                const name = toNonEmptyString(p.name).trim()
-                if (id && name) {
-                  resolvedMap.set(id, name)
+                if (id) {
+                  resolvedMap.set(id, p)
                 }
               }
             })
@@ -492,24 +566,38 @@ export const getDealerReportData = async (
             })
           }
 
-          item.productsList.forEach((p: any, idx: number) => {
+          item.productsList.forEach((p: any) => {
             if (p && typeof p === 'object') {
               let prodId = ''
               let name = ''
+              let inlineProductObj: any = null
               if (typeof p.product === 'string') {
                 prodId = p.product
               } else if (p.product && typeof p.product === 'object') {
-                prodId = toNonEmptyString(p.product.id || p.product._id)
+                prodId = toNonEmptyString(p.product.id || p.product._id || p.product)
                 name = toNonEmptyString(p.product.name)
+                if (p.product.defaultPriceDetails || p.product.unit || p.product.variants) {
+                  inlineProductObj = p.product
+                }
               }
-              if (!name && prodId) {
-                name = resolvedMap.get(prodId) || ''
+              const resolvedProduct = (prodId ? resolvedMap.get(prodId) : undefined) || inlineProductObj
+              if (!name && resolvedProduct) {
+                name = toNonEmptyString(resolvedProduct.name)
               }
               name = name.trim()
               if (!name) {
                 name = 'Unknown Product'
               }
 
+              const { price: resolvedPrice, unit: resolvedUnit } = resolveProductPriceAndUnit(
+                resolvedProduct,
+                branchId,
+              )
+              const price =
+                p.price != null && Number.isFinite(Number(p.price))
+                  ? Number(p.price)
+                  : resolvedPrice
+              const unit = toNonEmptyString(p.unit).trim() || resolvedUnit
               const quantity = toNumber(p.quantity)
               const totalAmount = toNumber(p.totalAmount)
 
@@ -527,6 +615,8 @@ export const getDealerReportData = async (
 
               products.push({
                 name,
+                price,
+                unit,
                 quantity,
                 totalAmount,
                 photoUrl: photoUrl || undefined,
@@ -534,10 +624,18 @@ export const getDealerReportData = async (
             }
           })
         } else if (Array.isArray(item.products)) {
-          item.products.forEach((p) => {
-            const name = toNonEmptyString(p).trim()
-            if (name.length > 0) {
-              products.push({ name, quantity: 0, totalAmount: 0 })
+          item.products.forEach((p: any) => {
+            if (p && typeof p === 'object') {
+              const name = toNonEmptyString(p.name).trim()
+              if (name.length > 0) {
+                const { price, unit } = resolveProductPriceAndUnit(p, branchId)
+                products.push({ name, price, unit, quantity: 0, totalAmount: 0 })
+              }
+            } else {
+              const name = toNonEmptyString(p).trim()
+              if (name.length > 0) {
+                products.push({ name, quantity: 0, totalAmount: 0 })
+              }
             }
           })
         }

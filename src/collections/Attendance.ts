@@ -55,6 +55,30 @@ const Attendance: CollectionConfig = {
           }
         }
         
+        // Requirement: First attendance session of the day must always be a manual punch-in with a selfie.
+        if (data.activities && Array.isArray(data.activities)) {
+          const origSessions = Array.isArray(originalDoc?.activities)
+            ? originalDoc.activities.filter((a: any) => a.type === 'session')
+            : [];
+          const isAddingFirstSession = operation === 'create' || origSessions.length === 0;
+          if (isAddingFirstSession) {
+            const incomingSessions = data.activities.filter((a: any) => a.type === 'session');
+            if (incomingSessions.length > 0) {
+              const firstSession = [...incomingSessions].sort(
+                (a, b) => new Date(a.punchIn).getTime() - new Date(b.punchIn).getTime(),
+              )[0];
+              if (firstSession) {
+                if (firstSession.punchInType === 'auto' && !firstSession.capturedImage) {
+                  throw new Error('First attendance of the day must be a manual punch-in with a selfie.');
+                }
+                if (firstSession.capturedImage && firstSession.punchInType === 'auto') {
+                  firstSession.punchInType = 'manual';
+                }
+              }
+            }
+          }
+        }
+
         // Requirement: Enforce selfie before closing session (punch-out) UNLESS it's an auto punch-out
         if (data.activities && Array.isArray(data.activities)) {
           for (const activity of data.activities) {

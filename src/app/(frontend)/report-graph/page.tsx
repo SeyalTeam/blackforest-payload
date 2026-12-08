@@ -133,10 +133,14 @@ export default function ReportGraphPage() {
   useEffect(() => {
     const fetchBranches = async () => {
       try {
-        const response = await fetch('/api/branches?limit=1000')
+        const response = await fetch('/api/branches?limit=1000&where[status][not_equals]=inactive')
         const json = await response.json()
         if (json?.docs) {
-          setBranches(json.docs.map((b: any) => ({ id: b.id, name: b.name })))
+          setBranches(
+            json.docs
+              .filter((b: any) => b?.status !== 'inactive')
+              .map((b: any) => ({ id: b.id, name: b.name })),
+          )
         }
       } catch (err) {
         console.error('Error fetching branches:', err)

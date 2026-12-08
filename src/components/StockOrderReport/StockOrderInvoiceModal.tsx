@@ -1,0 +1,537 @@
+'use client'
+
+import React, { useEffect, useMemo, useState } from 'react'
+import { Download, Printer, X } from 'lucide-react'
+import type { StockOrderInvoiceData } from '@/services/reports/stockOrderInvoice'
+
+type BranchOption = {
+  id: string
+  name: string
+  factoryDiscountPercentage?: number
+}
+
+type InvoiceOption = {
+  invoice: string
+  branchId?: string
+  branchName?: string
+  discountPercentage?: number
+}
+
+type StockOrderInvoiceModalProps = {
+  isOpen: boolean
+  onClose: () => void
+  initialInvoice?: string
+  initialBranchId?: string
+  startDate: string
+  endDate: string
+  department?: string
+  category?: string
+  product?: string
+  orderType?: string
+  branches: BranchOption[]
+  invoiceOptions: InvoiceOption[]
+}
+
+const formatMoney = (val: number) =>
+  Number(val || 0).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+
+const formatDateTime = (iso?: string) => {
+  if (!iso) return '-'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '-'
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
+
+export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
+  isOpen,
+  onClose,
+  initialInvoice = '',
+  initialBranchId = '',
+  startDate,
+  endDate,
+  department = '',
+  category = '',
+  product = '',
+  orderType = '',
+  branches,
+  invoiceOptions,
+}) => {
+  const [targetInvoice, setTargetInvoice] = useState(initialInvoice)
+  const [targetBranchId, setTargetBranchId] = useState(initialBranchId)
+  const [qtyBasis, setQtyBasis] = useState<
+    'sending' | 'confirmed' | 'picked' | 'received' | 'ordered'
+  >('sending')
+  const [gstMode, setGstMode] = useState<'auto' | 'exclusive' | 'inclusive'>('auto')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [invoiceData, setInvoiceData] = useState<StockOrderInvoiceData | null>(null)
+
+  useEffect(() => {
+    if (!isOpen) return
+    setTargetInvoice(initialInvoice)
+    if (initialBranchId) {
+      setTargetBranchId(initialBranchId)
+    } else if (!initialInvoice && branches.length === 1) {
+      setTargetBranchId(branches[0].id)
+    } else if (!initialInvoice && invoiceOptions.length > 0 && invoiceOptions[0].branchId) {
+      setTargetBranchId(invoiceOptions[0].branchId)
+    } else {
+      setTargetBranchId('')
+    }
+  }, [isOpen, initialInvoice, initialBranchId, branches, invoiceOptions])
+
+  const queryParamsString = useMemo(() => {
+    const params = new URLSearchParams()
+    if (targetInvoice) {
+      params.set('invoice', targetInvoice)
+    } else {
+      if (targetBranchId) params.set('branch', targetBranchId)
+      if (startDate) params.set('startDate', startDate)
+      if (endDate) params.set('endDate', endDate)
+    }
+    if (department) params.set('department', department)
+    if (category) params.set('category', category)
+    if (product) params.set('product', product)
+    if (orderType) params.set('orderType', orderType)
+    params.set('qtyBasis', qtyBasis)
+    if (gstMode !== 'auto') params.set('gstMode', gstMode)
+    return params.toString()
+  }, [
+    targetInvoice,
+    targetBranchId,
+    startDate,
+    endDate,
+    department,
+    category,
+    product,
+    orderType,
+    qtyBasis,
+    gstMode,
+  ])
+
+  useEffect(() => {
+    if (!isOpen) return
+    if (!targetInvoice && !targetBranchId) {
+      setInvoiceData(null)
+      setError('Select a branch or stock order invoice to generate the Factory Tax Invoice.')
+      return
+    }
+
+    let cancelled = false
+    const fetchInvoice = async () => {
+      setLoading(true)
+      setError('')
+      try {
+        const res = await fetch(`/api/reports/stock-order/invoice?${queryParamsString}`)
+        const json = await res.json()
+        if (!res.ok) {
+          throw new Error(json?.message || 'Failed to load stock order invoice')
+        }
+        if (!cancelled) {
+          setInvoiceData(json)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setInvoiceData(null)
+          setError(err instanceof Error ? err.message : 'Failed to load stock order invoice')
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      }
+    }
+
+    fetchInvoice()
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, queryParamsString, targetInvoice, targetBranchId])
+
+  if (!isOpen) return null
+
+  const pdfDownloadUrl = `/api/reports/stock-order/invoice?${queryParamsString}&format=pdf`
+
+  return (
+    <div className="stock-invoice-overlay" onClick={onClose}>
+      <div className="stock-invoice-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="stock-invoice-toolbar">
+          <div className="stock-invoice-toolbar-left">
+            <h2>Factory Stock Order Invoice</h2>
+            <div className="stock-invoice-controls">
+              <label>
+                <span>Invoice / Mode</span>
+                <select
+                  value={targetInvoice}
+                  onChange={(e) => setTargetInvoice(e.target.value)}
+                >
+                  <option value="">Consolidated (Branch + Date)</option>
+                  {invoiceOptions.map((inv) => (
+                    <option key={inv.invoice} value={inv.invoice}>
+                      {inv.invoice}
+                      {inv.branchName ? ` — ${inv.branchName}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {!targetInvoice && (
+                <label>
+                  <span>Branch</span>
+                  <select
+                    value={targetBranchId}
+                    onChange={(e) => setTargetBranchId(e.target.value)}
+                  >
+                    <option value="">Select Branch...</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                        {b.factoryDiscountPercentage
+                          ? ` (${b.factoryDiscountPercentage}% off)`
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <label>
+                <span>Qty Basis</span>
+                <select
+                  value={qtyBasis}
+                  onChange={(e) => setQtyBasis(e.target.value as any)}
+                >
+                  <option value="sending">Chef Approved (Sent)</option>
+                  <option value="confirmed">Supervisor Confirmed</option>
+                  <option value="picked">Driver Picked</option>
+                  <option value="received">Branch Received</option>
+                  <option value="ordered">Branch Ordered</option>
+                </select>
+              </label>
+
+              <label>
+                <span>GST Mode</span>
+                <select
+                  value={gstMode}
+                  onChange={(e) => setGstMode(e.target.value as any)}
+                >
+                  <option value="auto">
+                    Branch Default (
+                    {invoiceData?.branchDefaultGstMode === 'exclusive'
+                      ? 'Exclusive'
+                      : 'Inclusive'}
+                    )
+                  </option>
+                  <option value="exclusive">Exclusive (+ GST)</option>
+                  <option value="inclusive">Inclusive (GST Incl.)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="stock-invoice-toolbar-actions">
+            <button
+              type="button"
+              className="invoice-action-btn"
+              onClick={() => window.print()}
+              disabled={!invoiceData || loading}
+            >
+              <Printer size={16} />
+              <span>Print</span>
+            </button>
+            <a
+              className={`invoice-action-btn primary${!invoiceData || loading ? ' disabled' : ''}`}
+              href={invoiceData ? pdfDownloadUrl : '#'}
+              onClick={(e) => {
+                if (!invoiceData || loading) e.preventDefault()
+              }}
+              download
+            >
+              <Download size={16} />
+              <span>Download PDF</span>
+            </a>
+            <button
+              type="button"
+              className="invoice-close-btn"
+              onClick={onClose}
+              aria-label="Close invoice"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        <div className="stock-invoice-body">
+          {loading && <div className="stock-invoice-status">Preparing factory tax invoice...</div>}
+          {!loading && error && <div className="stock-invoice-error">{error}</div>}
+          {!loading && invoiceData && (
+            <div className="stock-invoice-sheet" id="stock-order-factory-invoice">
+              <div className="sheet-banner">TAX INVOICE — FACTORY STOCK SUPPLY</div>
+
+              <div className="sheet-parties">
+                <div className="sheet-party-box">
+                  <div className="party-label">SUPPLIER (FACTORY)</div>
+                  <div className="party-name">{invoiceData.seller.name}</div>
+                  {invoiceData.seller.address && (
+                    <div className="party-line">{invoiceData.seller.address}</div>
+                  )}
+                  {(invoiceData.seller.phone || invoiceData.seller.email) && (
+                    <div className="party-line">
+                      {invoiceData.seller.phone ? `Ph: ${invoiceData.seller.phone}` : ''}
+                      {invoiceData.seller.phone && invoiceData.seller.email ? '  |  ' : ''}
+                      {invoiceData.seller.email ? `Email: ${invoiceData.seller.email}` : ''}
+                    </div>
+                  )}
+                  {(invoiceData.seller.gstin || invoiceData.seller.fssaiNumber) && (
+                    <div className="party-line bold">
+                      {invoiceData.seller.gstin ? `GSTIN: ${invoiceData.seller.gstin}` : ''}
+                      {invoiceData.seller.gstin && invoiceData.seller.fssaiNumber ? '  |  ' : ''}
+                      {invoiceData.seller.fssaiNumber
+                        ? `FSSAI: ${invoiceData.seller.fssaiNumber}`
+                        : ''}
+                    </div>
+                  )}
+                </div>
+
+                <div className="sheet-meta-box">
+                  <div>
+                    <span>Invoice No:</span>
+                    <strong>{invoiceData.invoiceNumber}</strong>
+                  </div>
+                  <div>
+                    <span>Order Date:</span>
+                    <span>{formatDateTime(invoiceData.orderDate)}</span>
+                  </div>
+                  <div>
+                    <span>Delivery Date:</span>
+                    <span>{formatDateTime(invoiceData.deliveryDate)}</span>
+                  </div>
+                  {invoiceData.approvedDate && (
+                    <div>
+                      <span>Chef Approved:</span>
+                      <span>{formatDateTime(invoiceData.approvedDate)}</span>
+                    </div>
+                  )}
+                  <div>
+                    <span>GST Pricing:</span>
+                    <span>
+                      {invoiceData.gstMode === 'exclusive'
+                        ? 'Exclusive (+ GST)'
+                        : 'Inclusive'}
+                    </span>
+                  </div>
+                  {invoiceData.isConsolidated && (
+                    <div>
+                      <span>Orders Included:</span>
+                      <span>{invoiceData.orderCount}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="sheet-buyer">
+                <div className="party-label">BILL TO / SHIP TO (BRANCH)</div>
+                <div className="buyer-row">
+                  <div>
+                    <div className="party-name">{invoiceData.buyer.name}</div>
+                    {invoiceData.buyer.address && (
+                      <div className="party-line">{invoiceData.buyer.address}</div>
+                    )}
+                    <div className="party-line">
+                      {invoiceData.buyer.phone ? `Ph: ${invoiceData.buyer.phone}` : ''}
+                      {invoiceData.buyer.phone && invoiceData.buyer.email ? '  |  ' : ''}
+                      {invoiceData.buyer.email ? `Email: ${invoiceData.buyer.email}` : ''}
+                    </div>
+                    {invoiceData.buyer.gstin && (
+                      <div className="party-line bold">
+                        Branch GSTIN: {invoiceData.buyer.gstin}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {invoiceData.items.length === 0 ? (
+                <div className="sheet-empty">
+                  No approved/dispatched items found for this selection under &ldquo;
+                  {qtyBasis}&rdquo; quantity basis.
+                </div>
+              ) : (
+                <>
+                  <table className="sheet-items-table">
+                    <thead>
+                      <tr>
+                        <th style={{ textAlign: 'center', width: '36px' }}>#</th>
+                        <th style={{ textAlign: 'left' }}>Item Description</th>
+                        <th style={{ textAlign: 'center', width: '74px' }}>HSN</th>
+                        <th style={{ textAlign: 'right', width: '58px' }}>Qty</th>
+                        <th style={{ textAlign: 'right', width: '74px' }}>MRP (₹)</th>
+                        <th style={{ textAlign: 'right', width: '58px' }}>Disc %</th>
+                        <th style={{ textAlign: 'right', width: '80px' }}>Rate (₹)</th>
+                        <th style={{ textAlign: 'right', width: '86px' }}>Taxable (₹)</th>
+                        <th style={{ textAlign: 'right', width: '54px' }}>GST %</th>
+                        <th style={{ textAlign: 'right', width: '78px' }}>GST (₹)</th>
+                        <th style={{ textAlign: 'right', width: '88px' }}>Total (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoiceData.items.map((item, idx) => (
+                        <tr key={`${item.productId}-${idx}`}>
+                          <td style={{ textAlign: 'center' }}>{idx + 1}</td>
+                          <td>
+                            <div className="item-title">{item.productName}</div>
+                          </td>
+                          <td style={{ textAlign: 'center' }}>{item.hsnCode || '-'}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 600 }}>{item.qty}</td>
+                          <td style={{ textAlign: 'right' }}>{formatMoney(item.mrpUnitPrice)}</td>
+                          <td style={{ textAlign: 'right' }}>{item.discountPercentage}%</td>
+                          <td style={{ textAlign: 'right', fontWeight: 600 }}>
+                            {formatMoney(item.discountedUnitPrice)}
+                          </td>
+                          <td style={{ textAlign: 'right' }}>{formatMoney(item.taxableAmount)}</td>
+                          <td style={{ textAlign: 'right' }}>{item.gstRate}%</td>
+                          <td style={{ textAlign: 'right' }}>{formatMoney(item.gstAmount)}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                            {formatMoney(item.lineTotal)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  <div className="sheet-bottom">
+                    <div className="sheet-gst-summary">
+                      <div className="sub-heading">GST TAX BREAKDOWN</div>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th style={{ textAlign: 'left' }}>GST Slab</th>
+                            <th style={{ textAlign: 'right' }}>Taxable (₹)</th>
+                            <th style={{ textAlign: 'right' }}>CGST (₹)</th>
+                            <th style={{ textAlign: 'right' }}>SGST (₹)</th>
+                            <th style={{ textAlign: 'right' }}>Total GST (₹)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {invoiceData.gstSummary.map((slab) => (
+                            <tr key={slab.gstRate}>
+                              <td>{slab.gstRate}%</td>
+                              <td style={{ textAlign: 'right' }}>
+                                {formatMoney(slab.taxableAmount)}
+                              </td>
+                              <td style={{ textAlign: 'right' }}>{formatMoney(slab.cgstAmount)}</td>
+                              <td style={{ textAlign: 'right' }}>{formatMoney(slab.sgstAmount)}</td>
+                              <td style={{ textAlign: 'right', fontWeight: 600 }}>
+                                {formatMoney(slab.gstAmount)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {(invoiceData.seller.bankName ||
+                        invoiceData.seller.accountNumber ||
+                        invoiceData.seller.ifscCode ||
+                        invoiceData.seller.upiId) && (
+                        <div className="sheet-bank-details" style={{ marginTop: '12px', padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px' }}>
+                          <div className="sub-heading" style={{ marginBottom: '4px' }}>
+                            FACTORY BANK DETAILS
+                          </div>
+                          <div style={{ fontSize: '11.5px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            {(invoiceData.seller.bankName || invoiceData.seller.ifscCode) && (
+                              <div>
+                                {invoiceData.seller.bankName
+                                  ? `Bank: ${invoiceData.seller.bankName}`
+                                  : ''}
+                                {invoiceData.seller.bankName && invoiceData.seller.ifscCode
+                                  ? '  |  '
+                                  : ''}
+                                {invoiceData.seller.ifscCode
+                                  ? `IFSC: ${invoiceData.seller.ifscCode}`
+                                  : ''}
+                              </div>
+                            )}
+                            {(invoiceData.seller.accountNumber || invoiceData.seller.upiId) && (
+                              <div>
+                                {invoiceData.seller.accountNumber
+                                  ? `A/C: ${invoiceData.seller.accountNumber}`
+                                  : ''}
+                                {invoiceData.seller.accountNumber && invoiceData.seller.upiId
+                                  ? '  |  '
+                                  : ''}
+                                {invoiceData.seller.upiId ? `UPI: ${invoiceData.seller.upiId}` : ''}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="sheet-totals">
+                      <div>
+                        <span>Total Qty</span>
+                        <span>{invoiceData.totals.totalQty}</span>
+                      </div>
+                      <div>
+                        <span>Total MRP Value</span>
+                        <span>₹ {formatMoney(invoiceData.totals.totalMrpAmount)}</span>
+                      </div>
+                      <div className="discount-line">
+                        <span>Branch Discount ({invoiceData.discountPercentage}%)</span>
+                        <span>- ₹ {formatMoney(invoiceData.totals.totalDiscountAmount)}</span>
+                      </div>
+                      <div>
+                        <span>Taxable Value</span>
+                        <span>₹ {formatMoney(invoiceData.totals.totalTaxableAmount)}</span>
+                      </div>
+                      <div>
+                        <span>CGST</span>
+                        <span>₹ {formatMoney(invoiceData.totals.totalCgstAmount)}</span>
+                      </div>
+                      <div>
+                        <span>SGST</span>
+                        <span>₹ {formatMoney(invoiceData.totals.totalSgstAmount)}</span>
+                      </div>
+                      <div>
+                        <span>Total GST</span>
+                        <span>₹ {formatMoney(invoiceData.totals.totalGstAmount)}</span>
+                      </div>
+                      <div>
+                        <span>Round Off</span>
+                        <span>
+                          {invoiceData.totals.roundOffAmount >= 0 ? '+' : ''}₹{' '}
+                          {formatMoney(invoiceData.totals.roundOffAmount)}
+                        </span>
+                      </div>
+                      <div className="grand-total-line">
+                        <span>GRAND TOTAL</span>
+                        <span>
+                          ₹ {invoiceData.totals.grandTotal.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="sheet-signatures">
+                <div>Prepared By (Factory / Chef)</div>
+                <div>Checked By (Supervisor)</div>
+                <div>Received By (Branch)</div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

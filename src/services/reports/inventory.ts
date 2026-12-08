@@ -148,6 +148,8 @@ export const getInventoryReportData = async (
   const branchQuery: any = { and: [] }
   if (scopedBranchIds) {
     branchQuery.and.push({ id: { in: scopedBranchIds } })
+  } else {
+    branchQuery.and.push({ status: { not_equals: 'inactive' } })
   }
 
   const allowedCompanies = [

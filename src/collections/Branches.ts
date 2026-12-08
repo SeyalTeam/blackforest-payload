@@ -24,7 +24,7 @@ export const Branches: CollectionConfig = {
   ],
   admin: {
     useAsTitle: 'name',
-    defaultColumns: ['name', 'company', 'branchPin', 'status'],
+    defaultColumns: ['name', 'company', 'branchPin', 'factoryDiscountPercentage', 'status'],
   },
   hooks: {
     beforeChange: [
@@ -112,6 +112,9 @@ export const Branches: CollectionConfig = {
       ],
       defaultValue: 'active',
       required: true,
+      admin: {
+        description: 'Branches set to Inactive are excluded from all report filters.',
+      },
     },
     {
       name: 'gst',
@@ -130,6 +133,19 @@ export const Branches: CollectionConfig = {
       required: true,
       admin: {
         description: 'Choose whether GST is inclusive or exclusive for this branch.',
+      },
+    },
+    {
+      name: 'factoryDiscountPercentage',
+      label: 'Factory Discount (%)',
+      type: 'number',
+      min: 0,
+      max: 100,
+      defaultValue: 0,
+      admin: {
+        description:
+          'Percentage reduced from product MRP/price when invoicing factory stock orders to this branch (e.g., 25 means ₹100 MRP is billed at ₹75).',
+        step: 0.01,
       },
     },
     {

@@ -1,4 +1,4 @@
-import type { PayloadHandler, PayloadRequest } from 'payload'
+import type { PayloadHandler, PayloadRequest, Where } from 'payload'
 import { resolveReportBranchScope } from './reportScope'
 
 export const getReportBranchesHandler: PayloadHandler = async (
@@ -8,15 +8,20 @@ export const getReportBranchesHandler: PayloadHandler = async (
   const { branchIds, errorResponse } = await resolveReportBranchScope(req, branchParam)
   if (errorResponse) return errorResponse
 
+  const where: Where = {
+    status: {
+      not_equals: 'inactive',
+    },
+  }
+  if (branchIds) {
+    where.id = {
+      in: branchIds,
+    }
+  }
+
   const result = await req.payload.find({
     collection: 'branches',
-    where: branchIds
-      ? {
-          id: {
-            in: branchIds,
-          },
-        }
-      : undefined,
+    where,
     sort: 'name',
     depth: 1,
     limit: 1000,

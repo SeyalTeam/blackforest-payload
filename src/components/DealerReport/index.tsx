@@ -32,6 +32,8 @@ type SelectOption = {
 
 export type DealerReportProductItem = {
   name: string
+  price?: number
+  unit?: string
   quantity?: number
   totalAmount?: number
   photoUrl?: string
@@ -1375,7 +1377,7 @@ const DealerReport: React.FC = () => {
                     <table>
                       <thead>
                         <tr>
-                          <th style={{ width: '2%' }}>S.NO</th>
+                          <th style={{ width: '2%', whiteSpace: 'nowrap' }}>S.NO</th>
                           <th style={{ width: '15%' }}>Dealer</th>
                           {visibleColumns.includes('branch') && (
                             <th style={{ width: '10%' }}>Branch</th>
@@ -1385,10 +1387,10 @@ const DealerReport: React.FC = () => {
                           <th style={{ width: '7%', textAlign: 'right' }}>Balance</th>
                           <th style={{ width: '7%', textAlign: 'center' }}>Status</th>
                           {visibleColumns.includes('bankAccount') && (
-                            <th style={{ width: '10%', textAlign: 'center' }}>Bank Acc No</th>
+                            <th style={{ width: '10%', textAlign: 'center', whiteSpace: 'nowrap' }}>Bank Acc No</th>
                           )}
                           {visibleColumns.includes('plannedPaymentDate') && (
-                            <th style={{ width: '10%', textAlign: 'center' }}>Planned Pay Date</th>
+                            <th style={{ width: '10%', textAlign: 'center', whiteSpace: 'nowrap' }}>Planned Pay Date</th>
                           )}
                           {!isStoreKeeper && visibleColumns.includes('notes') && (
                             <th style={{ width: '10%', textAlign: 'center' }}>Verification & Notes</th>
@@ -1397,12 +1399,12 @@ const DealerReport: React.FC = () => {
                             <th style={{ width: '5%', textAlign: 'center' }}>History</th>
                           )}
                           {visibleColumns.includes('billCopy') && (
-                            <th style={{ width: '5%', textAlign: 'center' }}>Bill Copy</th>
+                            <th style={{ width: '5%', textAlign: 'center', whiteSpace: 'nowrap' }}>Bill Copy</th>
                           )}
                           {visibleColumns.includes('photos') && (
                             <th style={{ width: '5%', textAlign: 'center' }}>Photos</th>
                           )}
-                          <th style={{ width: '10%', textAlign: 'right' }}>Date & Time</th>
+                          <th style={{ width: '10%', textAlign: 'right', whiteSpace: 'nowrap' }}>Date & Time</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1795,8 +1797,19 @@ const DealerReport: React.FC = () => {
                                   </div>
                                 </td>
                               )}
-                              <td className="time-cell" title={item.time} style={{ textAlign: 'right', fontSize: '0.85rem', color: 'var(--theme-text-secondary)' }}>
-                                {dayjs(item.time).tz('Asia/Kolkata').format('DD-MM-YY hh:mm A')}
+                              <td className="time-cell" title={item.time}>
+                                {item.time ? (
+                                  <>
+                                    <div className="time-cell-date">
+                                      {dayjs(item.time).tz('Asia/Kolkata').format('DD-MM-YYYY')}
+                                    </div>
+                                    <div className="time-cell-time">
+                                      {dayjs(item.time).tz('Asia/Kolkata').format('hh:mm A')}
+                                    </div>
+                                  </>
+                                ) : (
+                                  '-'
+                                )}
                               </td>
                             </tr>
                           )
@@ -2269,10 +2282,12 @@ const DealerReport: React.FC = () => {
                 <thead>
                   <tr>
                     <th style={{ width: '5%' }}>#</th>
-                    <th style={{ width: '12%', textAlign: 'center' }}>Photo</th>
+                    <th style={{ width: '10%', textAlign: 'center' }}>Photo</th>
                     <th>Product Name</th>
-                    <th style={{ textAlign: 'right', width: '25%' }}>Quantity / Count</th>
-                    <th style={{ textAlign: 'right', width: '25%' }}>Total Price (₹)</th>
+                    <th style={{ textAlign: 'right', width: '14%', whiteSpace: 'nowrap' }}>Price (₹)</th>
+                    <th style={{ textAlign: 'center', width: '12%' }}>Unit</th>
+                    <th style={{ textAlign: 'right', width: '16%', whiteSpace: 'nowrap' }}>Quantity / Count</th>
+                    <th style={{ textAlign: 'right', width: '18%', whiteSpace: 'nowrap' }}>Total Price (₹)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2300,10 +2315,22 @@ const DealerReport: React.FC = () => {
                         )}
                       </td>
                       <td style={{ fontWeight: 600 }}>{prod.name}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 600 }}>
+                      <td style={{ textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {prod.price !== undefined && prod.price !== null
+                          ? `₹${prod.price.toLocaleString('en-IN')}`
+                          : '-'}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        {prod.unit ? (
+                          <span className="product-unit-badge">{prod.unit}</span>
+                        ) : (
+                          <span style={{ opacity: 0.3 }}>-</span>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>
                         {prod.quantity ? prod.quantity.toLocaleString('en-IN') : '-'}
                       </td>
-                      <td style={{ textAlign: 'right', fontWeight: 700, color: '#10b981' }}>
+                      <td style={{ textAlign: 'right', fontWeight: 700, color: '#10b981', whiteSpace: 'nowrap' }}>
                         {prod.totalAmount ? `₹${prod.totalAmount.toLocaleString('en-IN')}` : '-'}
                       </td>
                     </tr>
@@ -2312,11 +2339,11 @@ const DealerReport: React.FC = () => {
                 {previewProducts.some((p) => p.totalAmount || p.quantity) && (
                   <tfoot>
                     <tr style={{ borderTop: '2px solid var(--theme-elevation-200)', fontWeight: 700 }}>
-                      <td colSpan={3} style={{ textAlign: 'right' }}>Total:</td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td colSpan={5} style={{ textAlign: 'right' }}>Total:</td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                         {previewProducts.reduce((sum, p) => sum + (p.quantity || 0), 0).toLocaleString('en-IN')}
                       </td>
-                      <td style={{ textAlign: 'right', color: '#10b981' }}>
+                      <td style={{ textAlign: 'right', color: '#10b981', whiteSpace: 'nowrap' }}>
                         ₹{previewProducts.reduce((sum, p) => sum + (p.totalAmount || 0), 0).toLocaleString('en-IN')}
                       </td>
                     </tr>

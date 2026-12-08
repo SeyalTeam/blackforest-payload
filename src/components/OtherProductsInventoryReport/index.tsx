@@ -270,7 +270,7 @@ const OtherProductsInventoryReport: React.FC = () => {
     const fetchOptions = async () => {
       try {
         const [branchRes, dealerRes, categoryRes, productRes] = await Promise.all([
-          fetch('/api/branches?limit=1000'),
+          fetch('/api/reports/branches'),
           fetch('/api/dealers?limit=1000'),
           fetch('/api/categories?limit=1000'),
           fetch('/api/products?limit=1000'),
@@ -281,7 +281,11 @@ const OtherProductsInventoryReport: React.FC = () => {
         const productData = await productRes.json()
 
         if (branchData.docs) {
-          setBranches(branchData.docs.map((b: any) => ({ id: b.id, name: b.name })))
+          setBranches(
+            branchData.docs
+              .filter((b: any) => b?.status !== 'inactive')
+              .map((b: any) => ({ id: b.id, name: b.name })),
+          )
         }
         if (dealerData.docs) {
           setDealers(

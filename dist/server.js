@@ -3450,7 +3450,7 @@ var init_Branches = __esm({
       ],
       admin: {
         useAsTitle: "name",
-        defaultColumns: ["name", "company", "branchPin", "status"]
+        defaultColumns: ["name", "company", "branchPin", "factoryDiscountPercentage", "status"]
       },
       hooks: {
         beforeChange: [
@@ -3519,7 +3519,10 @@ var init_Branches = __esm({
             { label: "Others", value: "others" }
           ],
           defaultValue: "active",
-          required: true
+          required: true,
+          admin: {
+            description: "Branches set to Inactive are excluded from all report filters."
+          }
         },
         {
           name: "gst",
@@ -3538,6 +3541,18 @@ var init_Branches = __esm({
           required: true,
           admin: {
             description: "Choose whether GST is inclusive or exclusive for this branch."
+          }
+        },
+        {
+          name: "factoryDiscountPercentage",
+          label: "Factory Discount (%)",
+          type: "number",
+          min: 0,
+          max: 100,
+          defaultValue: 0,
+          admin: {
+            description: "Percentage reduced from product MRP/price when invoicing factory stock orders to this branch (e.g., 25 means \u20B9100 MRP is billed at \u20B975).",
+            step: 0.01
           }
         },
         {
@@ -4127,7 +4142,7 @@ var init_Products = __esm({
           }
           return true;
         },
-        create: ({ req: { user } }) => user?.role === "superadmin" || user?.role === "admin" || user?.role === "company" || user?.role === "branch",
+        create: ({ req: { user } }) => user?.role === "superadmin" || user?.role === "admin" || user?.role === "company" || user?.role === "branch" || user?.role === "chef" || user?.role === "kitchen",
         update: () => true,
         // Made public to allow updates without authentication
         delete: ({ req: { user } }) => user?.role === "superadmin"
@@ -4136,6 +4151,9 @@ var init_Products = __esm({
         beforeChange: [
           async ({ data, req, operation, originalDoc: _originalDoc }) => {
             if (operation === "create") {
+              if (req.user && !data.createdBy) {
+                data.createdBy = req.user.id;
+              }
               const lastProduct = await req.payload.find({
                 collection: "products",
                 limit: 1,
@@ -4471,6 +4489,40 @@ var init_Products = __esm({
           }
         },
         {
+          name: "createdBy",
+          type: "relationship",
+          relationTo: "users",
+          required: false,
+          admin: {
+            position: "sidebar",
+            readOnly: true
+          }
+        },
+        {
+          name: "recipeStatus",
+          type: "select",
+          defaultValue: "none",
+          options: [
+            { label: "No Recipe", value: "none" },
+            { label: "Draft", value: "draft" },
+            { label: "Pending for Approval", value: "pending" },
+            { label: "Approved (Standard)", value: "approved" },
+            { label: "Send Back", value: "send_back" }
+          ],
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "activeRecipe",
+          type: "relationship",
+          relationTo: "recipes",
+          required: false,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
           type: "row",
           // Groups the next fields horizontally in the same row
           fields: [
@@ -4788,6 +4840,591 @@ var init_Products = __esm({
       ]
     };
     Products_default = Products;
+  }
+});
+
+// src/collections/Recipes.ts
+var extractRelId, toNumber, isApproverRole, Recipes, Recipes_default;
+var init_Recipes = __esm({
+  "src/collections/Recipes.ts"() {
+    "use strict";
+    extractRelId = (val) => {
+      if (!val) return null;
+      if (typeof val === "string") return val.trim() || null;
+      if (typeof val === "object" && val !== null) {
+        const obj = val;
+        const raw = obj.id ?? obj._id ?? obj.value;
+        if (typeof raw === "string" || typeof raw === "number") {
+          return String(raw).trim() || null;
+        }
+      }
+      return null;
+    };
+    toNumber = (val) => {
+      if (typeof val === "number" && Number.isFinite(val)) return val;
+      if (typeof val === "string") {
+        const parsed = Number(val.trim());
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      return 0;
+    };
+    isApproverRole = (role) => ["superadmin", "admin", "company", "manager"].includes((role || "").toLowerCase());
+    Recipes = {
+      slug: "recipes",
+      admin: {
+        useAsTitle: "title",
+        group: "Inventory",
+        defaultColumns: ["title", "product", "recipeType", "status", "updatedAt"]
+      },
+      access: {
+        read: ({ req: { user } }) => Boolean(user),
+        create: ({ req: { user } }) => Boolean(
+          user && [
+            "superadmin",
+            "admin",
+            "company",
+            "branch",
+            "chef",
+            "kitchen",
+            "manager"
+          ].includes(user.role)
+        ),
+        update: ({ req: { user } }) => Boolean(
+          user && [
+            "superadmin",
+            "admin",
+            "company",
+            "branch",
+            "chef",
+            "kitchen",
+            "manager"
+          ].includes(user.role)
+        ),
+        delete: ({ req: { user } }) => user?.role === "superadmin" || user?.role === "admin"
+      },
+      hooks: {
+        beforeChange: [
+          async ({ data, req, operation, originalDoc }) => {
+            const nextData = { ...data || {} };
+            const productId = extractRelId(nextData.product) || extractRelId(originalDoc?.product);
+            let productName = "";
+            let productCategoryId = null;
+            let productSellingPrice = 0;
+            if (productId) {
+              try {
+                const productDoc = await req.payload.findByID({
+                  collection: "products",
+                  id: productId,
+                  depth: 0,
+                  overrideAccess: true
+                });
+                if (productDoc) {
+                  productName = String(productDoc.name || "").trim();
+                  productCategoryId = extractRelId(productDoc.category);
+                  productSellingPrice = toNumber(productDoc.defaultPriceDetails?.price);
+                }
+              } catch (_e) {
+              }
+            }
+            if (!nextData.category && productCategoryId) {
+              nextData.category = productCategoryId;
+            }
+            if (!nextData.title && productName) {
+              const rType = nextData.recipeType || originalDoc?.recipeType || "trial";
+              nextData.title = rType === "standard" ? `${productName} (Standard)` : `${productName} (Trial)`;
+            }
+            if (operation === "create" && req.user) {
+              nextData.submittedBy = nextData.submittedBy || req.user.id;
+            }
+            const requestedStatus = nextData.status ?? originalDoc?.status ?? "pending";
+            if (!isApproverRole(req.user?.role)) {
+              if (requestedStatus === "approved") {
+                nextData.status = "pending";
+              }
+              if ((nextData.recipeType ?? originalDoc?.recipeType) === "standard" && operation === "create") {
+                nextData.recipeType = "trial";
+              }
+            } else if (nextData.status === "approved") {
+              nextData.recipeType = "standard";
+              nextData.approvedBy = req.user?.id;
+              nextData.approvedAt = (/* @__PURE__ */ new Date()).toISOString();
+            }
+            const rawIngredients = Array.isArray(nextData.ingredients) ? nextData.ingredients : Array.isArray(originalDoc?.ingredients) ? originalDoc.ingredients : [];
+            let ingredientTotalCost = 0;
+            if (Array.isArray(nextData.ingredients)) {
+              nextData.ingredients = nextData.ingredients.map((item) => {
+                const qty = toNumber(item?.quantity);
+                const unitCost = toNumber(item?.unitCost);
+                const totalCost = toNumber(item?.totalCost) > 0 ? toNumber(item?.totalCost) : Number((qty * unitCost).toFixed(2));
+                ingredientTotalCost += totalCost;
+                return {
+                  ...item,
+                  quantity: qty,
+                  unitCost,
+                  totalCost
+                };
+              });
+            } else {
+              for (const item of rawIngredients) {
+                const qty = toNumber(item?.quantity);
+                const unitCost = toNumber(item?.unitCost);
+                const totalCost = toNumber(item?.totalCost) > 0 ? toNumber(item?.totalCost) : qty * unitCost;
+                ingredientTotalCost += totalCost;
+              }
+            }
+            if (Array.isArray(nextData.steps)) {
+              nextData.steps = nextData.steps.map((step, index) => ({
+                ...step,
+                stepNumber: toNumber(step?.stepNumber) > 0 ? toNumber(step.stepNumber) : index + 1
+              }));
+            }
+            const existingCosting = {
+              ...originalDoc?.costing || {},
+              ...nextData.costing || {}
+            };
+            const yieldQty = Math.max(
+              1,
+              toNumber(nextData.yieldQuantity ?? originalDoc?.yieldQuantity) || 1
+            );
+            const resolvedIngredientCost = ingredientTotalCost > 0 ? Number(ingredientTotalCost.toFixed(2)) : toNumber(existingCosting.ingredientCost);
+            const otherCost = toNumber(existingCosting.otherCost);
+            const totalBatchCost = resolvedIngredientCost + otherCost;
+            const totalCostPerUnit = Number((totalBatchCost / yieldQty).toFixed(2));
+            const sellingPrice = toNumber(existingCosting.sellingPrice) > 0 ? toNumber(existingCosting.sellingPrice) : productSellingPrice;
+            const grossProfit = sellingPrice > 0 ? Number((sellingPrice - totalCostPerUnit).toFixed(2)) : 0;
+            const profitPercent = sellingPrice > 0 ? Number((grossProfit / sellingPrice * 100).toFixed(1)) : 0;
+            nextData.costing = {
+              ingredientCost: resolvedIngredientCost,
+              otherCost,
+              totalCostPerUnit,
+              sellingPrice,
+              grossProfit,
+              profitPercent
+            };
+            return nextData;
+          }
+        ],
+        afterChange: [
+          async ({ doc, req }) => {
+            const productId = extractRelId(doc?.product);
+            if (!productId) return doc;
+            try {
+              const status = doc?.status || "pending";
+              const updateData = {
+                recipeStatus: status
+              };
+              if (status === "approved") {
+                updateData.activeRecipe = doc.id;
+              }
+              await req.payload.update({
+                collection: "products",
+                id: productId,
+                data: updateData,
+                overrideAccess: true
+              });
+            } catch (_e) {
+            }
+            return doc;
+          }
+        ]
+      },
+      fields: [
+        {
+          name: "title",
+          type: "text",
+          required: false
+        },
+        {
+          name: "product",
+          type: "relationship",
+          relationTo: "products",
+          required: true,
+          index: true,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "category",
+          type: "relationship",
+          relationTo: "categories",
+          required: false,
+          index: true,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "recipeType",
+          type: "select",
+          required: true,
+          defaultValue: "trial",
+          options: [
+            { label: "Standard Recipe (Company Approved)", value: "standard" },
+            { label: "My / Trial Recipe (Chef Added)", value: "trial" }
+          ],
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "status",
+          type: "select",
+          required: true,
+          defaultValue: "pending",
+          index: true,
+          options: [
+            { label: "Draft", value: "draft" },
+            { label: "Pending for Approval", value: "pending" },
+            { label: "Approved (Standard Recipe)", value: "approved" },
+            { label: "Send Back (Modify Recipe)", value: "send_back" }
+          ],
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "submittedBy",
+          type: "relationship",
+          relationTo: "users",
+          required: false,
+          admin: {
+            position: "sidebar",
+            readOnly: true
+          }
+        },
+        {
+          name: "approvedBy",
+          type: "relationship",
+          relationTo: "users",
+          required: false,
+          admin: {
+            position: "sidebar",
+            readOnly: true
+          }
+        },
+        {
+          name: "approvedAt",
+          type: "date",
+          required: false,
+          admin: {
+            position: "sidebar",
+            readOnly: true
+          }
+        },
+        {
+          type: "row",
+          fields: [
+            {
+              name: "yieldQuantity",
+              type: "number",
+              label: "Yield Quantity (e.g. 10 Pcs / 100 Qty)",
+              required: true,
+              defaultValue: 1,
+              min: 0.01
+            },
+            {
+              name: "yieldUnit",
+              type: "select",
+              label: "Yield Unit",
+              required: true,
+              defaultValue: "pcs",
+              options: [
+                { label: "Pieces (pcs)", value: "pcs" },
+                { label: "Kilograms (kg)", value: "kg" },
+                { label: "Grams (g)", value: "g" },
+                { label: "Liters (l)", value: "l" },
+                { label: "Milliliters (ml)", value: "ml" },
+                { label: "Packs (pack)", value: "pack" },
+                { label: "Boxes (box)", value: "box" },
+                { label: "Plates (plate)", value: "plate" }
+              ]
+            },
+            {
+              name: "prepTimeMinutes",
+              type: "number",
+              label: "Prep Time (Min)",
+              defaultValue: 10,
+              min: 0
+            },
+            {
+              name: "cookingTimeMinutes",
+              type: "number",
+              label: "Cooking Time (Min)",
+              defaultValue: 15,
+              min: 0
+            }
+          ]
+        },
+        {
+          name: "ingredients",
+          type: "array",
+          label: "Ingredients",
+          fields: [
+            {
+              name: "rawMaterial",
+              type: "relationship",
+              relationTo: "raw-materials",
+              required: false,
+              label: "Linked Raw Material (Optional)"
+            },
+            {
+              type: "row",
+              fields: [
+                {
+                  name: "name",
+                  type: "text",
+                  required: true,
+                  label: "Ingredient Name"
+                },
+                {
+                  name: "quantity",
+                  type: "number",
+                  required: true,
+                  min: 0,
+                  label: "Quantity"
+                },
+                {
+                  name: "unit",
+                  type: "select",
+                  required: true,
+                  defaultValue: "g",
+                  label: "Unit",
+                  options: [
+                    { label: "Grams (g)", value: "g" },
+                    { label: "Kilograms (kg)", value: "kg" },
+                    { label: "Milliliters (ml)", value: "ml" },
+                    { label: "Liters (l)", value: "l" },
+                    { label: "Pieces (pcs)", value: "pcs" },
+                    { label: "Packs (pack)", value: "pack" },
+                    { label: "Tablespoon (tbsp)", value: "tbsp" },
+                    { label: "Teaspoon (tsp)", value: "tsp" },
+                    { label: "Cup (cup)", value: "cup" },
+                    { label: "Pinch (pinch)", value: "pinch" },
+                    { label: "Bags (bag)", value: "bag" },
+                    { label: "Tins (tin)", value: "tin" },
+                    { label: "Boxes (box)", value: "box" },
+                    { label: "Bottles (bottle)", value: "bottle" }
+                  ]
+                }
+              ]
+            },
+            {
+              type: "row",
+              fields: [
+                {
+                  name: "unitCost",
+                  type: "number",
+                  defaultValue: 0,
+                  min: 0,
+                  label: "Unit Cost (\u20B9)"
+                },
+                {
+                  name: "totalCost",
+                  type: "number",
+                  defaultValue: 0,
+                  min: 0,
+                  label: "Total Cost (\u20B9)"
+                },
+                {
+                  name: "notes",
+                  type: "text",
+                  label: "Prep Note"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          name: "steps",
+          type: "array",
+          label: "Process (Step by Step)",
+          fields: [
+            {
+              type: "row",
+              fields: [
+                {
+                  name: "stepNumber",
+                  type: "number",
+                  label: "Step #",
+                  min: 1
+                },
+                {
+                  name: "title",
+                  type: "text",
+                  label: "Step Title"
+                },
+                {
+                  name: "durationMinutes",
+                  type: "number",
+                  label: "Duration (Min)",
+                  min: 0
+                }
+              ]
+            },
+            {
+              name: "instruction",
+              type: "textarea",
+              required: true,
+              label: "Step Instructions"
+            }
+          ]
+        },
+        {
+          name: "sopNotes",
+          type: "textarea",
+          label: "SOP & Quality Guidelines"
+        },
+        {
+          name: "videos",
+          type: "array",
+          label: "Recipe Video Chapters (Optional)",
+          fields: [
+            {
+              name: "title",
+              type: "text",
+              required: true,
+              label: "Chapter Title"
+            },
+            {
+              name: "video",
+              type: "upload",
+              relationTo: "recipe-videos",
+              required: false,
+              label: "Uploaded Video"
+            },
+            {
+              name: "videoUrl",
+              type: "text",
+              required: false,
+              label: "External Video URL"
+            },
+            {
+              name: "durationLabel",
+              type: "text",
+              required: false,
+              label: "Duration (e.g. 01:40)"
+            }
+          ]
+        },
+        {
+          name: "costing",
+          type: "group",
+          label: "Costing & Profit Summary",
+          fields: [
+            {
+              type: "row",
+              fields: [
+                {
+                  name: "ingredientCost",
+                  type: "number",
+                  defaultValue: 0,
+                  label: "Total Ingredient Cost (\u20B9)"
+                },
+                {
+                  name: "otherCost",
+                  type: "number",
+                  defaultValue: 0,
+                  label: "Other Cost (Gas, Power, etc.)"
+                },
+                {
+                  name: "totalCostPerUnit",
+                  type: "number",
+                  defaultValue: 0,
+                  label: "Total Cost / Unit (\u20B9)"
+                }
+              ]
+            },
+            {
+              type: "row",
+              fields: [
+                {
+                  name: "sellingPrice",
+                  type: "number",
+                  defaultValue: 0,
+                  label: "Selling Price (\u20B9)"
+                },
+                {
+                  name: "grossProfit",
+                  type: "number",
+                  defaultValue: 0,
+                  label: "Gross Profit / Unit (\u20B9)"
+                },
+                {
+                  name: "profitPercent",
+                  type: "number",
+                  defaultValue: 0,
+                  label: "Profit %"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          name: "officeRemarks",
+          type: "textarea",
+          label: "Office Approval / Send-Back Remarks"
+        }
+      ],
+      timestamps: true
+    };
+    Recipes_default = Recipes;
+  }
+});
+
+// src/collections/RecipeVideos.ts
+var RECIPE_VIDEO_STORAGE_PREFIX, addPublicURL, RecipeVideos, RecipeVideos_default;
+var init_RecipeVideos = __esm({
+  "src/collections/RecipeVideos.ts"() {
+    "use strict";
+    RECIPE_VIDEO_STORAGE_PREFIX = "blackforest/uploads/recipe-videos";
+    addPublicURL = ({ doc }) => {
+      const publicURL = process.env.NEXT_PUBLIC_S3_PUBLIC_URL || process.env.S3_PUBLIC_URL;
+      if (!publicURL || !doc?.filename) {
+        return doc;
+      }
+      const cleanURL = publicURL.endsWith("/") ? publicURL.slice(0, -1) : publicURL;
+      const cleanPrefix = RECIPE_VIDEO_STORAGE_PREFIX.replace(/^\/+|\/+$/g, "");
+      const cleanFilename = doc.filename.replace(/^\/+/, "");
+      const key = cleanFilename.startsWith(`${cleanPrefix}/`) ? cleanFilename : `${cleanPrefix}/${cleanFilename}`;
+      doc.url = `${cleanURL}/${key}`.replace(/([^:]\/)\/+/g, "$1");
+      return doc;
+    };
+    RecipeVideos = {
+      slug: "recipe-videos",
+      admin: {
+        group: "Inventory",
+        useAsTitle: "filename",
+        defaultColumns: ["filename", "title", "durationLabel", "createdAt"]
+      },
+      access: {
+        read: () => true,
+        create: ({ req: { user } }) => Boolean(user),
+        update: ({ req: { user } }) => Boolean(user),
+        delete: ({ req: { user } }) => user?.role === "superadmin" || user?.role === "admin"
+      },
+      hooks: {
+        afterRead: [addPublicURL]
+      },
+      fields: [
+        {
+          name: "title",
+          type: "text",
+          required: false
+        },
+        {
+          name: "durationLabel",
+          type: "text",
+          required: false
+        }
+      ],
+      upload: {
+        staticDir: "uploads",
+        mimeTypes: ["video/*", "image/*"]
+      },
+      timestamps: true
+    };
+    RecipeVideos_default = RecipeVideos;
   }
 });
 
@@ -5484,7 +6121,7 @@ var init_RawMaterialDealers = __esm({
 });
 
 // src/collections/Media.ts
-var normalizePrefix, STORAGE_ROOT_PREFIX, toStoragePrefix, setDynamicPrefix, addPublicURL, Media;
+var normalizePrefix, STORAGE_ROOT_PREFIX, toStoragePrefix, setDynamicPrefix, addPublicURL2, Media;
 var init_Media = __esm({
   "src/collections/Media.ts"() {
     "use strict";
@@ -5533,7 +6170,7 @@ var init_Media = __esm({
       }
       return data;
     };
-    addPublicURL = ({ doc }) => {
+    addPublicURL2 = ({ doc }) => {
       const publicURL = process.env.NEXT_PUBLIC_S3_PUBLIC_URL || process.env.S3_PUBLIC_URL;
       if (publicURL && doc && doc.filename) {
         const rootPrefix = STORAGE_ROOT_PREFIX;
@@ -5613,7 +6250,7 @@ var init_Media = __esm({
       },
       hooks: {
         beforeChange: [setDynamicPrefix],
-        afterRead: [addPublicURL]
+        afterRead: [addPublicURL2]
         // Disable mirroring for cloud storage
         // afterChange: [mirrorToPrefixFolder],
         // afterDelete: [cleanupMirroredFile],
@@ -6093,13 +6730,35 @@ var init_Employees = __esm({
           ]
         },
         {
-          name: "salary",
-          type: "number",
-          label: "Salary",
-          required: false,
-          admin: {
-            description: "Monthly salary amount"
-          }
+          type: "row",
+          fields: [
+            {
+              name: "salaryType",
+              type: "select",
+              label: "Salary Type",
+              options: [
+                { label: "Monthly", value: "monthly" },
+                { label: "Daily", value: "daily" },
+                { label: "Hourly", value: "hourly" }
+              ],
+              defaultValue: "hourly",
+              required: false,
+              admin: {
+                width: "50%",
+                description: "Choose whether salary is calculated Monthly, Daily, or Hourly"
+              }
+            },
+            {
+              name: "salary",
+              type: "number",
+              label: "Salary",
+              required: false,
+              admin: {
+                width: "50%",
+                description: "Monthly salary amount"
+              }
+            }
+          ]
         },
         {
           name: "status",
@@ -8134,9 +8793,9 @@ var init_customerRewards = __esm({
       }
       return Math.min(100, Math.max(0, value));
     };
-    isValidTimezone = (timezone32) => {
+    isValidTimezone = (timezone34) => {
       try {
-        new Intl.DateTimeFormat("en-US", { timeZone: timezone32 });
+        new Intl.DateTimeFormat("en-US", { timeZone: timezone34 });
         return true;
       } catch {
         return false;
@@ -8163,12 +8822,12 @@ var init_customerRewards = __esm({
       if (!match) return null;
       return `${match[1].padStart(2, "0")}:${match[2]}`;
     };
-    toDateKeyInTimezone = (value, timezone32) => {
+    toDateKeyInTimezone = (value, timezone34) => {
       const normalizedDate = normalizeDateString(value);
       if (!normalizedDate) return null;
       const dateValue = new Date(normalizedDate);
       const formatter = new Intl.DateTimeFormat("en-CA", {
-        timeZone: timezone32,
+        timeZone: timezone34,
         year: "numeric",
         month: "2-digit",
         day: "2-digit"
@@ -8180,9 +8839,9 @@ var init_customerRewards = __esm({
       if (!year || !month || !day) return null;
       return `${year}-${month}-${day}`;
     };
-    toCurrentDateAndMinutesInTimezone = (timezone32, now) => {
+    toCurrentDateAndMinutesInTimezone = (timezone34, now) => {
       const formatter = new Intl.DateTimeFormat("en-CA", {
-        timeZone: timezone32,
+        timeZone: timezone34,
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
@@ -8525,10 +9184,10 @@ var init_customerRewards = __esm({
         return DEFAULT_CUSTOMER_REWARD_SETTINGS;
       }
     };
-    isRandomOfferProductAvailableNow = (row, timezone32, now = /* @__PURE__ */ new Date()) => {
+    isRandomOfferProductAvailableNow = (row, timezone34, now = /* @__PURE__ */ new Date()) => {
       if (!row.enabled) return false;
       const effectiveTimezone = normalizeTimezone(
-        timezone32,
+        timezone34,
         DEFAULT_CUSTOMER_REWARD_SETTINGS.randomCustomerOfferTimezone
       );
       const nowInfo = toCurrentDateAndMinutesInTimezone(effectiveTimezone, now);
@@ -10080,7 +10739,7 @@ var init_Billings = __esm({
       access: {
         read: () => true,
         create: ({ req: { user } }) => user?.role != null && ["superadmin", "admin", "branch", "waiter", "company"].includes(user.role),
-        update: ({ req: { user } }) => user?.role != null && ["superadmin", "admin", "branch", "waiter", "cashier", "supervisor", "company"].includes(
+        update: ({ req: { user } }) => user?.role != null && ["superadmin", "admin", "accountant", "branch", "waiter", "cashier", "supervisor", "company"].includes(
           user.role
         ),
         delete: ({ req: { user } }) => user?.role === "superadmin"
@@ -13225,7 +13884,7 @@ var init_MessageReceipts = __esm({
 });
 
 // src/collections/MessageAttachments.ts
-var MESSAGE_ATTACHMENT_STORAGE_PREFIX, resolveAttachmentTypeFromMimeType, prepareAttachmentForCreate, addPublicURL2, MessageAttachments;
+var MESSAGE_ATTACHMENT_STORAGE_PREFIX, resolveAttachmentTypeFromMimeType, prepareAttachmentForCreate, addPublicURL3, MessageAttachments;
 var init_MessageAttachments = __esm({
   "src/collections/MessageAttachments.ts"() {
     "use strict";
@@ -13304,7 +13963,7 @@ var init_MessageAttachments = __esm({
       data.attachmentType = attachmentType;
       return data;
     };
-    addPublicURL2 = ({ doc }) => {
+    addPublicURL3 = ({ doc }) => {
       const publicURL = process.env.NEXT_PUBLIC_S3_PUBLIC_URL || process.env.S3_PUBLIC_URL;
       if (!publicURL || !doc?.filename) {
         return doc;
@@ -13339,7 +13998,7 @@ var init_MessageAttachments = __esm({
       },
       hooks: {
         beforeChange: [prepareAttachmentForCreate],
-        afterRead: [addPublicURL2]
+        afterRead: [addPublicURL3]
       },
       fields: [
         {
@@ -13417,12 +14076,166 @@ var init_MessageAttachments = __esm({
 import dayjs3 from "dayjs";
 import utc3 from "dayjs/plugin/utc.js";
 import timezone3 from "dayjs/plugin/timezone.js";
-var ReturnOrders, ReturnOrder_default;
+var createVerificationField, ReturnOrders, ReturnOrder_default;
 var init_ReturnOrder = __esm({
   "src/collections/ReturnOrder.ts"() {
     "use strict";
     dayjs3.extend(utc3);
     dayjs3.extend(timezone3);
+    createVerificationField = () => ({
+      name: "verification",
+      type: "group",
+      label: "Three-Step Verification",
+      fields: [
+        {
+          name: "overallStatus",
+          type: "select",
+          label: "Overall Verification Status",
+          defaultValue: "pending",
+          options: [
+            { label: "Pending", value: "pending" },
+            { label: "Partially Verified", value: "partially_verified" },
+            { label: "Fully Verified", value: "verified" },
+            { label: "Rejected", value: "rejected" }
+          ],
+          admin: {
+            readOnly: true
+          }
+        },
+        {
+          name: "accountant",
+          type: "group",
+          label: "Accountant / Office Admin Verification (Step 1)",
+          fields: [
+            {
+              name: "status",
+              type: "select",
+              defaultValue: "pending",
+              options: [
+                { label: "Pending", value: "pending" },
+                { label: "Verified", value: "verified" },
+                { label: "Rejected", value: "rejected" },
+                { label: "Skipped", value: "skipped" }
+              ]
+            },
+            {
+              name: "notes",
+              type: "textarea",
+              label: "Accountant Notes"
+            },
+            {
+              name: "verifiedBy",
+              type: "relationship",
+              relationTo: "users",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByName",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByRole",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedAt",
+              type: "date",
+              admin: { readOnly: true }
+            }
+          ]
+        },
+        {
+          name: "watcher",
+          type: "group",
+          label: "Watcher Verification (Step 2)",
+          fields: [
+            {
+              name: "status",
+              type: "select",
+              defaultValue: "pending",
+              options: [
+                { label: "Pending", value: "pending" },
+                { label: "Verified", value: "verified" },
+                { label: "Rejected", value: "rejected" },
+                { label: "Skipped", value: "skipped" }
+              ]
+            },
+            {
+              name: "notes",
+              type: "textarea",
+              label: "Watcher Notes"
+            },
+            {
+              name: "verifiedBy",
+              type: "relationship",
+              relationTo: "users",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByName",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByRole",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedAt",
+              type: "date",
+              admin: { readOnly: true }
+            }
+          ]
+        },
+        {
+          name: "manager",
+          type: "group",
+          label: "Manager Verification (Step 3)",
+          fields: [
+            {
+              name: "status",
+              type: "select",
+              defaultValue: "pending",
+              options: [
+                { label: "Pending", value: "pending" },
+                { label: "Verified", value: "verified" },
+                { label: "Rejected", value: "rejected" },
+                { label: "Skipped", value: "skipped" }
+              ]
+            },
+            {
+              name: "notes",
+              type: "textarea",
+              label: "Manager Notes"
+            },
+            {
+              name: "verifiedBy",
+              type: "relationship",
+              relationTo: "users",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByName",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByRole",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedAt",
+              type: "date",
+              admin: { readOnly: true }
+            }
+          ]
+        }
+      ]
+    });
     ReturnOrders = {
       slug: "return-orders",
       admin: {
@@ -13612,7 +14425,8 @@ var init_ReturnOrder = __esm({
             {
               name: "notes",
               type: "textarea"
-            }
+            },
+            createVerificationField()
           ]
         },
         {
@@ -13670,160 +14484,7 @@ var init_ReturnOrder = __esm({
           index: true,
           admin: { description: "Name of the cashier who created/submitted the return order." }
         },
-        {
-          name: "verification",
-          type: "group",
-          label: "Three-Step Verification",
-          fields: [
-            {
-              name: "overallStatus",
-              type: "select",
-              label: "Overall Verification Status",
-              defaultValue: "pending",
-              options: [
-                { label: "Pending", value: "pending" },
-                { label: "Partially Verified", value: "partially_verified" },
-                { label: "Fully Verified", value: "verified" },
-                { label: "Rejected", value: "rejected" }
-              ],
-              admin: {
-                readOnly: true
-              }
-            },
-            {
-              name: "accountant",
-              type: "group",
-              label: "Accountant / Office Admin Verification (Step 1)",
-              fields: [
-                {
-                  name: "status",
-                  type: "select",
-                  defaultValue: "pending",
-                  options: [
-                    { label: "Pending", value: "pending" },
-                    { label: "Verified", value: "verified" },
-                    { label: "Rejected", value: "rejected" },
-                    { label: "Skipped", value: "skipped" }
-                  ]
-                },
-                {
-                  name: "notes",
-                  type: "textarea",
-                  label: "Accountant Notes"
-                },
-                {
-                  name: "verifiedBy",
-                  type: "relationship",
-                  relationTo: "users",
-                  admin: { readOnly: true }
-                },
-                {
-                  name: "verifiedByName",
-                  type: "text",
-                  admin: { readOnly: true }
-                },
-                {
-                  name: "verifiedByRole",
-                  type: "text",
-                  admin: { readOnly: true }
-                },
-                {
-                  name: "verifiedAt",
-                  type: "date",
-                  admin: { readOnly: true }
-                }
-              ]
-            },
-            {
-              name: "watcher",
-              type: "group",
-              label: "Watcher Verification (Step 2)",
-              fields: [
-                {
-                  name: "status",
-                  type: "select",
-                  defaultValue: "pending",
-                  options: [
-                    { label: "Pending", value: "pending" },
-                    { label: "Verified", value: "verified" },
-                    { label: "Rejected", value: "rejected" },
-                    { label: "Skipped", value: "skipped" }
-                  ]
-                },
-                {
-                  name: "notes",
-                  type: "textarea",
-                  label: "Watcher Notes"
-                },
-                {
-                  name: "verifiedBy",
-                  type: "relationship",
-                  relationTo: "users",
-                  admin: { readOnly: true }
-                },
-                {
-                  name: "verifiedByName",
-                  type: "text",
-                  admin: { readOnly: true }
-                },
-                {
-                  name: "verifiedByRole",
-                  type: "text",
-                  admin: { readOnly: true }
-                },
-                {
-                  name: "verifiedAt",
-                  type: "date",
-                  admin: { readOnly: true }
-                }
-              ]
-            },
-            {
-              name: "manager",
-              type: "group",
-              label: "Manager Verification (Step 3)",
-              fields: [
-                {
-                  name: "status",
-                  type: "select",
-                  defaultValue: "pending",
-                  options: [
-                    { label: "Pending", value: "pending" },
-                    { label: "Verified", value: "verified" },
-                    { label: "Rejected", value: "rejected" },
-                    { label: "Skipped", value: "skipped" }
-                  ]
-                },
-                {
-                  name: "notes",
-                  type: "textarea",
-                  label: "Manager Notes"
-                },
-                {
-                  name: "verifiedBy",
-                  type: "relationship",
-                  relationTo: "users",
-                  admin: { readOnly: true }
-                },
-                {
-                  name: "verifiedByName",
-                  type: "text",
-                  admin: { readOnly: true }
-                },
-                {
-                  name: "verifiedByRole",
-                  type: "text",
-                  admin: { readOnly: true }
-                },
-                {
-                  name: "verifiedAt",
-                  type: "date",
-                  admin: { readOnly: true }
-                }
-              ]
-            }
-          ]
-        }
+        createVerificationField()
       ],
       timestamps: true
     };
@@ -19081,7 +19742,11 @@ var init_categoryWise = __esm({
           id: {
             in: branchIds
           }
-        } : void 0,
+        } : {
+          status: {
+            not_equals: "inactive"
+          }
+        },
         limit: 100,
         pagination: false
       });
@@ -19316,7 +19981,11 @@ var init_getCategoryWiseReportPDF = __esm({
             id: {
               in: branchIds
             }
-          } : void 0,
+          } : {
+            status: {
+              not_equals: "inactive"
+            }
+          },
           limit: 100,
           pagination: false
         });
@@ -19916,7 +20585,11 @@ var init_productWise = __esm({
           id: {
             in: branchIds
           }
-        } : void 0,
+        } : {
+          status: {
+            not_equals: "inactive"
+          }
+        },
         limit: 100,
         pagination: false
       });
@@ -20946,6 +21619,10 @@ var init_productPreparation = __esm({
             branchId: toId4(b.branch),
             invoiceNumber: b.invoiceNumber,
             kotNumber: b.kotNumber,
+            section: typeof b.tableDetails?.section === "string" && b.tableDetails.section.trim() ? b.tableDetails.section.trim() : typeof b.section === "string" ? b.section.trim() : "",
+            tableNumber: b.tableDetails?.tableNumber != null && String(b.tableDetails.tableNumber).trim() ? String(b.tableDetails.tableNumber).trim() : b.tableNumber != null ? String(b.tableNumber).trim() : "",
+            itemStatus: typeof item.status === "string" ? item.status : "",
+            itemId: item._id ? String(item._id) : item.id ? String(item.id) : "",
             billCreatedAt: b.createdAt,
             productId: item.product,
             orderedAt: item.orderedAt,
@@ -21007,6 +21684,11 @@ var init_productPreparation = __esm({
           billNumber: resolveBillNumber(row),
           billingId: toId4(row.billingId) || "",
           billStatus: typeof row.billStatus === "string" ? row.billStatus : "",
+          kotNumber: row.kotNumber != null ? String(row.kotNumber).trim() : "",
+          tableNumber: typeof row.tableNumber === "string" ? row.tableNumber : "",
+          section: typeof row.section === "string" ? row.section : "",
+          itemStatus: typeof row.itemStatus === "string" ? row.itemStatus : "",
+          itemId: typeof row.itemId === "string" ? row.itemId : "",
           chefName: typeof row.chefName === "string" ? row.chefName : "--",
           confirmedByName: typeof row.confirmedByName === "string" ? row.confirmedByName : "--",
           deliveredByName: typeof row.deliveredByName === "string" && row.deliveredByName ? row.deliveredByName : "--",
@@ -21051,6 +21733,11 @@ var init_productPreparation = __esm({
         billNumber: item.billNumber,
         billingId: item.billingId,
         billStatus: item.billStatus,
+        kotNumber: item.kotNumber,
+        tableNumber: item.tableNumber,
+        section: item.section,
+        itemStatus: item.itemStatus,
+        itemId: item.itemId,
         amount: item.amount,
         chefName: item.chefName,
         confirmedByName: item.confirmedByName,
@@ -21121,13 +21808,13 @@ var init_getProductPreparationBillDetails = __esm({
 });
 
 // src/services/reports/closingEntry.ts
-var EMPTY_OBJECT_ID, toNumber, toInteger, toDateString, toNonEmptyString, toDateParam, buildUtcDayStart, buildUtcDayEnd, toDenominations, toExpenseDetailsFromExpenseDoc, normalizeEntry, toExpenseBranchId, getClosingEntryReportData;
+var EMPTY_OBJECT_ID, toNumber2, toInteger, toDateString, toNonEmptyString, toDateParam, buildUtcDayStart, buildUtcDayEnd, toDenominations, toExpenseDetailsFromExpenseDoc, normalizeEntry, toExpenseBranchId, getClosingEntryReportData;
 var init_closingEntry = __esm({
   "src/services/reports/closingEntry.ts"() {
     "use strict";
     init_reportScope();
     EMPTY_OBJECT_ID = "000000000000000000000000";
-    toNumber = (value) => {
+    toNumber2 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -21135,7 +21822,7 @@ var init_closingEntry = __esm({
       }
       return 0;
     };
-    toInteger = (value) => Math.trunc(toNumber(value));
+    toInteger = (value) => Math.trunc(toNumber2(value));
     toDateString = (value) => {
       if (value instanceof Date) {
         return Number.isNaN(value.getTime()) ? "" : value.toISOString();
@@ -21213,7 +21900,7 @@ var init_closingEntry = __esm({
         return {
           category: toNonEmptyString(detail?.source, "OTHERS"),
           reason: toNonEmptyString(detail?.reason, "(No reason)"),
-          amount: toNumber(detail?.amount),
+          amount: toNumber2(detail?.amount),
           imageUrl,
           date: toDateString(expense.date)
         };
@@ -21224,15 +21911,15 @@ var init_closingEntry = __esm({
         id: toNonEmptyString(entry.id),
         closingNumber: toNonEmptyString(entry.closingNumber, "Unknown"),
         createdAt: toDateString(entry.createdAt),
-        systemSales: toNumber(entry.systemSales),
+        systemSales: toNumber2(entry.systemSales),
         totalBills: toInteger(entry.totalBills),
-        manualSales: toNumber(entry.manualSales),
-        onlineSales: toNumber(entry.onlineSales),
-        totalSales: toNumber(entry.totalSales),
-        expenses: toNumber(entry.expenses),
-        cash: toNumber(entry.cash),
-        upi: toNumber(entry.upi),
-        card: toNumber(entry.card),
+        manualSales: toNumber2(entry.manualSales),
+        onlineSales: toNumber2(entry.onlineSales),
+        totalSales: toNumber2(entry.totalSales),
+        expenses: toNumber2(entry.expenses),
+        cash: toNumber2(entry.cash),
+        upi: toNumber2(entry.upi),
+        card: toNumber2(entry.card),
         denominations: toDenominations(entry.denominations),
         expenseDetails: [],
         systemCash: 0,
@@ -21380,18 +22067,18 @@ var init_closingEntry = __esm({
           closingNumbers: closingNumbersRaw.map((value) => toNonEmptyString(value)).filter(Boolean),
           lastUpdated: toDateString(item.lastUpdated),
           entries: entriesRaw.map(normalizeEntry),
-          systemSales: toNumber(item.systemSales),
+          systemSales: toNumber2(item.systemSales),
           totalBills: toInteger(item.totalBills),
-          manualSales: toNumber(item.manualSales),
-          onlineSales: toNumber(item.onlineSales),
-          totalSales: toNumber(item.totalSales),
-          expenses: toNumber(item.expenses),
-          returnTotal: toNumber(item.returnTotal),
-          stockOrders: toNumber(item.stockOrders),
-          net: toNumber(item.net),
-          cash: toNumber(item.cash),
-          upi: toNumber(item.upi),
-          card: toNumber(item.card),
+          manualSales: toNumber2(item.manualSales),
+          onlineSales: toNumber2(item.onlineSales),
+          totalSales: toNumber2(item.totalSales),
+          expenses: toNumber2(item.expenses),
+          returnTotal: toNumber2(item.returnTotal),
+          stockOrders: toNumber2(item.stockOrders),
+          net: toNumber2(item.net),
+          cash: toNumber2(item.cash),
+          upi: toNumber2(item.upi),
+          card: toNumber2(item.card),
           count2000: toInteger(item.count2000),
           count500: toInteger(item.count500),
           count200: toInteger(item.count200),
@@ -21483,7 +22170,7 @@ var init_closingEntry = __esm({
           let systemUpi = 0;
           let systemCard = 0;
           relevantBillings.forEach((bill) => {
-            const amount = toNumber(bill.totalAmount);
+            const amount = toNumber2(bill.totalAmount);
             const pm = toNonEmptyString(bill.paymentMethod).toLowerCase();
             if (pm === "cash") systemCash += amount;
             else if (pm === "upi") systemUpi += amount;
@@ -21586,7 +22273,7 @@ var init_getClosingEntryReport = __esm({
 import dayjs12 from "dayjs";
 import utc12 from "dayjs/plugin/utc.js";
 import timezone12 from "dayjs/plugin/timezone.js";
-var toDayBoundary6, toNumber2, toInteger2, toIsoString, parseHourParam, getWaiterWiseBillingReportData;
+var toDayBoundary6, toNumber3, toInteger2, toIsoString, parseHourParam, getWaiterWiseBillingReportData;
 var init_waiterWise = __esm({
   "src/services/reports/waiterWise.ts"() {
     "use strict";
@@ -21602,7 +22289,7 @@ var init_waiterWise = __esm({
       const parsedDate = dayjs12.tz(`${year}-${month}-${day}`, "YYYY-MM-DD", "Asia/Kolkata");
       return (mode === "start" ? parsedDate.startOf("day") : parsedDate.endOf("day")).toDate();
     };
-    toNumber2 = (value) => {
+    toNumber3 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -21610,7 +22297,7 @@ var init_waiterWise = __esm({
       }
       return 0;
     };
-    toInteger2 = (value) => Math.trunc(toNumber2(value));
+    toInteger2 = (value) => Math.trunc(toNumber3(value));
     toIsoString = (value) => {
       if (value == null) return void 0;
       if (value instanceof Date) {
@@ -21711,7 +22398,7 @@ var init_waiterWise = __esm({
       ]);
       const branchBenchmarks = branchBenchmarksRaw.map((item) => ({
         _id: item._id == null ? "" : String(item._id),
-        totalAmount: toNumber2(item.totalAmount),
+        totalAmount: toNumber3(item.totalAmount),
         totalBills: toInteger2(item.totalBills),
         totalWaiters: toInteger2(item.totalWaiters)
       })).filter((item) => item._id.length > 0);
@@ -21970,14 +22657,14 @@ var init_waiterWise = __esm({
         branchIds: Array.isArray(item.branchIds) ? item.branchIds.map((id) => String(id)).filter((id) => id.length > 0) : [],
         lastBillTime: toIsoString(item.lastBillTime),
         totalBills: toInteger2(item.totalBills),
-        qrAmount: toNumber2(item.qrAmount),
-        nonQrTableAmount: toNumber2(item.nonQrTableAmount),
-        billingAmount: toNumber2(item.billingAmount),
-        cancelledAmount: toNumber2(item.cancelledAmount),
-        totalAmount: toNumber2(item.totalAmount),
-        cashAmount: toNumber2(item.cashAmount),
-        upiAmount: toNumber2(item.upiAmount),
-        cardAmount: toNumber2(item.cardAmount),
+        qrAmount: toNumber3(item.qrAmount),
+        nonQrTableAmount: toNumber3(item.nonQrTableAmount),
+        billingAmount: toNumber3(item.billingAmount),
+        cancelledAmount: toNumber3(item.cancelledAmount),
+        totalAmount: toNumber3(item.totalAmount),
+        cashAmount: toNumber3(item.cashAmount),
+        upiAmount: toNumber3(item.upiAmount),
+        cardAmount: toNumber3(item.cardAmount),
         customerCount: toInteger2(item.customerCount)
       }));
       const totals = stats.reduce(
@@ -22229,7 +22916,7 @@ var init_AttendanceReport = __esm({
 import dayjs13 from "dayjs";
 import utc13 from "dayjs/plugin/utc.js";
 import timezone13 from "dayjs/plugin/timezone.js";
-var toNumber3, toNonEmptyString2, formatSecondsToReadable, toDayBoundary7, getMediaUrl, getAttendanceReportData;
+var toNumber4, toNonEmptyString2, formatSecondsToReadable, toDayBoundary7, getMediaUrl, getAttendanceReportData;
 var init_attendance = __esm({
   "src/services/reports/attendance.ts"() {
     "use strict";
@@ -22238,7 +22925,7 @@ var init_attendance = __esm({
     dayjs13.extend(utc13);
     dayjs13.extend(timezone13);
     dayjs13.tz.setDefault("Asia/Kolkata");
-    toNumber3 = (value) => {
+    toNumber4 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -22638,10 +23325,10 @@ var init_attendance = __esm({
         if (missingIds.length > 0 && payload.db.collections["media"]) {
           try {
             const MediaModel = payload.db.collections["media"];
-            const mongoose10 = await import("mongoose");
+            const mongoose9 = await import("mongoose");
             const objectIds = missingIds.map((id) => {
               try {
-                return new mongoose10.Types.ObjectId(id);
+                return new mongoose9.Types.ObjectId(id);
               } catch {
                 return null;
               }
@@ -22704,6 +23391,7 @@ var init_attendance = __esm({
         const employeeId = toNonEmptyString2(doc.employeeDetails?.employeeId || "");
         const employeeName = toNonEmptyString2(doc.employeeDetails?.name || userName);
         const employeeSalary = typeof doc.employeeDetails?.salary === "number" ? doc.employeeDetails.salary : void 0;
+        const employeeSalaryType = toNonEmptyString2(doc.employeeDetails?.salaryType || "") || void 0;
         const employeeLoginTime = toNonEmptyString2(doc.employeeDetails?.loginTime || "");
         const employeeLogoutTime = toNonEmptyString2(doc.employeeDetails?.logoutTime || "");
         const employeeWorkingHours = typeof doc.employeeDetails?.workingHours === "number" ? doc.employeeDetails.workingHours : void 0;
@@ -22741,8 +23429,8 @@ var init_attendance = __esm({
           const isAct = !pOut || doc.status === "active";
           const dur = pOut ? Math.max(0, Math.floor((new Date(pOut).getTime() - new Date(pIn).getTime()) / 1e3)) : Math.max(0, Math.floor((now.getTime() - new Date(pIn).getTime()) / 1e3));
           const capturedImageUrl = resolveImage(doc.capturedImage || doc.photo || doc.image);
-          const actLat = toNumber3(doc.location?.latitude);
-          const actLng = toNumber3(doc.location?.longitude);
+          const actLat = toNumber4(doc.location?.latitude);
+          const actLng = toNumber4(doc.location?.longitude);
           const matchedActBranch = resolveBranchFromCoords(actLat, actLng);
           activities.push({
             id: "legacy-1",
@@ -22775,7 +23463,7 @@ var init_attendance = __esm({
             const pIn = act.punchIn ? new Date(act.punchIn).toISOString() : dateIso;
             const pOut = act.punchOut ? new Date(act.punchOut).toISOString() : void 0;
             const isAct = act.status === "active" || !act.punchOut && actType === "session";
-            let dur = toNumber3(act.durationSeconds);
+            let dur = toNumber4(act.durationSeconds);
             if (dur <= 0) {
               if (pOut) {
                 dur = Math.max(0, Math.floor((new Date(pOut).getTime() - new Date(pIn).getTime()) / 1e3));
@@ -22786,7 +23474,7 @@ var init_attendance = __esm({
             const capturedImageUrl = resolveImage(
               act.capturedImage || act.photo || act.image || act.photoUrl || act.imageUrl
             );
-            const breakSecs = toNumber3(act.breakDurationSeconds);
+            const breakSecs = toNumber4(act.breakDurationSeconds);
             const actLat = typeof act.latitude === "number" ? act.latitude : act.latitude ? Number(act.latitude) : void 0;
             const actLng = typeof act.longitude === "number" ? act.longitude : act.longitude ? Number(act.longitude) : void 0;
             const matchedActBranch = resolveBranchFromCoords(actLat, actLng);
@@ -22924,6 +23612,7 @@ var init_attendance = __esm({
           id,
           date: dateIso,
           employeeSalary,
+          employeeSalaryType,
           employeeWorkingHours,
           employeeLoginTime,
           employeeLogoutTime,
@@ -23077,13 +23766,13 @@ var init_InventoryReport = __esm({
 });
 
 // src/services/reports/inventory.ts
-var toNumber4, toId5, getInventoryReportData;
+var toNumber5, toId5, getInventoryReportData;
 var init_inventory2 = __esm({
   "src/services/reports/inventory.ts"() {
     "use strict";
     init_inventory();
     init_reportScope();
-    toNumber4 = (value) => {
+    toNumber5 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -23138,6 +23827,8 @@ var init_inventory2 = __esm({
       const branchQuery = { and: [] };
       if (scopedBranchIds) {
         branchQuery.and.push({ id: { in: scopedBranchIds } });
+      } else {
+        branchQuery.and.push({ status: { not_equals: "inactive" } });
       }
       const allowedCompanies = [
         "68fcabc113ce32e6595e46ba",
@@ -23301,7 +23992,7 @@ var init_inventory2 = __esm({
         rows.forEach((stat) => {
           const branchId = toId5(stat?._id?.branch);
           const productId = toId5(stat?._id?.product);
-          const amount = toNumber4(stat?.[totalField]);
+          const amount = toNumber5(stat?.[totalField]);
           if (branchId && productId && inventoryMap[productId] && inventoryMap[productId].branches[branchId]) {
             inventoryMap[productId].branches[branchId][metricKey] += amount;
             inventoryMap[productId].branches[branchId].inventory += sign * amount;
@@ -23326,14 +24017,14 @@ var init_inventory2 = __esm({
             instock: 0
           };
           const inventory = stats.inventory;
-          let rate = toNumber4(item.product.defaultPriceDetails?.rate);
+          let rate = toNumber5(item.product.defaultPriceDetails?.rate);
           if (Array.isArray(item.product.branchOverrides)) {
             const override = item.product.branchOverrides.find((branchOverride) => {
               const overrideBranchId = typeof branchOverride?.branch === "string" ? branchOverride.branch : branchOverride?.branch?.id;
               return overrideBranchId === branchDoc.id;
             });
             if (override && override.rate !== void 0 && override.rate !== null) {
-              rate = toNumber4(override.rate);
+              rate = toNumber5(override.rate);
             }
           }
           const value = inventory * rate;
@@ -23559,6 +24250,10 @@ var init_stockOrder = __esm({
         productMap.set(p.id, {
           name: p.name,
           price: p.defaultPriceDetails?.price || 0,
+          gstRate: Number(p.defaultPriceDetails?.gst || 0) || 0,
+          hsnCode: typeof p.hsnCode === "string" ? p.hsnCode : "",
+          unit: typeof p.defaultPriceDetails?.unit === "string" ? p.defaultPriceDetails.unit : "pcs",
+          branchOverrides: Array.isArray(p.branchOverrides) ? p.branchOverrides : [],
           categoryId: catId,
           categoryName: catData?.name || "Uncategorized",
           departmentId: catData?.departmentId,
@@ -23624,7 +24319,12 @@ var init_stockOrder = __esm({
       const chefSummaryMap = /* @__PURE__ */ new Map();
       orders.forEach((order) => {
         const branchId = typeof order.branch === "object" ? order.branch?.id : order.branch;
-        const branchName = typeof order.branch === "object" ? order.branch?.name : branchId ? branchLookupMap.get(String(branchId))?.name : "Unknown";
+        const branchDoc = branchId ? branchLookupMap.get(String(branchId)) : null;
+        const branchName = typeof order.branch === "object" ? order.branch?.name : branchDoc?.name || "Unknown";
+        const branchDiscountPct = Math.min(
+          100,
+          Math.max(0, Number(branchDoc?.factoryDiscountPercentage || 0) || 0)
+        );
         const created = dayjs14(order.createdAt).tz("Asia/Kolkata").format("YYYY-MM-DD");
         const delivery = dayjs14(order.deliveryDate).tz("Asia/Kolkata").format("YYYY-MM-DD");
         const isLive = delivery === created;
@@ -23636,7 +24336,10 @@ var init_stockOrder = __esm({
           invoiceNumbersMap.set(order.invoiceNumber, {
             isLive,
             createdAt: order.createdAt,
-            deliveryDate: order.deliveryDate
+            deliveryDate: order.deliveryDate,
+            branchId: branchId ? String(branchId) : void 0,
+            branchName: branchName || "Unknown",
+            discountPercentage: branchDiscountPct
           });
         }
         if (branchId) {
@@ -23734,11 +24437,24 @@ var init_stockOrder = __esm({
               if (branchCode) {
                 initialBranchStats.set(branchCode, item.requiredQty || 0);
               }
+              const overrideGst = branchId && Array.isArray(productData.branchOverrides) ? productData.branchOverrides.find((ov) => {
+                const ovBranchId = typeof ov?.branch === "object" ? ov.branch?.id : ov?.branch;
+                return String(ovBranchId || "") === String(branchId);
+              })?.gst : void 0;
+              const resolvedGstRate = overrideGst != null && overrideGst !== "" && Number(overrideGst) > 0 ? Number(overrideGst) : productData.gstRate || 0;
+              const discountedPrice = Number(
+                ((productData.price || 0) * (1 - branchDiscountPct / 100)).toFixed(2)
+              );
               detailsMap.set(uniqueKey, {
                 productName: productData.name,
                 categoryName: productData.categoryName,
                 departmentName: productData.departmentName,
                 price: productData.price,
+                discountedPrice,
+                discountPercentage: branchDiscountPct,
+                gstRate: resolvedGstRate,
+                hsnCode: productData.hsnCode,
+                unit: productData.unit,
                 invoiceNumber: order.invoiceNumber,
                 ordQty: item.requiredQty || 0,
                 ordTime: item.requiredDate,
@@ -23751,6 +24467,7 @@ var init_stockOrder = __esm({
                 recQty: item.receivedQty || 0,
                 recTime: item.receivedDate,
                 difQty: item.differenceQty || 0,
+                branchId: branchId ? String(branchId) : void 0,
                 branchName,
                 branchStats: initialBranchStats,
                 ordUpdatedByName: ordUpdaterName,
@@ -23779,7 +24496,10 @@ var init_stockOrder = __esm({
       if (!hasExplicitBranchFilter) {
         const { docs: allBranches } = await req.payload.find({
           collection: "branches",
-          where: branchIds ? { id: { in: branchIds } } : void 0,
+          where: {
+            status: { not_equals: "inactive" },
+            ...branchIds ? { id: { in: branchIds } } : {}
+          },
           limit: 1e3,
           pagination: false
         });
@@ -23811,11 +24531,14 @@ var init_stockOrder = __esm({
         stats,
         totals,
         details,
-        invoiceNumbers: Array.from(invoiceNumbersMap.entries()).map(([invoice, { isLive, createdAt, deliveryDate }]) => ({
+        invoiceNumbers: Array.from(invoiceNumbersMap.entries()).map(([invoice, { isLive, createdAt, deliveryDate, branchId, branchName, discountPercentage }]) => ({
           invoice,
           isLive,
           createdAt,
-          deliveryDate
+          deliveryDate,
+          branchId,
+          branchName,
+          discountPercentage
         })).sort((a, b) => {
           const t1 = new Date(a.createdAt || 0).getTime();
           const t2 = new Date(b.createdAt || 0).getTime();
@@ -23868,19 +24591,858 @@ var init_getStockOrderReport = __esm({
   }
 });
 
-// src/endpoints/getAfterstockCustomerReport.ts
-import mongoose5 from "mongoose";
+// src/services/reports/stockOrderInvoice.ts
 import dayjs15 from "dayjs";
 import utc15 from "dayjs/plugin/utc.js";
 import timezone15 from "dayjs/plugin/timezone.js";
-var getAfterstockCustomerReportHandler;
-var init_getAfterstockCustomerReport = __esm({
-  "src/endpoints/getAfterstockCustomerReport.ts"() {
+var roundMoney, toFinite, clampPercent, toPaise, fromPaise, extractId, normalizeQtyBasis, getItemQtyForBasis, getProductGstRate, getStockOrderInvoiceData;
+var init_stockOrderInvoice = __esm({
+  "src/services/reports/stockOrderInvoice.ts"() {
     "use strict";
     init_reportScope();
     dayjs15.extend(utc15);
     dayjs15.extend(timezone15);
     dayjs15.tz.setDefault("Asia/Kolkata");
+    roundMoney = (value) => Number(value.toFixed(2));
+    toFinite = (value) => {
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+      if (typeof value === "string") {
+        const parsed = Number.parseFloat(value);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      return 0;
+    };
+    clampPercent = (value) => Math.min(100, Math.max(0, toFinite(value)));
+    toPaise = (value) => Math.max(0, Math.round(toFinite(value) * 100));
+    fromPaise = (paise) => roundMoney(Math.max(0, paise) / 100);
+    extractId = (raw) => {
+      if (!raw) return "";
+      if (typeof raw === "string") return raw.trim();
+      if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
+      if (typeof raw === "object" && raw !== null) {
+        const obj = raw;
+        if (obj.id != null) return extractId(obj.id);
+        if (obj._id != null) return extractId(obj._id);
+        if (obj.value != null) return extractId(obj.value);
+        if (typeof obj.toHexString === "function") {
+          return obj.toHexString();
+        }
+      }
+      return "";
+    };
+    normalizeQtyBasis = (raw) => {
+      switch (raw) {
+        case "confirmed":
+        case "picked":
+        case "received":
+        case "ordered":
+          return raw;
+        default:
+          return "sending";
+      }
+    };
+    getItemQtyForBasis = (item, basis) => {
+      switch (basis) {
+        case "confirmed":
+          return toFinite(item?.confirmedQty);
+        case "picked":
+          return toFinite(item?.pickedQty);
+        case "received":
+          return toFinite(item?.receivedQty);
+        case "ordered":
+          return toFinite(item?.requiredQty);
+        case "sending":
+        default:
+          return toFinite(item?.sendingQty);
+      }
+    };
+    getProductGstRate = (product, branchId) => {
+      if (!product) return 0;
+      let gstRate = clampPercent(product?.defaultPriceDetails?.gst);
+      if (branchId && Array.isArray(product?.branchOverrides)) {
+        const override = product.branchOverrides.find(
+          (ov) => extractId(ov?.branch) === branchId
+        );
+        if (override?.gst != null && override.gst !== "" && toFinite(override.gst) > 0) {
+          gstRate = clampPercent(override.gst);
+        }
+      }
+      return gstRate;
+    };
+    getStockOrderInvoiceData = async (req, args = {}) => {
+      const { payload } = req;
+      const invoiceFilter = typeof args.invoice === "string" ? args.invoice.trim() : "";
+      const branchParam = typeof args.branch === "string" ? args.branch.trim() : "";
+      const kitchenFilter = typeof args.kitchen === "string" ? args.kitchen.trim() : "";
+      const departmentFilter = typeof args.department === "string" ? args.department.trim() : "";
+      const categoryFilter = typeof args.category === "string" ? args.category.trim() : "";
+      const productFilter = typeof args.product === "string" ? args.product.trim() : "";
+      const orderTypeFilter = typeof args.orderType === "string" ? args.orderType.trim() : "";
+      const chefFilterRaw = typeof args.chef === "string" ? args.chef.trim() : "";
+      const chefFilterIds = chefFilterRaw && chefFilterRaw !== "all" ? chefFilterRaw.split(",").map((id) => id.trim()).filter((id) => id.length > 0 && id !== "all") : [];
+      const qtyBasis = normalizeQtyBasis(args.qtyBasis);
+      const { branchIds } = await resolveReportBranchScope(
+        req,
+        branchParam && branchParam !== "all" ? branchParam : void 0
+      );
+      const where = {};
+      if (invoiceFilter) {
+        where.invoiceNumber = { equals: invoiceFilter };
+        if (branchIds) {
+          where.branch = { in: branchIds };
+        }
+      } else {
+        const start = args.startDate ? dayjs15.tz(args.startDate, "Asia/Kolkata").startOf("day") : dayjs15().tz("Asia/Kolkata").startOf("day");
+        const end = args.endDate ? dayjs15.tz(args.endDate, "Asia/Kolkata").endOf("day") : dayjs15().tz("Asia/Kolkata").endOf("day");
+        where.deliveryDate = {
+          greater_than_equal: start.toISOString(),
+          less_than_equal: end.toISOString()
+        };
+        if (branchIds && branchIds.length > 0) {
+          where.branch = { in: branchIds };
+        } else if (branchParam && branchParam !== "all") {
+          where.branch = { equals: branchParam };
+        }
+      }
+      const { docs: rawOrders } = await payload.find({
+        collection: "stock-orders",
+        where,
+        depth: 0,
+        limit: 2e3,
+        pagination: false,
+        sort: "createdAt"
+      });
+      const filteredOrders = rawOrders.filter((order) => {
+        if (!orderTypeFilter || orderTypeFilter === "all") return true;
+        const created = dayjs15(order.createdAt).tz("Asia/Kolkata").format("YYYY-MM-DD");
+        const delivery = dayjs15(order.deliveryDate).tz("Asia/Kolkata").format("YYYY-MM-DD");
+        const isLive = delivery === created;
+        if (orderTypeFilter === "stock" && isLive) return false;
+        if (orderTypeFilter === "live" && !isLive) return false;
+        return true;
+      });
+      if (filteredOrders.length === 0) {
+        throw new Error(
+          invoiceFilter ? `Stock order invoice "${invoiceFilter}" not found.` : "No stock orders found for the selected branch and date range."
+        );
+      }
+      const distinctBranchIds = Array.from(
+        new Set(filteredOrders.map((o) => extractId(o.branch)).filter(Boolean))
+      );
+      if (!invoiceFilter && distinctBranchIds.length > 1 && (!branchParam || branchParam === "all")) {
+        throw new Error(
+          "Multiple branches found. Please select a specific branch or stock order invoice."
+        );
+      }
+      const targetBranchId = distinctBranchIds[0] || branchParam;
+      if (!targetBranchId) {
+        throw new Error("Unable to determine target branch for this stock order invoice.");
+      }
+      const [branchDoc, factorySettings] = await Promise.all([
+        payload.findByID({
+          collection: "branches",
+          id: targetBranchId,
+          depth: 1,
+          overrideAccess: true
+        }).catch(() => null),
+        typeof payload.findGlobal === "function" ? payload.findGlobal({
+          slug: "factory-settings",
+          depth: 0,
+          overrideAccess: true
+        }).catch(() => null) : Promise.resolve(null)
+      ]);
+      const orderCompanyId = extractId(filteredOrders[0]?.company);
+      let companyDoc = typeof branchDoc?.company === "object" && branchDoc?.company !== null ? branchDoc.company : null;
+      if (!companyDoc) {
+        const companyId = extractId(branchDoc?.company) || orderCompanyId;
+        if (companyId) {
+          companyDoc = await payload.findByID({
+            collection: "companies",
+            id: companyId,
+            depth: 0,
+            overrideAccess: true
+          }).catch(() => null);
+        }
+      }
+      let kitchenCategoryIDSet = null;
+      if (kitchenFilter && kitchenFilter !== "all") {
+        const kitchen = await payload.findByID({
+          collection: "kitchens",
+          id: kitchenFilter,
+          depth: 0
+        }).catch(() => null);
+        if (kitchen && Array.isArray(kitchen.categories)) {
+          kitchenCategoryIDSet = new Set(
+            kitchen.categories.map((c) => extractId(c)).filter(Boolean)
+          );
+        }
+      }
+      const [deptRes, catRes] = await Promise.all([
+        payload.find({ collection: "departments", limit: 1e3, pagination: false, depth: 0 }),
+        payload.find({ collection: "categories", limit: 1e3, pagination: false, depth: 0 })
+      ]);
+      const deptMap = /* @__PURE__ */ new Map();
+      deptRes.docs.forEach((d) => {
+        deptMap.set(String(d.id), d.name || "");
+      });
+      const catMap = /* @__PURE__ */ new Map();
+      catRes.docs.forEach((c) => {
+        const deptId = extractId(c.department);
+        catMap.set(String(c.id), {
+          name: c.name || "",
+          departmentId: deptId,
+          departmentName: deptId ? deptMap.get(deptId) || "No Department" : "No Department"
+        });
+      });
+      const productIds = /* @__PURE__ */ new Set();
+      const userIds = /* @__PURE__ */ new Set();
+      filteredOrders.forEach((order) => {
+        const creatorId = extractId(order.createdBy);
+        if (creatorId) userIds.add(creatorId);
+        if (!Array.isArray(order.items)) return;
+        order.items.forEach((item) => {
+          const pid = extractId(item.product);
+          if (pid) productIds.add(pid);
+          const sUid = extractId(item.sendingUpdatedBy);
+          const cUid = extractId(item.confirmedUpdatedBy);
+          const pUid = extractId(item.pickedUpdatedBy);
+          if (sUid) userIds.add(sUid);
+          if (cUid) userIds.add(cUid);
+          if (pUid) userIds.add(pUid);
+        });
+      });
+      const [productsRes, usersRes] = await Promise.all([
+        productIds.size > 0 ? payload.find({
+          collection: "products",
+          where: { id: { in: Array.from(productIds) } },
+          limit: productIds.size,
+          pagination: false,
+          depth: 0
+        }) : Promise.resolve({ docs: [] }),
+        userIds.size > 0 ? payload.find({
+          collection: "users",
+          where: { id: { in: Array.from(userIds) } },
+          limit: userIds.size,
+          pagination: false,
+          depth: 0
+        }) : Promise.resolve({ docs: [] })
+      ]);
+      const productMap = /* @__PURE__ */ new Map();
+      productsRes.docs.forEach((p) => {
+        productMap.set(String(p.id), p);
+      });
+      const userMap = /* @__PURE__ */ new Map();
+      usersRes.docs.forEach((u) => {
+        userMap.set(String(u.id), typeof u.name === "string" && u.name.trim() ? u.name.trim() : u.email || "");
+      });
+      const discountPercentage = clampPercent(branchDoc?.factoryDiscountPercentage ?? 0);
+      const branchDefaultGstMode = factorySettings?.gstMode === "exclusive" || branchDoc?.gstMode === "exclusive" ? "exclusive" : "inclusive";
+      const effectiveGstMode = args.gstMode === "inclusive" || args.gstMode === "exclusive" ? args.gstMode : branchDefaultGstMode;
+      const aggregatedLines = /* @__PURE__ */ new Map();
+      const allChefNames = /* @__PURE__ */ new Set();
+      const includedOrderNumbers = [];
+      let earliestOrderDate = "";
+      let latestDeliveryDate = "";
+      let latestApprovedDate = "";
+      for (const order of filteredOrders) {
+        if (extractId(order.branch) !== targetBranchId) continue;
+        if (order.invoiceNumber) includedOrderNumbers.push(String(order.invoiceNumber));
+        if (order.createdAt && (!earliestOrderDate || order.createdAt < earliestOrderDate)) {
+          earliestOrderDate = order.createdAt;
+        }
+        if (order.deliveryDate && (!latestDeliveryDate || order.deliveryDate > latestDeliveryDate)) {
+          latestDeliveryDate = order.deliveryDate;
+        }
+        if (!Array.isArray(order.items)) continue;
+        for (const item of order.items) {
+          const pid = extractId(item.product);
+          if (!pid) continue;
+          if (productFilter && productFilter !== "all" && pid !== productFilter) continue;
+          const product = productMap.get(pid);
+          const catId = extractId(product?.category);
+          const catData = catId ? catMap.get(catId) : null;
+          if (kitchenCategoryIDSet && !kitchenCategoryIDSet.has(catId)) continue;
+          if (categoryFilter && categoryFilter !== "all" && catId !== categoryFilter) continue;
+          if (departmentFilter && departmentFilter !== "all" && catData?.departmentId !== departmentFilter) {
+            continue;
+          }
+          const sendingUserId = extractId(item.sendingUpdatedBy);
+          if (chefFilterIds.length > 0 && !chefFilterIds.includes(sendingUserId)) continue;
+          const qty = getItemQtyForBasis(item, qtyBasis);
+          if (qty <= 0) continue;
+          if (item.sendingDate && (!latestApprovedDate || item.sendingDate > latestApprovedDate)) {
+            latestApprovedDate = item.sendingDate;
+          }
+          const chefName = sendingUserId ? userMap.get(sendingUserId) || "" : "";
+          if (chefName) allChefNames.add(chefName);
+          let mrpUnitPrice = toFinite(product?.defaultPriceDetails?.price);
+          if (mrpUnitPrice <= 0) {
+            const reqQty = toFinite(item.requiredQty);
+            const reqAmt = toFinite(item.requiredAmount);
+            if (reqQty > 0 && reqAmt > 0) {
+              mrpUnitPrice = roundMoney(reqAmt / reqQty);
+            }
+          }
+          const gstRate = getProductGstRate(product, targetBranchId);
+          const hsnCode = typeof product?.hsnCode === "string" ? product.hsnCode.trim() : "";
+          const unit = typeof product?.defaultPriceDetails?.unit === "string" ? product.defaultPriceDetails.unit : "pcs";
+          const existing = aggregatedLines.get(pid);
+          if (existing) {
+            existing.qty += qty;
+            if (chefName) existing.chefNames.add(chefName);
+          } else {
+            const chefs = /* @__PURE__ */ new Set();
+            if (chefName) chefs.add(chefName);
+            aggregatedLines.set(pid, {
+              productId: pid,
+              productName: product?.name || item.name || "Product",
+              categoryName: catData?.name || "Uncategorized",
+              departmentName: catData?.departmentName || "No Department",
+              hsnCode,
+              unit,
+              qty,
+              mrpUnitPrice,
+              gstRate,
+              chefNames: chefs
+            });
+          }
+        }
+      }
+      let totalQty = 0;
+      let totalMrpInPaise = 0;
+      let totalDiscountInPaise = 0;
+      let totalTaxableInPaise = 0;
+      let totalCgstInPaise = 0;
+      let totalSgstInPaise = 0;
+      let totalGstInPaise = 0;
+      let totalLineInPaise = 0;
+      const gstSlabMap = /* @__PURE__ */ new Map();
+      const items = Array.from(aggregatedLines.values()).sort((a, b) => {
+        const deptCmp = a.departmentName.localeCompare(b.departmentName);
+        if (deptCmp !== 0) return deptCmp;
+        const catCmp = a.categoryName.localeCompare(b.categoryName);
+        if (catCmp !== 0) return catCmp;
+        return a.productName.localeCompare(b.productName);
+      }).map((line) => {
+        const discountedUnitPrice = roundMoney(line.mrpUnitPrice * (1 - discountPercentage / 100));
+        const mrpLineInPaise = toPaise(line.mrpUnitPrice * line.qty);
+        const discountedLineInPaise = toPaise(discountedUnitPrice * line.qty);
+        const discountLineInPaise = Math.max(0, mrpLineInPaise - discountedLineInPaise);
+        let taxableInPaise = 0;
+        let gstInPaise = 0;
+        let lineTotalInPaise = 0;
+        if (effectiveGstMode === "exclusive") {
+          taxableInPaise = discountedLineInPaise;
+          gstInPaise = line.gstRate > 0 ? Math.max(0, Math.round(taxableInPaise * line.gstRate / 100)) : 0;
+          lineTotalInPaise = taxableInPaise + gstInPaise;
+        } else {
+          lineTotalInPaise = discountedLineInPaise;
+          taxableInPaise = line.gstRate > 0 ? Math.min(
+            lineTotalInPaise,
+            Math.max(0, Math.round(lineTotalInPaise * 100 / (100 + line.gstRate)))
+          ) : lineTotalInPaise;
+          gstInPaise = lineTotalInPaise - taxableInPaise;
+        }
+        const cgstInPaise = Math.floor(gstInPaise / 2);
+        const sgstInPaise = gstInPaise - cgstInPaise;
+        totalQty += line.qty;
+        totalMrpInPaise += mrpLineInPaise;
+        totalDiscountInPaise += discountLineInPaise;
+        totalTaxableInPaise += taxableInPaise;
+        totalCgstInPaise += cgstInPaise;
+        totalSgstInPaise += sgstInPaise;
+        totalGstInPaise += gstInPaise;
+        totalLineInPaise += lineTotalInPaise;
+        const slab = gstSlabMap.get(line.gstRate) || {
+          taxableInPaise: 0,
+          cgstInPaise: 0,
+          sgstInPaise: 0,
+          gstInPaise: 0
+        };
+        slab.taxableInPaise += taxableInPaise;
+        slab.cgstInPaise += cgstInPaise;
+        slab.sgstInPaise += sgstInPaise;
+        slab.gstInPaise += gstInPaise;
+        gstSlabMap.set(line.gstRate, slab);
+        return {
+          productId: line.productId,
+          productName: line.productName,
+          categoryName: line.categoryName,
+          departmentName: line.departmentName,
+          hsnCode: line.hsnCode,
+          unit: line.unit,
+          qty: roundMoney(line.qty),
+          mrpUnitPrice: roundMoney(line.mrpUnitPrice),
+          discountPercentage,
+          discountedUnitPrice,
+          mrpLineTotal: fromPaise(mrpLineInPaise),
+          discountAmount: fromPaise(discountLineInPaise),
+          gstRate: line.gstRate,
+          taxableAmount: fromPaise(taxableInPaise),
+          gstAmount: fromPaise(gstInPaise),
+          cgstAmount: fromPaise(cgstInPaise),
+          sgstAmount: fromPaise(sgstInPaise),
+          lineTotal: fromPaise(lineTotalInPaise),
+          chefNames: Array.from(line.chefNames).sort()
+        };
+      });
+      const gstSummary = Array.from(gstSlabMap.entries()).sort((a, b) => a[0] - b[0]).map(([gstRate, slab]) => ({
+        gstRate,
+        taxableAmount: fromPaise(slab.taxableInPaise),
+        cgstAmount: fromPaise(slab.cgstInPaise),
+        sgstAmount: fromPaise(slab.sgstInPaise),
+        gstAmount: fromPaise(slab.gstInPaise)
+      }));
+      const totalBeforeRoundOff = fromPaise(totalLineInPaise);
+      const grandTotal = Math.round(totalBeforeRoundOff);
+      const roundOffAmount = roundMoney(grandTotal - totalBeforeRoundOff);
+      const branchAbbr = (branchDoc?.name || "BRN").substring(0, 3).toUpperCase();
+      const dateTag = dayjs15(latestDeliveryDate || earliestOrderDate || void 0).tz("Asia/Kolkata").format("YYMMDD");
+      const isConsolidated = !invoiceFilter;
+      const resolvedInvoiceNumber = invoiceFilter ? invoiceFilter : includedOrderNumbers.length === 1 ? includedOrderNumbers[0] : `FAC-${branchAbbr}-${dateTag}`;
+      return {
+        invoiceNumber: resolvedInvoiceNumber,
+        isConsolidated,
+        orderCount: includedOrderNumbers.length,
+        includedOrderNumbers,
+        orderDate: earliestOrderDate,
+        deliveryDate: latestDeliveryDate,
+        approvedDate: latestApprovedDate,
+        qtyBasis,
+        gstMode: effectiveGstMode,
+        branchDefaultGstMode,
+        discountPercentage,
+        chefNames: Array.from(allChefNames).sort(),
+        seller: {
+          name: typeof factorySettings?.name === "string" && factorySettings.name.trim() || companyDoc?.name || "THE BLACK FOREST",
+          address: typeof factorySettings?.address === "string" && factorySettings.address.trim() || companyDoc?.hqAddress || "",
+          gstin: typeof factorySettings?.gst === "string" && factorySettings.gst.trim() || companyDoc?.gst || "",
+          phone: typeof factorySettings?.phone === "string" ? factorySettings.phone.trim() : "",
+          email: typeof factorySettings?.email === "string" ? factorySettings.email.trim() : "",
+          fssaiNumber: typeof factorySettings?.fssaiNumber === "string" ? factorySettings.fssaiNumber.trim() : "",
+          bankName: typeof factorySettings?.bankName === "string" ? factorySettings.bankName.trim() : "",
+          accountNumber: typeof factorySettings?.accountNumber === "string" ? factorySettings.accountNumber.trim() : "",
+          ifscCode: typeof factorySettings?.ifscCode === "string" ? factorySettings.ifscCode.trim() : "",
+          upiId: typeof factorySettings?.upiId === "string" ? factorySettings.upiId.trim() : ""
+        },
+        buyer: {
+          branchId: targetBranchId,
+          name: branchDoc?.name || "Branch",
+          address: branchDoc?.address || "",
+          phone: branchDoc?.phone || "",
+          email: branchDoc?.email || "",
+          gstin: branchDoc?.gst || ""
+        },
+        items,
+        gstSummary,
+        totals: {
+          totalLines: items.length,
+          totalQty: roundMoney(totalQty),
+          totalMrpAmount: fromPaise(totalMrpInPaise),
+          totalDiscountAmount: fromPaise(totalDiscountInPaise),
+          totalTaxableAmount: fromPaise(totalTaxableInPaise),
+          totalCgstAmount: fromPaise(totalCgstInPaise),
+          totalSgstAmount: fromPaise(totalSgstInPaise),
+          totalGstAmount: fromPaise(totalGstInPaise),
+          totalBeforeRoundOff,
+          roundOffAmount,
+          grandTotal
+        }
+      };
+    };
+  }
+});
+
+// src/endpoints/getStockOrderInvoice.ts
+import fs2 from "fs";
+import path2 from "path";
+import dayjs16 from "dayjs";
+import utc16 from "dayjs/plugin/utc.js";
+import timezone16 from "dayjs/plugin/timezone.js";
+import PDFDocument2 from "pdfkit";
+var formatMoney, formatDateTimeIST, qtyBasisLabel, isValidTtfOrOtf, buildStockOrderInvoicePDF, getStockOrderInvoiceHandler;
+var init_getStockOrderInvoice = __esm({
+  "src/endpoints/getStockOrderInvoice.ts"() {
+    "use strict";
+    init_stockOrderInvoice();
+    dayjs16.extend(utc16);
+    dayjs16.extend(timezone16);
+    formatMoney = (value) => value.toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+    formatDateTimeIST = (iso) => {
+      if (!iso) return "-";
+      const d = dayjs16(iso).tz("Asia/Kolkata");
+      return d.isValid() ? d.format("DD/MM/YYYY HH:mm") : "-";
+    };
+    qtyBasisLabel = (basis) => {
+      switch (basis) {
+        case "confirmed":
+          return "Supervisor Confirmed";
+        case "picked":
+          return "Driver Picked";
+        case "received":
+          return "Branch Received";
+        case "ordered":
+          return "Branch Ordered";
+        case "sending":
+        default:
+          return "Chef Approved / Sent";
+      }
+    };
+    isValidTtfOrOtf = (filePath) => {
+      try {
+        if (!fs2.existsSync(filePath)) return false;
+        const fd = fs2.openSync(filePath, "r");
+        const header = Buffer.alloc(4);
+        const bytesRead = fs2.readSync(fd, header, 0, 4, 0);
+        fs2.closeSync(fd);
+        if (bytesRead < 4) return false;
+        const tag = header.toString("ascii");
+        const isSfnt = header[0] === 0 && header[1] === 1 && header[2] === 0 && header[3] === 0 || tag === "OTTO" || tag === "true" || tag === "ttcf";
+        return isSfnt;
+      } catch {
+        return false;
+      }
+    };
+    buildStockOrderInvoicePDF = (invoice) => {
+      return new Promise((resolve, reject) => {
+        const fontsDir = path2.join(process.cwd(), "src/assets/fonts");
+        const regularPath = path2.join(fontsDir, "Inter-Regular.ttf");
+        const boldPath = path2.join(fontsDir, "Inter-Bold.ttf");
+        const hasRegular = isValidTtfOrOtf(regularPath);
+        const hasBold = isValidTtfOrOtf(boldPath);
+        const doc = new PDFDocument2({
+          size: "A4",
+          margin: 32,
+          bufferPages: true
+        });
+        const chunks = [];
+        doc.on("data", (chunk) => chunks.push(chunk));
+        doc.on("end", () => resolve(Buffer.concat(chunks)));
+        doc.on("error", reject);
+        if (hasRegular) doc.registerFont("Regular", regularPath);
+        if (hasBold) doc.registerFont("Bold", boldPath);
+        const fontRegular = hasRegular ? "Regular" : "Helvetica";
+        const fontBold = hasBold ? "Bold" : "Helvetica-Bold";
+        const currencyPrefix = hasRegular ? "\u20B9 " : "Rs. ";
+        const pageLeft = 32;
+        const pageRight = doc.page.width - 32;
+        const contentWidth = pageRight - pageLeft;
+        const pageBottom = doc.page.height - 42;
+        doc.rect(pageLeft, 32, contentWidth, 24).fill("#0f172a");
+        doc.font(fontBold).fontSize(11).fillColor("#ffffff").text("TAX INVOICE - FACTORY STOCK SUPPLY", pageLeft + 10, 38, {
+          width: contentWidth - 20,
+          align: "center"
+        });
+        let y = 64;
+        doc.fillColor("#0f172a");
+        const leftColW = contentWidth * 0.54;
+        const rightColX = pageLeft + leftColW + 12;
+        const rightColW = contentWidth - leftColW - 12;
+        doc.font(fontBold).fontSize(12).text(invoice.seller.name, pageLeft, y, { width: leftColW });
+        let leftY = doc.y + 2;
+        doc.font(fontRegular).fontSize(8.5).fillColor("#334155");
+        if (invoice.seller.address) {
+          doc.text(invoice.seller.address, pageLeft, leftY, { width: leftColW });
+          leftY = doc.y + 2;
+        }
+        const sellerContactLine = [
+          invoice.seller.phone ? `Ph: ${invoice.seller.phone}` : "",
+          invoice.seller.email ? `Email: ${invoice.seller.email}` : ""
+        ].filter(Boolean).join("  |  ");
+        if (sellerContactLine) {
+          doc.text(sellerContactLine, pageLeft, leftY, { width: leftColW });
+          leftY = doc.y + 2;
+        }
+        const sellerTaxLine = [
+          invoice.seller.gstin ? `GSTIN: ${invoice.seller.gstin}` : "",
+          invoice.seller.fssaiNumber ? `FSSAI: ${invoice.seller.fssaiNumber}` : ""
+        ].filter(Boolean).join("  |  ");
+        if (sellerTaxLine) {
+          doc.font(fontBold).text(sellerTaxLine, pageLeft, leftY, { width: leftColW });
+          leftY = doc.y + 2;
+        }
+        doc.font(fontRegular).fontSize(8.5).fillColor("#0f172a");
+        let rightY = y;
+        const metaRows = [
+          ["Invoice No:", invoice.invoiceNumber],
+          ["Order Date:", formatDateTimeIST(invoice.orderDate)],
+          ["Delivery Date:", formatDateTimeIST(invoice.deliveryDate)],
+          ["Qty Basis:", qtyBasisLabel(invoice.qtyBasis)],
+          ["GST Mode:", invoice.gstMode === "exclusive" ? "Exclusive (+ GST)" : "Inclusive"]
+        ];
+        for (const [label, val] of metaRows) {
+          doc.font(fontBold).text(label, rightColX, rightY, { width: 78 });
+          doc.font(fontRegular).text(val, rightColX + 80, rightY, { width: rightColW - 80 });
+          rightY = Math.max(rightY + 13, doc.y + 1);
+        }
+        y = Math.max(leftY, rightY) + 8;
+        doc.moveTo(pageLeft, y).lineTo(pageRight, y).strokeColor("#cbd5e1").lineWidth(0.8).stroke();
+        y += 8;
+        doc.font(fontBold).fontSize(9).fillColor("#475569").text("BILL TO / SHIP TO (BRANCH)", pageLeft, y);
+        y = doc.y + 2;
+        doc.font(fontBold).fontSize(10.5).fillColor("#0f172a").text(invoice.buyer.name, pageLeft, y);
+        y = doc.y + 2;
+        doc.font(fontRegular).fontSize(8.5).fillColor("#334155");
+        const buyerDetails = [
+          invoice.buyer.address,
+          [
+            invoice.buyer.phone ? `Ph: ${invoice.buyer.phone}` : "",
+            invoice.buyer.email ? `Email: ${invoice.buyer.email}` : ""
+          ].filter(Boolean).join("  |  "),
+          invoice.buyer.gstin ? `Branch GSTIN: ${invoice.buyer.gstin}` : ""
+        ].filter(Boolean);
+        for (const line of buyerDetails) {
+          doc.text(line, pageLeft, y, { width: contentWidth });
+          y = doc.y + 1.5;
+        }
+        y += 8;
+        const cols = [
+          { key: "sno", label: "#", width: 22, align: "center" },
+          { key: "name", label: "Item", width: 138, align: "left" },
+          { key: "hsn", label: "HSN", width: 42, align: "center" },
+          { key: "qty", label: "Qty", width: 34, align: "right" },
+          { key: "mrp", label: "MRP", width: 42, align: "right" },
+          { key: "disc", label: "Disc%", width: 34, align: "right" },
+          { key: "rate", label: "Rate", width: 46, align: "right" },
+          { key: "taxable", label: "Taxable", width: 52, align: "right" },
+          { key: "gstPct", label: "GST%", width: 31, align: "right" },
+          { key: "gstAmt", label: "GST Amt", width: 42, align: "right" },
+          { key: "total", label: "Total", width: 48, align: "right" }
+        ];
+        const drawTableHeader = (headerY) => {
+          doc.rect(pageLeft, headerY, contentWidth, 20).fill("#f1f5f9");
+          doc.fillColor("#0f172a").font(fontBold).fontSize(7.5);
+          let x = pageLeft;
+          for (const col of cols) {
+            doc.text(col.label, x + 2, headerY + 6, {
+              width: col.width - 4,
+              align: col.align
+            });
+            x += col.width;
+          }
+          doc.moveTo(pageLeft, headerY + 20).lineTo(pageRight, headerY + 20).strokeColor("#94a3b8").lineWidth(0.75).stroke();
+          return headerY + 24;
+        };
+        y = drawTableHeader(y);
+        if (invoice.items.length === 0) {
+          doc.font(fontRegular).fontSize(9).fillColor("#64748b").text("No approved/dispatched items found for this invoice.", pageLeft, y + 6, {
+            width: contentWidth,
+            align: "center"
+          });
+          y += 28;
+        } else {
+          invoice.items.forEach((item, index) => {
+            const nameText = item.productName;
+            const nameHeight = doc.font(fontRegular).fontSize(7.8).heightOfString(nameText, { width: cols[1].width - 4 });
+            const rowHeight = Math.max(17, nameHeight + 6);
+            if (y + rowHeight > pageBottom - 120) {
+              doc.addPage();
+              y = drawTableHeader(32);
+            }
+            if (index % 2 === 1) {
+              doc.rect(pageLeft, y - 2, contentWidth, rowHeight).fill("#f8fafc");
+            }
+            doc.fillColor("#0f172a").font(fontRegular).fontSize(7.8);
+            const cells = [
+              String(index + 1),
+              nameText,
+              item.hsnCode || "-",
+              String(item.qty),
+              formatMoney(item.mrpUnitPrice),
+              `${item.discountPercentage}%`,
+              formatMoney(item.discountedUnitPrice),
+              formatMoney(item.taxableAmount),
+              `${item.gstRate}%`,
+              formatMoney(item.gstAmount),
+              formatMoney(item.lineTotal)
+            ];
+            let x = pageLeft;
+            cols.forEach((col, colIdx) => {
+              doc.font(colIdx === 10 ? fontBold : fontRegular).text(cells[colIdx], x + 2, y + 2, {
+                width: col.width - 4,
+                align: col.align
+              });
+              x += col.width;
+            });
+            doc.moveTo(pageLeft, y + rowHeight - 2).lineTo(pageRight, y + rowHeight - 2).strokeColor("#e2e8f0").lineWidth(0.5).stroke();
+            y += rowHeight;
+          });
+        }
+        y += 10;
+        const neededSummarySpace = 150 + invoice.gstSummary.length * 16;
+        if (y + neededSummarySpace > pageBottom) {
+          doc.addPage();
+          y = 32;
+        }
+        const slabW = 285;
+        const totalsX = pageLeft + slabW + 16;
+        const totalsW = contentWidth - slabW - 16;
+        let slabY = y;
+        doc.font(fontBold).fontSize(8.5).fillColor("#0f172a").text("GST SUMMARY", pageLeft, slabY);
+        slabY += 13;
+        doc.rect(pageLeft, slabY, slabW, 18).fill("#f1f5f9");
+        doc.font(fontBold).fontSize(7.5).fillColor("#0f172a");
+        const slabCols = [
+          { label: "GST %", width: 45, align: "left" },
+          { label: "Taxable", width: 65, align: "right" },
+          { label: "CGST", width: 58, align: "right" },
+          { label: "SGST", width: 58, align: "right" },
+          { label: "Total GST", width: 59, align: "right" }
+        ];
+        let sx = pageLeft;
+        for (const sc of slabCols) {
+          doc.text(sc.label, sx + 3, slabY + 5, { width: sc.width - 6, align: sc.align });
+          sx += sc.width;
+        }
+        slabY += 18;
+        for (const row of invoice.gstSummary) {
+          doc.font(fontRegular).fontSize(7.8).fillColor("#0f172a");
+          const vals = [
+            `${row.gstRate}%`,
+            formatMoney(row.taxableAmount),
+            formatMoney(row.cgstAmount),
+            formatMoney(row.sgstAmount),
+            formatMoney(row.gstAmount)
+          ];
+          sx = pageLeft;
+          slabCols.forEach((sc, i) => {
+            doc.text(vals[i], sx + 3, slabY + 3, { width: sc.width - 6, align: sc.align });
+            sx += sc.width;
+          });
+          doc.moveTo(pageLeft, slabY + 16).lineTo(pageLeft + slabW, slabY + 16).strokeColor("#e2e8f0").lineWidth(0.5).stroke();
+          slabY += 16;
+        }
+        let totY = y;
+        const summaryLines = [
+          ["Total Qty", String(invoice.totals.totalQty)],
+          ["MRP Value", `${currencyPrefix}${formatMoney(invoice.totals.totalMrpAmount)}`],
+          [
+            `Branch Discount (${invoice.discountPercentage}%)`,
+            `- ${currencyPrefix}${formatMoney(invoice.totals.totalDiscountAmount)}`
+          ],
+          ["Taxable Value", `${currencyPrefix}${formatMoney(invoice.totals.totalTaxableAmount)}`],
+          ["CGST", `${currencyPrefix}${formatMoney(invoice.totals.totalCgstAmount)}`],
+          ["SGST", `${currencyPrefix}${formatMoney(invoice.totals.totalSgstAmount)}`],
+          ["Total GST", `${currencyPrefix}${formatMoney(invoice.totals.totalGstAmount)}`],
+          [
+            "Round Off",
+            `${invoice.totals.roundOffAmount >= 0 ? "+" : "-"}${currencyPrefix}${formatMoney(Math.abs(invoice.totals.roundOffAmount))}`
+          ],
+          ["GRAND TOTAL", `${currencyPrefix}${invoice.totals.grandTotal.toLocaleString("en-IN")}`, true]
+        ];
+        for (const [label, val, isBold] of summaryLines) {
+          if (isBold) {
+            doc.rect(totalsX, totY - 2, totalsW, 20).fill("#0f172a");
+            doc.fillColor("#ffffff").font(fontBold).fontSize(9.5);
+          } else {
+            doc.fillColor("#0f172a").font(fontRegular).fontSize(8.2);
+          }
+          doc.text(label, totalsX + 6, totY + 3, { width: totalsW * 0.56 });
+          doc.text(val, totalsX + totalsW * 0.56, totY + 3, {
+            width: totalsW * 0.44 - 6,
+            align: "right"
+          });
+          totY += isBold ? 24 : 15;
+        }
+        let afterSlabY = slabY;
+        const hasBankDetails = Boolean(
+          invoice.seller.bankName || invoice.seller.accountNumber || invoice.seller.ifscCode || invoice.seller.upiId
+        );
+        if (hasBankDetails) {
+          afterSlabY += 12;
+          doc.font(fontBold).fontSize(8).fillColor("#0f172a").text("FACTORY BANK DETAILS", pageLeft, afterSlabY);
+          afterSlabY += 11;
+          doc.font(fontRegular).fontSize(7.8).fillColor("#334155");
+          const bankLines = [
+            [
+              invoice.seller.bankName ? `Bank: ${invoice.seller.bankName}` : "",
+              invoice.seller.ifscCode ? `IFSC: ${invoice.seller.ifscCode}` : ""
+            ].filter(Boolean).join("  |  "),
+            [
+              invoice.seller.accountNumber ? `A/C: ${invoice.seller.accountNumber}` : "",
+              invoice.seller.upiId ? `UPI: ${invoice.seller.upiId}` : ""
+            ].filter(Boolean).join("  |  ")
+          ].filter(Boolean);
+          for (const line of bankLines) {
+            doc.text(line, pageLeft, afterSlabY, { width: slabW });
+            afterSlabY = doc.y + 2;
+          }
+        }
+        const sigY = Math.max(afterSlabY, totY) + 28;
+        const sigWidth = contentWidth / 3;
+        doc.font(fontRegular).fontSize(8).fillColor("#475569");
+        doc.text("Prepared By (Factory / Chef)", pageLeft, sigY, { width: sigWidth, align: "left" });
+        doc.text("Checked By (Supervisor)", pageLeft + sigWidth, sigY, {
+          width: sigWidth,
+          align: "center"
+        });
+        doc.text("Received By (Branch)", pageLeft + sigWidth * 2, sigY, {
+          width: sigWidth,
+          align: "right"
+        });
+        doc.end();
+      });
+    };
+    getStockOrderInvoiceHandler = async (req) => {
+      if (!req.user) {
+        return Response.json({ message: "Unauthorized" }, { status: 401 });
+      }
+      if (!req.url) {
+        return Response.json({ message: "Invalid URL" }, { status: 400 });
+      }
+      const url = new URL(req.url);
+      const format = url.searchParams.get("format") || "json";
+      try {
+        const data = await getStockOrderInvoiceData(req, {
+          invoice: url.searchParams.get("invoice"),
+          branch: url.searchParams.get("branch"),
+          startDate: url.searchParams.get("startDate"),
+          endDate: url.searchParams.get("endDate"),
+          kitchen: url.searchParams.get("kitchen"),
+          department: url.searchParams.get("department"),
+          category: url.searchParams.get("category"),
+          product: url.searchParams.get("product"),
+          chef: url.searchParams.get("chef"),
+          orderType: url.searchParams.get("orderType"),
+          qtyBasis: url.searchParams.get("qtyBasis"),
+          gstMode: url.searchParams.get("gstMode")
+        });
+        if (format === "pdf") {
+          const pdfBuffer = await buildStockOrderInvoicePDF(data);
+          const safeFileName = data.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, "_");
+          return new Response(new Uint8Array(pdfBuffer), {
+            headers: {
+              "Content-Type": "application/pdf",
+              "Content-Disposition": `attachment; filename="${safeFileName}_factory_invoice.pdf"`
+            }
+          });
+        }
+        return Response.json(data);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Error generating stock order invoice";
+        req.payload.logger.error(error);
+        return Response.json({ message }, { status: 400 });
+      }
+    };
+  }
+});
+
+// src/endpoints/getAfterstockCustomerReport.ts
+import mongoose5 from "mongoose";
+import dayjs17 from "dayjs";
+import utc17 from "dayjs/plugin/utc.js";
+import timezone17 from "dayjs/plugin/timezone.js";
+var getAfterstockCustomerReportHandler;
+var init_getAfterstockCustomerReport = __esm({
+  "src/endpoints/getAfterstockCustomerReport.ts"() {
+    "use strict";
+    init_reportScope();
+    dayjs17.extend(utc17);
+    dayjs17.extend(timezone17);
+    dayjs17.tz.setDefault("Asia/Kolkata");
     getAfterstockCustomerReportHandler = async (req) => {
       const { payload } = req;
       const startDateParam = typeof req.query.startDate === "string" ? req.query.startDate : (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
@@ -23891,11 +25453,11 @@ var init_getAfterstockCustomerReport = __esm({
       const startAndYear = parseInt(startDateParam.split("-")[0]);
       const startAndMonth = parseInt(startDateParam.split("-")[1]);
       const startAndDay = parseInt(startDateParam.split("-")[2]);
-      const startOfDay = dayjs15.tz(`${startAndYear}-${startAndMonth}-${startAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
+      const startOfDay = dayjs17.tz(`${startAndYear}-${startAndMonth}-${startAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
       const endAndYear = parseInt(endDateParam.split("-")[0]);
       const endAndMonth = parseInt(endDateParam.split("-")[1]);
       const endAndDay = parseInt(endDateParam.split("-")[2]);
-      const endOfDay = dayjs15.tz(`${endAndYear}-${endAndMonth}-${endAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
+      const endOfDay = dayjs17.tz(`${endAndYear}-${endAndMonth}-${endAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
       try {
         const { branchIds, errorResponse } = await resolveReportBranchScope(req, branchParam);
         if (errorResponse) return errorResponse;
@@ -24206,17 +25768,17 @@ var init_AfterstockCustomerReport = __esm({
 });
 
 // src/endpoints/getReviewReport.ts
-import dayjs16 from "dayjs";
-import utc16 from "dayjs/plugin/utc.js";
-import timezone16 from "dayjs/plugin/timezone.js";
+import dayjs18 from "dayjs";
+import utc18 from "dayjs/plugin/utc.js";
+import timezone18 from "dayjs/plugin/timezone.js";
 var getReviewReportHandler;
 var init_getReviewReport = __esm({
   "src/endpoints/getReviewReport.ts"() {
     "use strict";
     init_reportScope();
-    dayjs16.extend(utc16);
-    dayjs16.extend(timezone16);
-    dayjs16.tz.setDefault("Asia/Kolkata");
+    dayjs18.extend(utc18);
+    dayjs18.extend(timezone18);
+    dayjs18.tz.setDefault("Asia/Kolkata");
     getReviewReportHandler = async (req) => {
       const { payload } = req;
       const startDateParam = typeof req.query.startDate === "string" ? req.query.startDate : (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
@@ -24225,11 +25787,11 @@ var init_getReviewReport = __esm({
       const startAndYear = parseInt(startDateParam.split("-")[0]);
       const startAndMonth = parseInt(startDateParam.split("-")[1]);
       const startAndDay = parseInt(startDateParam.split("-")[2]);
-      const startOfDay = dayjs16.tz(`${startAndYear}-${startAndMonth}-${startAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
+      const startOfDay = dayjs18.tz(`${startAndYear}-${startAndMonth}-${startAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
       const endAndYear = parseInt(endDateParam.split("-")[0]);
       const endAndMonth = parseInt(endDateParam.split("-")[1]);
       const endAndDay = parseInt(endDateParam.split("-")[2]);
-      const endOfDay = dayjs16.tz(`${endAndYear}-${endAndMonth}-${endAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
+      const endOfDay = dayjs18.tz(`${endAndYear}-${endAndMonth}-${endAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
       try {
         const { branchIds, errorResponse } = await resolveReportBranchScope(req, branchParam);
         if (errorResponse) return errorResponse;
@@ -24920,15 +26482,15 @@ var init_BillingCustomers = __esm({
 });
 
 // src/collections/InstockEntries.ts
-import dayjs17 from "dayjs";
-import utc17 from "dayjs/plugin/utc.js";
-import timezone17 from "dayjs/plugin/timezone.js";
+import dayjs19 from "dayjs";
+import utc19 from "dayjs/plugin/utc.js";
+import timezone19 from "dayjs/plugin/timezone.js";
 var getRelationshipID6, InstockEntries, InstockEntries_default;
 var init_InstockEntries = __esm({
   "src/collections/InstockEntries.ts"() {
     "use strict";
-    dayjs17.extend(utc17);
-    dayjs17.extend(timezone17);
+    dayjs19.extend(utc19);
+    dayjs19.extend(timezone19);
     getRelationshipID6 = (value) => {
       if (!value) return null;
       if (typeof value === "string") return value.trim();
@@ -25004,7 +26566,7 @@ var init_InstockEntries = __esm({
                 throw new Error("Branch is required");
               }
               data.branch = branchId2;
-              const date = dayjs17().tz("Asia/Kolkata");
+              const date = dayjs19().tz("Asia/Kolkata");
               const dateStr = date.format("YYMMDD");
               let branchDoc = null;
               try {
@@ -25234,17 +26796,17 @@ var init_InstockEntries = __esm({
 });
 
 // src/endpoints/getInstockEntryReport.ts
-import dayjs18 from "dayjs";
-import utc18 from "dayjs/plugin/utc.js";
-import timezone18 from "dayjs/plugin/timezone.js";
+import dayjs20 from "dayjs";
+import utc20 from "dayjs/plugin/utc.js";
+import timezone20 from "dayjs/plugin/timezone.js";
 var getInstockEntryReportHandler;
 var init_getInstockEntryReport = __esm({
   "src/endpoints/getInstockEntryReport.ts"() {
     "use strict";
     init_reportScope();
-    dayjs18.extend(utc18);
-    dayjs18.extend(timezone18);
-    dayjs18.tz.setDefault("Asia/Kolkata");
+    dayjs20.extend(utc20);
+    dayjs20.extend(timezone20);
+    dayjs20.tz.setDefault("Asia/Kolkata");
     getInstockEntryReportHandler = async (req) => {
       if (!req.user) {
         return Response.json({ message: "Unauthorized" }, { status: 401 });
@@ -25258,8 +26820,8 @@ var init_getInstockEntryReport = __esm({
       const productFilter = url.searchParams.get("product");
       const dealerFilter = url.searchParams.get("dealer");
       const statusFilter = url.searchParams.get("status");
-      const start = startDateStr ? dayjs18.tz(startDateStr, "Asia/Kolkata").startOf("day") : dayjs18().tz("Asia/Kolkata").startOf("day");
-      const end = endDateStr ? dayjs18.tz(endDateStr, "Asia/Kolkata").endOf("day") : dayjs18().tz("Asia/Kolkata").endOf("day");
+      const start = startDateStr ? dayjs20.tz(startDateStr, "Asia/Kolkata").startOf("day") : dayjs20().tz("Asia/Kolkata").startOf("day");
+      const end = endDateStr ? dayjs20.tz(endDateStr, "Asia/Kolkata").endOf("day") : dayjs20().tz("Asia/Kolkata").endOf("day");
       try {
         const { branchIds, errorResponse } = await resolveReportBranchScope(req, branchFilter);
         if (errorResponse) return errorResponse;
@@ -25541,156 +27103,660 @@ var init_InstockEntryReport = __esm({
 });
 
 // src/endpoints/getDashboardStats.ts
-import dayjs19 from "dayjs";
-import utc19 from "dayjs/plugin/utc.js";
-import timezone19 from "dayjs/plugin/timezone.js";
-import mongoose6 from "mongoose";
+import dayjs21 from "dayjs";
+import utc21 from "dayjs/plugin/utc.js";
+import timezone21 from "dayjs/plugin/timezone.js";
 var getDashboardStatsHandler;
 var init_getDashboardStats = __esm({
   "src/endpoints/getDashboardStats.ts"() {
     "use strict";
     init_reportScope();
-    dayjs19.extend(utc19);
-    dayjs19.extend(timezone19);
-    dayjs19.tz.setDefault("Asia/Kolkata");
+    dayjs21.extend(utc21);
+    dayjs21.extend(timezone21);
+    dayjs21.tz.setDefault("Asia/Kolkata");
     getDashboardStatsHandler = async (req) => {
       const { payload } = req;
-      const { startDate, endDate, branch, department, category, product } = req.query;
+      const { startDate, endDate, branch, source, department, category, product } = req.query;
+      const normalizedSource = source === "stock-order" || source === "other-products" ? source : "all";
       try {
         const { branchIds, errorResponse } = await resolveReportBranchScope(req, branch || null);
         if (errorResponse) return errorResponse;
-        const start = startDate ? dayjs19(startDate).startOf("day") : dayjs19().tz("Asia/Kolkata").startOf("day");
-        const end = endDate ? dayjs19(endDate).endOf("day") : dayjs19().tz("Asia/Kolkata").endOf("day");
+        if (Array.isArray(branchIds) && branchIds.length === 0) {
+          return Response.json([]);
+        }
+        const start = startDate ? dayjs21(startDate).tz("Asia/Kolkata").startOf("day") : dayjs21().tz("Asia/Kolkata").startOf("day");
+        const end = endDate ? dayjs21(endDate).tz("Asia/Kolkata").endOf("day") : dayjs21().tz("Asia/Kolkata").endOf("day");
         const startISO = start.toDate();
         const endISO = end.toDate();
         const productQuery = {
           collection: "products",
-          limit: 5e3,
+          limit: 0,
           pagination: false,
+          depth: 0,
+          sort: "name",
           where: {}
         };
-        if (department) productQuery.where.department = { equals: department };
-        if (category) productQuery.where.category = { equals: category };
-        if (product) productQuery.where.id = { equals: product };
+        if (department && department !== "all") {
+          const { docs: deptCategories } = await payload.find({
+            collection: "categories",
+            where: { department: { equals: department } },
+            limit: 1e3,
+            pagination: false,
+            depth: 0
+          });
+          const deptCategoryIds = deptCategories.map((c) => String(c.id)).filter(Boolean);
+          if (deptCategoryIds.length === 0) {
+            return Response.json([]);
+          }
+          if (category && category !== "all") {
+            if (!deptCategoryIds.includes(String(category))) {
+              return Response.json([]);
+            }
+            productQuery.where.category = { equals: category };
+          } else {
+            productQuery.where.category = { in: deptCategoryIds };
+          }
+        } else if (category && category !== "all") {
+          productQuery.where.category = { equals: category };
+        }
+        if (product && product !== "all") {
+          productQuery.where.id = { equals: product };
+        }
         const { docs: products } = await payload.find(productQuery);
         if (products.length === 0) return Response.json([]);
         const commonMatch = { status: { $ne: "cancelled" } };
         if (branchIds && branchIds.length > 0) {
           Object.assign(commonMatch, toBranchQueryFilter(branchIds, "branch"));
         }
-        const targetProductIds = department || category || product ? products.map((p) => p.id).filter(Boolean) : [];
-        const productMatchStage = targetProductIds.length > 0 && targetProductIds.length < 2e3 ? [
+        const hasProductFilter = Boolean(
+          department && department !== "all" || category && category !== "all" || product && product !== "all"
+        );
+        const targetProductIds = hasProductFilter ? products.map((p) => String(p.id)).filter(Boolean) : [];
+        const indexedTargetProductIds = toIndexedIdList(targetProductIds);
+        const buildProductMatchStage = (fieldPath) => hasProductFilter && indexedTargetProductIds.length > 0 && targetProductIds.length < 2e3 ? [
           {
             $match: {
-              "items.product": {
-                $in: targetProductIds.map(
-                  (id) => mongoose6.Types.ObjectId.isValid(id) ? new mongoose6.Types.ObjectId(id) : id
-                )
+              [fieldPath]: {
+                $in: indexedTargetProductIds
               }
             }
           }
         ] : [];
-        const createPipeline = (collection, dateField, countField, extraMatch = {}) => {
-          const match = { ...commonMatch, ...extraMatch };
-          if (dateField) {
-            match[dateField] = {
-              $gte: startISO,
-              $lte: endISO
-            };
-          }
-          return [
-            { $match: match },
-            { $unwind: "$items" },
-            { $match: { [`items.${countField}`]: { $gt: 0 } } },
-            ...productMatchStage,
-            {
-              $group: {
-                _id: "$items.product",
-                total: { $sum: `$items.${countField}` }
+        const itemProductMatchStage = buildProductMatchStage("items.product");
+        const dealerProductMatchStage = buildProductMatchStage("productsList.product");
+        const branchQuery = {
+          collection: "branches",
+          limit: 1e3,
+          pagination: false,
+          depth: 0
+        };
+        if (branchIds && branchIds.length > 0) {
+          branchQuery.where = { id: { in: branchIds } };
+        }
+        const { docs: scopedBranches } = await payload.find(branchQuery);
+        const branchResetMap = /* @__PURE__ */ new Map();
+        for (const b of scopedBranches) {
+          const bId = String(b.id);
+          const invResetTs = b.inventoryResetDate ? new Date(b.inventoryResetDate).getTime() : 0;
+          const productResets = /* @__PURE__ */ new Map();
+          if (Array.isArray(b.productResets)) {
+            for (const pr of b.productResets) {
+              const prProdId = typeof pr?.product === "object" ? String(pr.product?.id || "") : String(pr?.product || "");
+              const prTs = pr?.resetDate ? new Date(pr.resetDate).getTime() : 0;
+              if (prProdId && Number.isFinite(prTs) && prTs > 0) {
+                productResets.set(prProdId, prTs);
               }
             }
-          ];
-        };
-        const initialPipeline = createPipeline("stock-orders", null, "inStock", {
-          notes: "INITIAL STOCK"
-        });
-        const allReceivedPipeline = createPipeline("stock-orders", null, "receivedQty", {});
-        const allSoldPipeline = createPipeline("billings", null, "quantity", {});
-        const allReturnedPipeline = createPipeline("return-orders", null, "quantity", {});
-        const allInstockPipeline = createPipeline("instock-entries", null, "instock", {
-          status: "approved"
-        });
-        const manualRecPipeline = [
+          }
+          branchResetMap.set(bId, {
+            inventoryResetTs: Number.isFinite(invResetTs) ? invResetTs : 0,
+            productResets
+          });
+        }
+        const otherProductResetMap = /* @__PURE__ */ new Map();
+        for (const pDoc of products) {
+          const pid = String(pDoc.id);
+          if (Array.isArray(pDoc.otherProductsResetDates) && pDoc.otherProductsResetDates.length > 0) {
+            const bMap = /* @__PURE__ */ new Map();
+            for (const r of pDoc.otherProductsResetDates) {
+              const rBranchId = typeof r?.branch === "object" ? String(r.branch?.id || "") : String(r?.branch || "");
+              const rTs = r?.resetDate ? new Date(r.resetDate).getTime() : 0;
+              if (rBranchId && Number.isFinite(rTs) && rTs > 0) {
+                bMap.set(rBranchId, rTs);
+              }
+            }
+            if (bMap.size > 0) {
+              otherProductResetMap.set(pid, bMap);
+            }
+          }
+        }
+        const stockOrderRecPipeline = [
           { $match: { ...commonMatch } },
           { $unwind: "$items" },
           {
             $match: {
-              "items.receivedQty": { $gt: 0 },
-              "items.receivedDate": { $gte: startISO, $lte: endISO }
+              "items.receivedQty": { $gt: 0 }
             }
           },
-          ...productMatchStage,
           {
-            $group: {
-              _id: "$items.product",
-              total: { $sum: "$items.receivedQty" }
+            $addFields: {
+              effectiveRecDate: { $ifNull: ["$items.receivedDate", "$deliveryDate"] }
+            }
+          },
+          {
+            $match: {
+              effectiveRecDate: { $lte: endISO }
+            }
+          },
+          ...itemProductMatchStage,
+          {
+            $facet: {
+              range: [
+                { $match: { effectiveRecDate: { $gte: startISO, $lte: endISO } } },
+                {
+                  $group: {
+                    _id: {
+                      product: "$items.product",
+                      branch: "$branch",
+                      day: {
+                        $dateToString: {
+                          format: "%Y-%m-%d",
+                          date: "$effectiveRecDate",
+                          timezone: "Asia/Kolkata"
+                        }
+                      }
+                    },
+                    total: { $sum: "$items.receivedQty" },
+                    maxDate: { $max: "$effectiveRecDate" }
+                  }
+                }
+              ],
+              prior: [
+                { $match: { effectiveRecDate: { $lt: startISO } } },
+                {
+                  $group: {
+                    _id: {
+                      product: "$items.product",
+                      branch: "$branch",
+                      day: {
+                        $dateToString: {
+                          format: "%Y-%m-%d",
+                          date: "$effectiveRecDate",
+                          timezone: "Asia/Kolkata"
+                        }
+                      }
+                    },
+                    total: { $sum: "$items.receivedQty" },
+                    maxDate: { $max: "$effectiveRecDate" }
+                  }
+                }
+              ]
             }
           }
         ];
-        const billPipeline = createPipeline("billings", "createdAt", "quantity", {});
-        const rtnPipeline = createPipeline("return-orders", "createdAt", "quantity", {});
-        const [
-          initialRes,
-          allRecRes,
-          allSoldRes,
-          allRtnRes,
-          allInstockRes,
-          rangeRecRes,
-          rangeBillRes,
-          rangeRtnRes
-        ] = await Promise.all([
-          payload.db.collections["stock-orders"].aggregate(initialPipeline),
-          payload.db.collections["stock-orders"].aggregate(allReceivedPipeline),
-          payload.db.collections["billings"].aggregate(allSoldPipeline),
-          payload.db.collections["return-orders"].aggregate(allReturnedPipeline),
-          payload.db.collections["instock-entries"].aggregate(allInstockPipeline),
-          payload.db.collections["stock-orders"].aggregate(manualRecPipeline),
-          payload.db.collections["billings"].aggregate(billPipeline),
-          payload.db.collections["return-orders"].aggregate(rtnPipeline)
-        ]);
-        const createSumMap = (arr) => {
-          const map = /* @__PURE__ */ new Map();
-          for (const item of arr) {
-            if (item?._id != null) {
-              map.set(String(item._id), Number(item.total) || 0);
+        const dealerBillingRecPipeline = [
+          {
+            $match: {
+              ...commonMatch,
+              date: { $lte: endISO }
+            }
+          },
+          { $unwind: "$productsList" },
+          {
+            $match: {
+              "productsList.quantity": { $gt: 0 }
+            }
+          },
+          ...dealerProductMatchStage,
+          {
+            $facet: {
+              range: [
+                { $match: { date: { $gte: startISO, $lte: endISO } } },
+                {
+                  $group: {
+                    _id: {
+                      product: "$productsList.product",
+                      branch: "$branch",
+                      day: {
+                        $dateToString: {
+                          format: "%Y-%m-%d",
+                          date: "$date",
+                          timezone: "Asia/Kolkata"
+                        }
+                      }
+                    },
+                    total: { $sum: "$productsList.quantity" },
+                    maxDate: { $max: "$date" }
+                  }
+                }
+              ],
+              prior: [
+                { $match: { date: { $lt: startISO } } },
+                {
+                  $group: {
+                    _id: {
+                      product: "$productsList.product",
+                      branch: "$branch",
+                      day: {
+                        $dateToString: {
+                          format: "%Y-%m-%d",
+                          date: "$date",
+                          timezone: "Asia/Kolkata"
+                        }
+                      }
+                    },
+                    total: { $sum: "$productsList.quantity" },
+                    maxDate: { $max: "$date" }
+                  }
+                }
+              ]
             }
           }
-          return map;
+        ];
+        const billPipeline = [
+          {
+            $match: {
+              ...commonMatch,
+              createdAt: { $lte: endISO }
+            }
+          },
+          { $unwind: "$items" },
+          {
+            $match: {
+              "items.status": { $ne: "cancelled" },
+              "items.quantity": { $gt: 0 }
+            }
+          },
+          ...itemProductMatchStage,
+          {
+            $facet: {
+              range: [
+                { $match: { createdAt: { $gte: startISO, $lte: endISO } } },
+                {
+                  $group: {
+                    _id: {
+                      product: "$items.product",
+                      branch: "$branch",
+                      day: {
+                        $dateToString: {
+                          format: "%Y-%m-%d",
+                          date: "$createdAt",
+                          timezone: "Asia/Kolkata"
+                        }
+                      }
+                    },
+                    total: { $sum: "$items.quantity" },
+                    amount: {
+                      $sum: {
+                        $ifNull: [
+                          "$items.subtotal",
+                          { $multiply: ["$items.quantity", { $ifNull: ["$items.unitPrice", 0] }] }
+                        ]
+                      }
+                    },
+                    maxDate: { $max: "$createdAt" }
+                  }
+                }
+              ],
+              prior: [
+                { $match: { createdAt: { $lt: startISO } } },
+                {
+                  $group: {
+                    _id: {
+                      product: "$items.product",
+                      branch: "$branch",
+                      day: {
+                        $dateToString: {
+                          format: "%Y-%m-%d",
+                          date: "$createdAt",
+                          timezone: "Asia/Kolkata"
+                        }
+                      }
+                    },
+                    total: { $sum: "$items.quantity" },
+                    maxDate: { $max: "$createdAt" }
+                  }
+                }
+              ]
+            }
+          }
+        ];
+        const StockOrderModel = payload.db.collections["stock-orders"];
+        const DealerBillingModel = payload.db.collections["dealer-billings"];
+        const BillingModel = payload.db.collections["billings"];
+        const InstockEntryModel = payload.db.collections["instock-entries"];
+        const instockMatch = {
+          date: { $gte: startISO, $lte: endISO }
         };
-        const initialMap = createSumMap(initialRes);
-        const allRecMap = createSumMap(allRecRes);
-        const allSoldMap = createSumMap(allSoldRes);
-        const allRtnMap = createSumMap(allRtnRes);
-        const allInstockMap = createSumMap(allInstockRes);
-        const rangeRecMap = createSumMap(rangeRecRes);
-        const rangeBillMap = createSumMap(rangeBillRes);
-        const rangeRtnMap = createSumMap(rangeRtnRes);
-        const productStats = products.map((pDoc) => {
+        if (branchIds && branchIds.length > 0) {
+          Object.assign(instockMatch, toBranchQueryFilter(branchIds, "branch"));
+        }
+        const instockApprovedPipeline = [
+          { $match: instockMatch },
+          { $unwind: "$items" },
+          {
+            $match: {
+              "items.instock": { $gt: 0 },
+              $or: [
+                { "items.status": "approved" },
+                {
+                  $and: [
+                    {
+                      $or: [
+                        { "items.status": { $exists: false } },
+                        { "items.status": null },
+                        { "items.status": "" }
+                      ]
+                    },
+                    { status: "approved" }
+                  ]
+                }
+              ]
+            }
+          },
+          ...itemProductMatchStage,
+          {
+            $project: {
+              _id: 0,
+              product: "$items.product",
+              branch: "$branch",
+              qty: "$items.instock",
+              ts: { $ifNull: ["$date", "$createdAt"] }
+            }
+          }
+        ];
+        const emptyFacet = [{ range: [], prior: [] }];
+        const [stockOrderFacetRes, dealerBillingFacetRes, billFacetRes, instockAggRes] = await Promise.all([
+          normalizedSource !== "other-products" && StockOrderModel ? StockOrderModel.aggregate(stockOrderRecPipeline) : Promise.resolve(emptyFacet),
+          normalizedSource !== "stock-order" && DealerBillingModel ? DealerBillingModel.aggregate(dealerBillingRecPipeline) : Promise.resolve(emptyFacet),
+          BillingModel ? BillingModel.aggregate(billPipeline) : Promise.resolve(emptyFacet),
+          InstockEntryModel ? InstockEntryModel.aggregate(instockApprovedPipeline) : Promise.resolve([])
+        ]);
+        const instockApprovedMap = /* @__PURE__ */ new Map();
+        const instockEventsMap = /* @__PURE__ */ new Map();
+        for (const row of instockAggRes || []) {
+          const pid = row?.product != null ? String(row.product) : "";
+          const bid = row?.branch != null ? String(row.branch) : "";
+          const qty = Number(row?.qty) || 0;
+          const ts = row?.ts ? new Date(row.ts).getTime() : 0;
+          if (!pid || qty <= 0) continue;
+          instockApprovedMap.set(pid, (instockApprovedMap.get(pid) || 0) + qty);
+          if (!bid) continue;
+          let byBranch = instockEventsMap.get(pid);
+          if (!byBranch) {
+            byBranch = /* @__PURE__ */ new Map();
+            instockEventsMap.set(pid, byBranch);
+          }
+          let list = byBranch.get(bid);
+          if (!list) {
+            list = [];
+            byBranch.set(bid, list);
+          }
+          list.push({ ts: Number.isFinite(ts) ? ts : 0, kind: "instock", qty });
+        }
+        const realStockMap = /* @__PURE__ */ new Map();
+        const instockProductIds = Array.from(instockEventsMap.keys());
+        if (instockProductIds.length > 0 && BillingModel) {
+          const indexedInstockProductIds = toIndexedIdList(instockProductIds);
+          const postCountBills = await BillingModel.aggregate([
+            {
+              $match: {
+                ...commonMatch,
+                createdAt: { $gte: startISO, $lte: endISO }
+              }
+            },
+            { $unwind: "$items" },
+            {
+              $match: {
+                "items.status": { $ne: "cancelled" },
+                "items.quantity": { $gt: 0 },
+                "items.product": { $in: indexedInstockProductIds }
+              }
+            },
+            {
+              $project: {
+                _id: 0,
+                product: "$items.product",
+                branch: "$branch",
+                qty: "$items.quantity",
+                ts: "$createdAt"
+              }
+            }
+          ]);
+          for (const billRow of postCountBills || []) {
+            const pid = billRow?.product != null ? String(billRow.product) : "";
+            const bid = billRow?.branch != null ? String(billRow.branch) : "";
+            const qty = Number(billRow?.qty) || 0;
+            const ts = billRow?.ts ? new Date(billRow.ts).getTime() : 0;
+            if (!pid || !bid || qty <= 0) continue;
+            const branchEvents = instockEventsMap.get(pid)?.get(bid);
+            if (!branchEvents) continue;
+            branchEvents.push({ ts: Number.isFinite(ts) ? ts : 0, kind: "bill", qty });
+          }
+        }
+        for (const [pid, byBranch] of instockEventsMap.entries()) {
+          let totalReal = 0;
+          for (const events of byBranch.values()) {
+            events.sort((a, b) => {
+              if (a.ts !== b.ts) return a.ts - b.ts;
+              return a.kind === b.kind ? 0 : a.kind === "instock" ? -1 : 1;
+            });
+            let branchRunning = 0;
+            let hasInstock = false;
+            for (const ev of events) {
+              if (ev.kind === "instock") {
+                branchRunning = Math.max(0, branchRunning + ev.qty);
+                hasInstock = true;
+              } else if (hasInstock) {
+                branchRunning = Math.max(0, branchRunning - ev.qty);
+              }
+            }
+            totalReal += branchRunning;
+          }
+          realStockMap.set(pid, totalReal);
+        }
+        const stockOrderFacet = stockOrderFacetRes?.[0] || { range: [], prior: [] };
+        const dealerBillingFacet = dealerBillingFacetRes?.[0] || { range: [], prior: [] };
+        const billFacet = billFacetRes?.[0] || { range: [], prior: [] };
+        const priorBranchDailyMap = /* @__PURE__ */ new Map();
+        const rangeBranchDailyMap = /* @__PURE__ */ new Map();
+        const stockOrderRecMap = /* @__PURE__ */ new Map();
+        const dealerBillingRecMap = /* @__PURE__ */ new Map();
+        const rangeBillMap = /* @__PURE__ */ new Map();
+        const rangeBillAmountMap = /* @__PURE__ */ new Map();
+        const priorProductActivitySet = /* @__PURE__ */ new Set();
+        const getStandardResetTs = (branchId, productId) => {
+          const bReset = branchResetMap.get(branchId);
+          if (!bReset) return 0;
+          return Math.max(bReset.inventoryResetTs, bReset.productResets.get(productId) || 0);
+        };
+        const getOtherResetTs = (branchId, productId) => {
+          return otherProductResetMap.get(productId)?.get(branchId) || 0;
+        };
+        const recordDailyFlow = (items, targetMap, rangeSumMap, kind, resetGetter, markPriorActivity, rangeAmountSumMap = null) => {
+          for (const row of items) {
+            const pid = row?._id?.product != null ? String(row._id.product) : "";
+            const bid = row?._id?.branch != null ? String(row._id.branch) : "";
+            const day = typeof row?._id?.day === "string" ? row._id.day : "";
+            if (!pid || !bid || !day) continue;
+            const maxDateTs = row?.maxDate ? new Date(row.maxDate).getTime() : 0;
+            const resetTs = resetGetter(bid, pid);
+            if (resetTs > 0 && maxDateTs <= resetTs) continue;
+            const qty = Number(row.total) || 0;
+            if (qty <= 0) continue;
+            if (markPriorActivity && kind === "rec") {
+              priorProductActivitySet.add(pid);
+            }
+            if (rangeSumMap) {
+              rangeSumMap.set(pid, (rangeSumMap.get(pid) || 0) + qty);
+            }
+            if (rangeAmountSumMap) {
+              const amt = Number(row.amount) || 0;
+              if (amt > 0) {
+                rangeAmountSumMap.set(pid, (rangeAmountSumMap.get(pid) || 0) + amt);
+              }
+            }
+            let byBranch = targetMap.get(pid);
+            if (!byBranch) {
+              byBranch = /* @__PURE__ */ new Map();
+              targetMap.set(pid, byBranch);
+            }
+            let byDay = byBranch.get(bid);
+            if (!byDay) {
+              byDay = /* @__PURE__ */ new Map();
+              byBranch.set(bid, byDay);
+            }
+            const existing = byDay.get(day) || { rec: 0, bill: 0 };
+            if (kind === "rec") existing.rec += qty;
+            else existing.bill += qty;
+            byDay.set(day, existing);
+          }
+        };
+        recordDailyFlow(
+          stockOrderFacet.prior || [],
+          priorBranchDailyMap,
+          null,
+          "rec",
+          getStandardResetTs,
+          true
+        );
+        recordDailyFlow(
+          dealerBillingFacet.prior || [],
+          priorBranchDailyMap,
+          null,
+          "rec",
+          getOtherResetTs,
+          true
+        );
+        recordDailyFlow(billFacet.prior || [], priorBranchDailyMap, null, "bill", getStandardResetTs, false);
+        recordDailyFlow(
+          stockOrderFacet.range || [],
+          rangeBranchDailyMap,
+          stockOrderRecMap,
+          "rec",
+          getStandardResetTs,
+          false
+        );
+        recordDailyFlow(
+          dealerBillingFacet.range || [],
+          rangeBranchDailyMap,
+          dealerBillingRecMap,
+          "rec",
+          getOtherResetTs,
+          false
+        );
+        recordDailyFlow(
+          billFacet.range || [],
+          rangeBranchDailyMap,
+          rangeBillMap,
+          "bill",
+          getStandardResetTs,
+          false,
+          rangeBillAmountMap
+        );
+        const endCisMap = /* @__PURE__ */ new Map();
+        const endBlackStockMap = /* @__PURE__ */ new Map();
+        const allFlowProductIds = /* @__PURE__ */ new Set([
+          ...priorBranchDailyMap.keys(),
+          ...rangeBranchDailyMap.keys()
+        ]);
+        for (const pid of allFlowProductIds) {
+          const priorByBranch = priorBranchDailyMap.get(pid);
+          const rangeByBranch = rangeBranchDailyMap.get(pid);
+          const branchSet = /* @__PURE__ */ new Set([
+            ...priorByBranch ? Array.from(priorByBranch.keys()) : [],
+            ...rangeByBranch ? Array.from(rangeByBranch.keys()) : []
+          ]);
+          let totalCis = 0;
+          let totalBlack = 0;
+          for (const bid of branchSet) {
+            let branchRunning = 0;
+            const priorDays = priorByBranch?.get(bid);
+            if (priorDays) {
+              for (const day of Array.from(priorDays.keys()).sort()) {
+                const flow = priorDays.get(day);
+                branchRunning = Math.max(0, branchRunning + flow.rec - flow.bill);
+              }
+            }
+            const rangeDays = rangeByBranch?.get(bid);
+            if (rangeDays) {
+              for (const day of Array.from(rangeDays.keys()).sort()) {
+                const flow = rangeDays.get(day);
+                const raw = branchRunning + flow.rec - flow.bill;
+                if (raw < 0) {
+                  totalBlack += Math.abs(raw);
+                  branchRunning = 0;
+                } else {
+                  branchRunning = raw;
+                }
+              }
+            }
+            totalCis += branchRunning;
+          }
+          if (totalCis > 0) endCisMap.set(pid, totalCis);
+          if (totalBlack > 0) endBlackStockMap.set(pid, totalBlack);
+        }
+        const filteredProducts = products.filter((pDoc) => {
+          const p = pDoc;
+          if (normalizedSource === "stock-order") {
+            return p.isStock === true;
+          }
+          if (normalizedSource === "other-products") {
+            return p.isStock !== true;
+          }
+          return true;
+        });
+        const resolveSellingPrice = (p) => {
+          if (branch && branch !== "all" && Array.isArray(p.branchOverrides)) {
+            const override = p.branchOverrides.find((ov) => {
+              const ovBranch = ov?.branch;
+              const ovBranchId = typeof ovBranch === "object" && ovBranch !== null ? String(ovBranch.id ?? ovBranch._id ?? "") : String(ovBranch ?? "");
+              return ovBranchId === String(branch);
+            });
+            const overridePrice = override?.price != null ? Number(override.price) : NaN;
+            if (Number.isFinite(overridePrice) && overridePrice >= 0) {
+              return overridePrice;
+            }
+          }
+          const rawDefaultPrice = p.defaultPriceDetails?.price;
+          const defaultPrice = rawDefaultPrice != null ? Number(rawDefaultPrice) : NaN;
+          return Number.isFinite(defaultPrice) && defaultPrice >= 0 ? defaultPrice : 0;
+        };
+        const productStats = filteredProducts.map((pDoc) => {
           const p = pDoc;
           const pid = String(p.id);
-          const cis = (initialMap.get(pid) || 0) + (allRecMap.get(pid) || 0) + (allInstockMap.get(pid) || 0) - (allSoldMap.get(pid) || 0) - (allRtnMap.get(pid) || 0);
-          const rec = rangeRecMap.get(pid) || 0;
+          const rec = normalizedSource === "stock-order" ? stockOrderRecMap.get(pid) || 0 : normalizedSource === "other-products" ? dealerBillingRecMap.get(pid) || 0 : (stockOrderRecMap.get(pid) || 0) + (dealerBillingRecMap.get(pid) || 0);
           const bill = rangeBillMap.get(pid) || 0;
-          const rtn = rangeRtnMap.get(pid) || 0;
-          const ois = cis - rec + bill + rtn;
+          const cis = endCisMap.get(pid) || 0;
+          const customStock = instockApprovedMap.get(pid) || 0;
+          const realStock = realStockMap.get(pid) || 0;
+          const blackStock = endBlackStockMap.get(pid) || 0;
+          const mismatchCount = 0;
+          const sellingPrice = resolveSellingPrice(p);
+          const recAmount = rec * sellingPrice;
+          const cisAmount = cis * sellingPrice;
+          const customAmount = customStock * sellingPrice;
+          const realAmount = realStock * sellingPrice;
+          const rawBillAmount = rangeBillAmountMap.get(pid) || 0;
+          const billAmount = rawBillAmount > 0 ? rawBillAmount : bill * sellingPrice;
+          const mismatchAmount = 0;
+          const blackAmount = blackStock * sellingPrice;
           return {
             name: p.name,
-            ois: Number(ois.toFixed(2)),
             rec: Number(rec.toFixed(2)),
-            rtn: Number(rtn.toFixed(2)),
-            tot: Number((ois + rec).toFixed(2)),
+            recAmount: Number(recAmount.toFixed(2)),
+            cis: Number(cis.toFixed(2)),
+            cisAmount: Number(cisAmount.toFixed(2)),
+            customStock: Number(customStock.toFixed(2)),
+            customAmount: Number(customAmount.toFixed(2)),
+            realStock: Number(realStock.toFixed(2)),
+            realAmount: Number(realAmount.toFixed(2)),
             bill: Number(bill.toFixed(2)),
-            cis: Number(cis.toFixed(2))
+            billAmount: Number(billAmount.toFixed(2)),
+            mismatchCount: Number(mismatchCount.toFixed(2)),
+            mismatchAmount: Number(mismatchAmount.toFixed(2)),
+            blackStock: Number(blackStock.toFixed(2)),
+            blackAmount: Number(blackAmount.toFixed(2))
           };
         });
         return Response.json(productStats);
@@ -25703,17 +27769,17 @@ var init_getDashboardStats = __esm({
 });
 
 // src/services/reports/expense.ts
-import dayjs20 from "dayjs";
-import utc20 from "dayjs/plugin/utc.js";
-import timezone20 from "dayjs/plugin/timezone.js";
-var ALL_CATEGORIES, toNumber5, toInteger3, toDateString2, toNonEmptyString3, getExpenseReportData;
+import dayjs22 from "dayjs";
+import utc22 from "dayjs/plugin/utc.js";
+import timezone22 from "dayjs/plugin/timezone.js";
+var ALL_CATEGORIES, toNumber6, toInteger3, toDateString2, toNonEmptyString3, getExpenseReportData;
 var init_expense = __esm({
   "src/services/reports/expense.ts"() {
     "use strict";
     init_reportScope();
-    dayjs20.extend(utc20);
-    dayjs20.extend(timezone20);
-    dayjs20.tz.setDefault("Asia/Kolkata");
+    dayjs22.extend(utc22);
+    dayjs22.extend(timezone22);
+    dayjs22.tz.setDefault("Asia/Kolkata");
     ALL_CATEGORIES = [
       "MAINTENANCE",
       "TRANSPORT",
@@ -25729,7 +27795,7 @@ var init_expense = __esm({
       "OC PRODUCTS",
       "OTHERS"
     ];
-    toNumber5 = (value) => {
+    toNumber6 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -25737,7 +27803,7 @@ var init_expense = __esm({
       }
       return 0;
     };
-    toInteger3 = (value) => Math.trunc(toNumber5(value));
+    toInteger3 = (value) => Math.trunc(toNumber6(value));
     toDateString2 = (value) => {
       if (value instanceof Date) {
         return Number.isNaN(value.getTime()) ? "" : value.toISOString();
@@ -25778,12 +27844,12 @@ var init_expense = __esm({
     };
     getExpenseReportData = async (req, args = {}) => {
       const { payload } = req;
-      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs20().format("YYYY-MM-DD");
-      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs20().format("YYYY-MM-DD");
+      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs22().format("YYYY-MM-DD");
+      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs22().format("YYYY-MM-DD");
       const branchParam = typeof args.branch === "string" ? args.branch : "";
       const categoryParam = typeof args.category === "string" ? args.category : "";
-      const startOfDay = dayjs20.utc(startDateParam).startOf("day").toDate();
-      const endOfDay = dayjs20.utc(endDateParam).endOf("day").toDate();
+      const startOfDay = dayjs22.utc(startDateParam).startOf("day").toDate();
+      const endOfDay = dayjs22.utc(endDateParam).endOf("day").toDate();
       const { branchIds } = await resolveReportBranchScope(req, branchParam);
       const ExpenseModel = payload.db.collections["expenses"];
       if (!ExpenseModel) {
@@ -25912,7 +27978,7 @@ var init_expense = __esm({
             detailId: toNonEmptyString3(item.detailId),
             category: toNonEmptyString3(item.category),
             reason: toNonEmptyString3(item.reason),
-            amount: toNumber5(item.amount),
+            amount: toNumber6(item.amount),
             time: toDateString2(item.time),
             imageUrl: imageUrl || (filename2 ? `/api/media/file/${filename2}` : void 0),
             employeeId: toNonEmptyString3(item.employeeId),
@@ -25926,7 +27992,7 @@ var init_expense = __esm({
         return {
           _id: toNonEmptyString3(group._id),
           branchName: toNonEmptyString3(group.branchName, "Unknown Branch"),
-          total: toNumber5(group.total),
+          total: toNumber6(group.total),
           count: toInteger3(group.count),
           items: sortedItems
         };
@@ -25989,7 +28055,7 @@ var init_getExpenseReport = __esm({
 });
 
 // src/endpoints/updateExpenseEmployee.ts
-import mongoose7 from "mongoose";
+import mongoose6 from "mongoose";
 var updateExpenseEmployeeHandler;
 var init_updateExpenseEmployee = __esm({
   "src/endpoints/updateExpenseEmployee.ts"() {
@@ -26018,17 +28084,17 @@ var init_updateExpenseEmployee = __esm({
         const ExpenseModel = payload.db.collections["expenses"];
         if (ExpenseModel) {
           const matchCriteria = [];
-          if (mongoose7.Types.ObjectId.isValid(expenseId)) {
-            matchCriteria.push({ _id: new mongoose7.Types.ObjectId(expenseId) });
+          if (mongoose6.Types.ObjectId.isValid(expenseId)) {
+            matchCriteria.push({ _id: new mongoose6.Types.ObjectId(expenseId) });
           }
           matchCriteria.push({ _id: expenseId });
           const detailMatchCriteria = [];
-          if (mongoose7.Types.ObjectId.isValid(detailId)) {
-            detailMatchCriteria.push({ "details._id": new mongoose7.Types.ObjectId(detailId) });
+          if (mongoose6.Types.ObjectId.isValid(detailId)) {
+            detailMatchCriteria.push({ "details._id": new mongoose6.Types.ObjectId(detailId) });
           }
           detailMatchCriteria.push({ "details._id": detailId });
           detailMatchCriteria.push({ "details.id": detailId });
-          const empValue = resolvedEmployeeId ? mongoose7.Types.ObjectId.isValid(resolvedEmployeeId) ? new mongoose7.Types.ObjectId(resolvedEmployeeId) : resolvedEmployeeId : null;
+          const empValue = resolvedEmployeeId ? mongoose6.Types.ObjectId.isValid(resolvedEmployeeId) ? new mongoose6.Types.ObjectId(resolvedEmployeeId) : resolvedEmployeeId : null;
           await ExpenseModel.updateOne(
             {
               $or: matchCriteria,
@@ -26119,10 +28185,10 @@ var init_ExpenseReport = __esm({
 });
 
 // src/services/reports/dealer.ts
-import mongoose8 from "mongoose";
-import dayjs21 from "dayjs";
-import utc21 from "dayjs/plugin/utc.js";
-import timezone21 from "dayjs/plugin/timezone.js";
+import mongoose7 from "mongoose";
+import dayjs23 from "dayjs";
+import utc23 from "dayjs/plugin/utc.js";
+import timezone23 from "dayjs/plugin/timezone.js";
 function resolveMediaUrl(filename2, prefix) {
   if (!filename2) return void 0;
   const publicURL = process.env.NEXT_PUBLIC_S3_PUBLIC_URL || process.env.S3_PUBLIC_URL;
@@ -26138,15 +28204,15 @@ function resolveMediaUrl(filename2, prefix) {
   const fullPath = [cleanRoot, finalDocPrefix, filenameWithoutRoot].filter(Boolean).join("/").replace(/\/+/g, "/");
   return `${cleanURL}/${fullPath}`;
 }
-var toNumber6, toInteger4, toDateString3, toNonEmptyString4, getDealerReportData;
+var toNumber7, toInteger4, toDateString3, toNonEmptyString4, resolveProductPriceAndUnit, getDealerReportData;
 var init_dealer = __esm({
   "src/services/reports/dealer.ts"() {
     "use strict";
     init_reportScope();
-    dayjs21.extend(utc21);
-    dayjs21.extend(timezone21);
-    dayjs21.tz.setDefault("Asia/Kolkata");
-    toNumber6 = (value) => {
+    dayjs23.extend(utc23);
+    dayjs23.extend(timezone23);
+    dayjs23.tz.setDefault("Asia/Kolkata");
+    toNumber7 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -26154,7 +28220,7 @@ var init_dealer = __esm({
       }
       return 0;
     };
-    toInteger4 = (value) => Math.trunc(toNumber6(value));
+    toInteger4 = (value) => Math.trunc(toNumber7(value));
     toDateString3 = (value) => {
       if (value instanceof Date) {
         return Number.isNaN(value.getTime()) ? "" : value.toISOString();
@@ -26193,14 +28259,35 @@ var init_dealer = __esm({
       }
       return fallback;
     };
+    resolveProductPriceAndUnit = (productDoc, branchId) => {
+      if (!productDoc || typeof productDoc !== "object") return {};
+      const overrides = Array.isArray(productDoc.branchOverrides) ? productDoc.branchOverrides : [];
+      const matchedOverride = branchId ? overrides.find((ov) => toNonEmptyString4(ov?.branch) === branchId) : void 0;
+      const overridePrice = matchedOverride?.price != null ? Number(matchedOverride.price) : NaN;
+      const defaultPrice = productDoc.defaultPriceDetails?.price != null ? Number(productDoc.defaultPriceDetails.price) : NaN;
+      const overrideRate = matchedOverride?.rate != null ? Number(matchedOverride.rate) : NaN;
+      const defaultRate = productDoc.defaultPriceDetails?.rate != null ? Number(productDoc.defaultPriceDetails.rate) : NaN;
+      let price;
+      if (Number.isFinite(overridePrice) && overridePrice >= 0) {
+        price = overridePrice;
+      } else if (Number.isFinite(defaultPrice) && defaultPrice >= 0) {
+        price = defaultPrice;
+      } else if (Number.isFinite(overrideRate) && overrideRate >= 0) {
+        price = overrideRate;
+      } else if (Number.isFinite(defaultRate) && defaultRate >= 0) {
+        price = defaultRate;
+      }
+      const unit = toNonEmptyString4(matchedOverride?.unit).trim() || toNonEmptyString4(productDoc.defaultPriceDetails?.unit).trim() || toNonEmptyString4(productDoc.unit).trim() || (Array.isArray(productDoc.variants) && productDoc.variants.length > 0 ? toNonEmptyString4(productDoc.variants[0]?.unit).trim() : "") || void 0;
+      return { price, unit };
+    };
     getDealerReportData = async (req, args = {}) => {
       const { payload } = req;
-      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs21().format("YYYY-MM-DD");
-      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs21().format("YYYY-MM-DD");
+      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs23().format("YYYY-MM-DD");
+      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs23().format("YYYY-MM-DD");
       const branchParam = typeof args.branch === "string" ? args.branch : "";
       const dealerParam = typeof args.dealer === "string" ? args.dealer : "";
-      const startOfDay = dayjs21.utc(startDateParam).startOf("day").toDate();
-      const endOfDay = dayjs21.utc(endDateParam).endOf("day").toDate();
+      const startOfDay = dayjs23.utc(startDateParam).startOf("day").toDate();
+      const endOfDay = dayjs23.utc(endDateParam).endOf("day").toDate();
       const { branchIds } = await resolveReportBranchScope(req, branchParam);
       const DealerBillingModel = payload.db.collections["dealer-billings"];
       if (!DealerBillingModel) {
@@ -26216,8 +28303,8 @@ var init_dealer = __esm({
       const viewModeParam = (args.viewMode || "single").toLowerCase();
       const matchQuery = {};
       if (plannedStartDateParam && plannedEndDateParam) {
-        const startPlanned = dayjs21.utc(plannedStartDateParam).startOf("day").toDate();
-        const endPlanned = dayjs21.utc(plannedEndDateParam).endOf("day").toDate();
+        const startPlanned = dayjs23.utc(plannedStartDateParam).startOf("day").toDate();
+        const endPlanned = dayjs23.utc(plannedEndDateParam).endOf("day").toDate();
         matchQuery.plannedPaymentDate = {
           $gte: startPlanned,
           $lte: endPlanned
@@ -26250,12 +28337,12 @@ var init_dealer = __esm({
       }
       if (selectedBranches.length > 0) {
         matchQuery.branch = {
-          $in: selectedBranches.map((id) => new mongoose8.Types.ObjectId(id))
+          $in: selectedBranches.map((id) => new mongoose7.Types.ObjectId(id))
         };
       }
       if (selectedDealers.length > 0) {
         matchQuery.dealer = {
-          $in: selectedDealers.map((id) => new mongoose8.Types.ObjectId(id))
+          $in: selectedDealers.map((id) => new mongoose7.Types.ObjectId(id))
         };
       }
       const pipeline = [
@@ -26329,8 +28416,29 @@ var init_dealer = __esm({
         {
           $lookup: {
             from: "products",
-            localField: "productsList.product",
-            foreignField: "_id",
+            let: {
+              prodIds: {
+                $map: {
+                  input: { $ifNull: ["$productsList", []] },
+                  as: "item",
+                  in: {
+                    $convert: {
+                      input: "$$item.product",
+                      to: "objectId",
+                      onError: "$$item.product",
+                      onNull: "$$item.product"
+                    }
+                  }
+                }
+              }
+            },
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $in: ["$_id", "$$prodIds"] }
+                }
+              }
+            ],
             as: "productsListResolvedProducts"
           }
         },
@@ -26387,7 +28495,11 @@ var init_dealer = __esm({
                     as: "p",
                     in: {
                       id: { $toString: "$$p._id" },
-                      name: "$$p.name"
+                      name: "$$p.name",
+                      unit: "$$p.unit",
+                      defaultPriceDetails: "$$p.defaultPriceDetails",
+                      branchOverrides: "$$p.branchOverrides",
+                      variants: "$$p.variants"
                     }
                   }
                 },
@@ -26395,7 +28507,14 @@ var init_dealer = __esm({
                   $map: {
                     input: "$resolvedProducts",
                     as: "p",
-                    in: "$$p.name"
+                    in: {
+                      id: { $toString: "$$p._id" },
+                      name: "$$p.name",
+                      unit: "$$p.unit",
+                      defaultPriceDetails: "$$p.defaultPriceDetails",
+                      branchOverrides: "$$p.branchOverrides",
+                      variants: "$$p.variants"
+                    }
                   }
                 }
               }
@@ -26408,6 +28527,7 @@ var init_dealer = __esm({
       ];
       const groupsRaw = await DealerBillingModel.aggregate(pipeline);
       const groups = groupsRaw.map((group) => {
+        const branchId = toNonEmptyString4(group._id);
         const sortedItems = (Array.isArray(group.items) ? [...group.items] : []).sort((a, b) => {
           const aTime = new Date(toDateString3(a.time)).getTime();
           const bTime = new Date(toDateString3(b.time)).getTime();
@@ -26444,9 +28564,8 @@ var init_dealer = __esm({
               item.productsListResolvedProducts.forEach((p) => {
                 if (p && typeof p === "object") {
                   const id = toNonEmptyString4(p.id);
-                  const name = toNonEmptyString4(p.name).trim();
-                  if (id && name) {
-                    resolvedMap.set(id, name);
+                  if (id) {
+                    resolvedMap.set(id, p);
                   }
                 }
               });
@@ -26464,25 +28583,36 @@ var init_dealer = __esm({
                 }
               });
             }
-            item.productsList.forEach((p, idx) => {
+            item.productsList.forEach((p) => {
               if (p && typeof p === "object") {
                 let prodId = "";
                 let name = "";
+                let inlineProductObj = null;
                 if (typeof p.product === "string") {
                   prodId = p.product;
                 } else if (p.product && typeof p.product === "object") {
-                  prodId = toNonEmptyString4(p.product.id || p.product._id);
+                  prodId = toNonEmptyString4(p.product.id || p.product._id || p.product);
                   name = toNonEmptyString4(p.product.name);
+                  if (p.product.defaultPriceDetails || p.product.unit || p.product.variants) {
+                    inlineProductObj = p.product;
+                  }
                 }
-                if (!name && prodId) {
-                  name = resolvedMap.get(prodId) || "";
+                const resolvedProduct = (prodId ? resolvedMap.get(prodId) : void 0) || inlineProductObj;
+                if (!name && resolvedProduct) {
+                  name = toNonEmptyString4(resolvedProduct.name);
                 }
                 name = name.trim();
                 if (!name) {
                   name = "Unknown Product";
                 }
-                const quantity = toNumber6(p.quantity);
-                const totalAmount = toNumber6(p.totalAmount);
+                const { price: resolvedPrice, unit: resolvedUnit } = resolveProductPriceAndUnit(
+                  resolvedProduct,
+                  branchId
+                );
+                const price = p.price != null && Number.isFinite(Number(p.price)) ? Number(p.price) : resolvedPrice;
+                const unit = toNonEmptyString4(p.unit).trim() || resolvedUnit;
+                const quantity = toNumber7(p.quantity);
+                const totalAmount = toNumber7(p.totalAmount);
                 let photoUrl = "";
                 if (p.photo) {
                   if (typeof p.photo === "object" && p.photo.url) {
@@ -26496,6 +28626,8 @@ var init_dealer = __esm({
                 }
                 products.push({
                   name,
+                  price,
+                  unit,
                   quantity,
                   totalAmount,
                   photoUrl: photoUrl || void 0
@@ -26504,9 +28636,17 @@ var init_dealer = __esm({
             });
           } else if (Array.isArray(item.products)) {
             item.products.forEach((p) => {
-              const name = toNonEmptyString4(p).trim();
-              if (name.length > 0) {
-                products.push({ name, quantity: 0, totalAmount: 0 });
+              if (p && typeof p === "object") {
+                const name = toNonEmptyString4(p.name).trim();
+                if (name.length > 0) {
+                  const { price, unit } = resolveProductPriceAndUnit(p, branchId);
+                  products.push({ name, price, unit, quantity: 0, totalAmount: 0 });
+                }
+              } else {
+                const name = toNonEmptyString4(p).trim();
+                if (name.length > 0) {
+                  products.push({ name, quantity: 0, totalAmount: 0 });
+                }
               }
             });
           }
@@ -26515,7 +28655,7 @@ var init_dealer = __esm({
             item.payments.forEach((p) => {
               if (p && typeof p === "object") {
                 payments.push({
-                  amount: toNumber6(p.amount),
+                  amount: toNumber7(p.amount),
                   date: toDateString3(p.date)
                 });
               }
@@ -26528,8 +28668,8 @@ var init_dealer = __esm({
             id: toNonEmptyString4(item.id),
             dealerName: toNonEmptyString4(item.dealerName, "Unknown Dealer"),
             dealerAccountNumber: toNonEmptyString4(item.dealerAccountNumber),
-            amount: toNumber6(item.amount),
-            paidAmount: toNumber6(item.paidAmount),
+            amount: toNumber7(item.amount),
+            paidAmount: toNumber7(item.paidAmount),
             payments,
             time: toDateString3(item.time),
             billCopyUrl: resolvedBillCopyUrl,
@@ -26551,7 +28691,7 @@ var init_dealer = __esm({
         return {
           _id: toNonEmptyString4(group._id),
           branchName: toNonEmptyString4(group.branchName, "Unknown Branch"),
-          total: toNumber6(group.total),
+          total: toNumber7(group.total),
           count: toInteger4(group.count),
           items: sortedItems
         };
@@ -26565,7 +28705,7 @@ var init_dealer = __esm({
       const plannedDatesSet = /* @__PURE__ */ new Set();
       distinctPlannedDates.forEach((dateObj) => {
         if (dateObj) {
-          const dateStr = dayjs21.utc(dateObj).format("YYYY-MM-DD");
+          const dateStr = dayjs23.utc(dateObj).format("YYYY-MM-DD");
           if (dateStr) plannedDatesSet.add(dateStr);
         }
       });
@@ -26639,18 +28779,18 @@ var init_DealerReport = __esm({
 });
 
 // src/services/reports/otherProductsInventory.ts
-import dayjs22 from "dayjs";
-import utc22 from "dayjs/plugin/utc.js";
-import timezone22 from "dayjs/plugin/timezone.js";
-var toNumber7, toDateString4, toNonEmptyString5, getOtherProductsInventoryReportData;
+import dayjs24 from "dayjs";
+import utc24 from "dayjs/plugin/utc.js";
+import timezone24 from "dayjs/plugin/timezone.js";
+var toNumber8, toDateString4, toNonEmptyString5, getOtherProductsInventoryReportData;
 var init_otherProductsInventory = __esm({
   "src/services/reports/otherProductsInventory.ts"() {
     "use strict";
     init_reportScope();
-    dayjs22.extend(utc22);
-    dayjs22.extend(timezone22);
-    dayjs22.tz.setDefault("Asia/Kolkata");
-    toNumber7 = (value) => {
+    dayjs24.extend(utc24);
+    dayjs24.extend(timezone24);
+    dayjs24.tz.setDefault("Asia/Kolkata");
+    toNumber8 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -26894,8 +29034,8 @@ var init_otherProductsInventory = __esm({
       let grandTotalStockCount = 0;
       let totalProductsCount = 0;
       const groups = (rawGroups || []).map((group) => {
-        const branchStockCount = toNumber7(group.totalStockCount);
-        const branchStockValue = toNumber7(group.totalStockValue);
+        const branchStockCount = toNumber8(group.totalStockCount);
+        const branchStockValue = toNumber8(group.totalStockValue);
         grandTotalStockCount += branchStockCount;
         grandTotalValue += branchStockValue;
         const items = [];
@@ -26904,8 +29044,8 @@ var init_otherProductsInventory = __esm({
           const rawUnit = toNonEmptyString5(item.unit).trim();
           const baseUnit = rawUnit || "pcs";
           const variants = Array.isArray(item.variants) ? item.variants : [];
-          const baseStock = toNumber7(item.stockCount);
-          const baseValue = toNumber7(item.totalValue);
+          const baseStock = toNumber8(item.stockCount);
+          const baseValue = toNumber8(item.totalValue);
           if (variants.length > 0) {
             variants.forEach((v, vIdx) => {
               const variantCompanyIds = Array.isArray(v.company) ? v.company.map((c) => typeof c === "string" ? c : c?.id || c?._id || "").filter(Boolean) : [];
@@ -26934,10 +29074,10 @@ var init_otherProductsInventory = __esm({
                 variantName: v.name,
                 unit: variantUnit,
                 stockCount: baseStock,
-                standardStockLevel: v.standardStockLevel !== void 0 && v.standardStockLevel !== null ? toNumber7(v.standardStockLevel) : item.standardStockLevel !== void 0 && item.standardStockLevel !== null ? toNumber7(item.standardStockLevel) : void 0,
-                minimumStockLevel: v.minimumStockLevel !== void 0 && v.minimumStockLevel !== null ? toNumber7(v.minimumStockLevel) : item.minimumStockLevel !== void 0 && item.minimumStockLevel !== null ? toNumber7(item.minimumStockLevel) : void 0,
-                maximumStockLevel: v.maximumStockLevel !== void 0 && v.maximumStockLevel !== null ? toNumber7(v.maximumStockLevel) : item.maximumStockLevel !== void 0 && item.maximumStockLevel !== null ? toNumber7(item.maximumStockLevel) : void 0,
-                packSize: v.weight !== void 0 && v.weight !== null ? toNumber7(v.weight) : item.packSize !== void 0 && item.packSize !== null ? toNumber7(item.packSize) : void 0,
+                standardStockLevel: v.standardStockLevel !== void 0 && v.standardStockLevel !== null ? toNumber8(v.standardStockLevel) : item.standardStockLevel !== void 0 && item.standardStockLevel !== null ? toNumber8(item.standardStockLevel) : void 0,
+                minimumStockLevel: v.minimumStockLevel !== void 0 && v.minimumStockLevel !== null ? toNumber8(v.minimumStockLevel) : item.minimumStockLevel !== void 0 && item.minimumStockLevel !== null ? toNumber8(item.minimumStockLevel) : void 0,
+                maximumStockLevel: v.maximumStockLevel !== void 0 && v.maximumStockLevel !== null ? toNumber8(v.maximumStockLevel) : item.maximumStockLevel !== void 0 && item.maximumStockLevel !== null ? toNumber8(item.maximumStockLevel) : void 0,
+                packSize: v.weight !== void 0 && v.weight !== null ? toNumber8(v.weight) : item.packSize !== void 0 && item.packSize !== null ? toNumber8(item.packSize) : void 0,
                 variants: [v],
                 totalValue: baseValue,
                 lastBillingDate: toDateString4(item.lastBillingDate),
@@ -26957,10 +29097,10 @@ var init_otherProductsInventory = __esm({
               productName: formattedProductName,
               unit: baseUnit,
               stockCount: baseStock,
-              standardStockLevel: item.standardStockLevel !== void 0 && item.standardStockLevel !== null ? toNumber7(item.standardStockLevel) : void 0,
-              minimumStockLevel: item.minimumStockLevel !== void 0 && item.minimumStockLevel !== null ? toNumber7(item.minimumStockLevel) : void 0,
-              maximumStockLevel: item.maximumStockLevel !== void 0 && item.maximumStockLevel !== null ? toNumber7(item.maximumStockLevel) : void 0,
-              packSize: item.packSize !== void 0 && item.packSize !== null ? toNumber7(item.packSize) : void 0,
+              standardStockLevel: item.standardStockLevel !== void 0 && item.standardStockLevel !== null ? toNumber8(item.standardStockLevel) : void 0,
+              minimumStockLevel: item.minimumStockLevel !== void 0 && item.minimumStockLevel !== null ? toNumber8(item.minimumStockLevel) : void 0,
+              maximumStockLevel: item.maximumStockLevel !== void 0 && item.maximumStockLevel !== null ? toNumber8(item.maximumStockLevel) : void 0,
+              packSize: item.packSize !== void 0 && item.packSize !== null ? toNumber8(item.packSize) : void 0,
               totalValue: baseValue,
               lastBillingDate: toDateString4(item.lastBillingDate),
               dealerName: toNonEmptyString5(item.dealerName),
@@ -27105,12 +29245,12 @@ var init_OtherProductsInventoryReport = __esm({
 });
 
 // src/services/reports/rawMaterialInventory.ts
-var toNumber8, toNonEmptyString6, getRawMaterialInventoryReportData;
+var toNumber9, toNonEmptyString6, getRawMaterialInventoryReportData;
 var init_rawMaterialInventory = __esm({
   "src/services/reports/rawMaterialInventory.ts"() {
     "use strict";
     init_reportScope();
-    toNumber8 = (value) => {
+    toNumber9 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -27308,8 +29448,8 @@ var init_rawMaterialInventory = __esm({
       let grandTotalStockCount = 0;
       let totalRawMaterialsCount = 0;
       const groups = (rawGroups || []).map((group) => {
-        const branchStockCount = toNumber8(group.totalStockCount);
-        const branchStockValue = toNumber8(group.totalStockValue);
+        const branchStockCount = toNumber9(group.totalStockCount);
+        const branchStockValue = toNumber9(group.totalStockValue);
         grandTotalStockCount += branchStockCount;
         grandTotalValue += branchStockValue;
         const items = [];
@@ -27317,8 +29457,8 @@ var init_rawMaterialInventory = __esm({
           const baseName = toNonEmptyString6(item.rawMaterialName, "Unknown Raw Material");
           const baseUnit = toNonEmptyString6(item.unit, "-");
           const variants = Array.isArray(item.variants) ? item.variants : [];
-          const baseStock = toNumber8(item.stockCount);
-          const baseValue = toNumber8(item.totalValue);
+          const baseStock = toNumber9(item.stockCount);
+          const baseValue = toNumber9(item.totalValue);
           if (variants.length > 0) {
             variants.forEach((v, vIdx) => {
               const variantCompanyIds = Array.isArray(v.company) ? v.company.map((c) => typeof c === "string" ? c : c?.id || c?._id || "").filter(Boolean) : [];
@@ -27346,10 +29486,10 @@ var init_rawMaterialInventory = __esm({
                 variantName: v.name,
                 unit: variantUnit,
                 stockCount: baseStock,
-                standardStockLevel: v.standardStockLevel !== void 0 && v.standardStockLevel !== null ? toNumber8(v.standardStockLevel) : item.standardStockLevel !== void 0 && item.standardStockLevel !== null ? toNumber8(item.standardStockLevel) : void 0,
-                minimumStockLevel: v.minimumStockLevel !== void 0 && v.minimumStockLevel !== null ? toNumber8(v.minimumStockLevel) : item.minimumStockLevel !== void 0 && item.minimumStockLevel !== null ? toNumber8(item.minimumStockLevel) : void 0,
-                maximumStockLevel: v.maximumStockLevel !== void 0 && v.maximumStockLevel !== null ? toNumber8(v.maximumStockLevel) : item.maximumStockLevel !== void 0 && item.maximumStockLevel !== null ? toNumber8(item.maximumStockLevel) : void 0,
-                packSize: v.weight !== void 0 && v.weight !== null ? toNumber8(v.weight) : item.packSize !== void 0 && item.packSize !== null ? toNumber8(item.packSize) : void 0,
+                standardStockLevel: v.standardStockLevel !== void 0 && v.standardStockLevel !== null ? toNumber9(v.standardStockLevel) : item.standardStockLevel !== void 0 && item.standardStockLevel !== null ? toNumber9(item.standardStockLevel) : void 0,
+                minimumStockLevel: v.minimumStockLevel !== void 0 && v.minimumStockLevel !== null ? toNumber9(v.minimumStockLevel) : item.minimumStockLevel !== void 0 && item.minimumStockLevel !== null ? toNumber9(item.minimumStockLevel) : void 0,
+                maximumStockLevel: v.maximumStockLevel !== void 0 && v.maximumStockLevel !== null ? toNumber9(v.maximumStockLevel) : item.maximumStockLevel !== void 0 && item.maximumStockLevel !== null ? toNumber9(item.maximumStockLevel) : void 0,
+                packSize: v.weight !== void 0 && v.weight !== null ? toNumber9(v.weight) : item.packSize !== void 0 && item.packSize !== null ? toNumber9(item.packSize) : void 0,
                 variants: [v],
                 totalValue: baseValue,
                 lastBillingDate: item.lastBillingDate ? String(item.lastBillingDate) : "",
@@ -27370,10 +29510,10 @@ var init_rawMaterialInventory = __esm({
               rawMaterialName: formattedName,
               unit: baseUnit,
               stockCount: baseStock,
-              standardStockLevel: item.standardStockLevel !== void 0 && item.standardStockLevel !== null ? toNumber8(item.standardStockLevel) : void 0,
-              minimumStockLevel: item.minimumStockLevel !== void 0 && item.minimumStockLevel !== null ? toNumber8(item.minimumStockLevel) : void 0,
-              maximumStockLevel: item.maximumStockLevel !== void 0 && item.maximumStockLevel !== null ? toNumber8(item.maximumStockLevel) : void 0,
-              packSize: item.packSize !== void 0 && item.packSize !== null ? toNumber8(item.packSize) : void 0,
+              standardStockLevel: item.standardStockLevel !== void 0 && item.standardStockLevel !== null ? toNumber9(item.standardStockLevel) : void 0,
+              minimumStockLevel: item.minimumStockLevel !== void 0 && item.minimumStockLevel !== null ? toNumber9(item.minimumStockLevel) : void 0,
+              maximumStockLevel: item.maximumStockLevel !== void 0 && item.maximumStockLevel !== null ? toNumber9(item.maximumStockLevel) : void 0,
+              packSize: item.packSize !== void 0 && item.packSize !== null ? toNumber9(item.packSize) : void 0,
               totalValue: baseValue,
               lastBillingDate: item.lastBillingDate ? String(item.lastBillingDate) : "",
               dealerName: toNonEmptyString6(item.dealerName),
@@ -27460,18 +29600,18 @@ var init_RawMaterialInventoryReport = __esm({
 });
 
 // src/services/reports/rawMaterialBilling.ts
-import dayjs23 from "dayjs";
-import utc23 from "dayjs/plugin/utc.js";
-import timezone23 from "dayjs/plugin/timezone.js";
-var toNumber9, toInteger5, toDateString5, toNonEmptyString7, getRawMaterialBillingReportData;
+import dayjs25 from "dayjs";
+import utc25 from "dayjs/plugin/utc.js";
+import timezone25 from "dayjs/plugin/timezone.js";
+var toNumber10, toInteger5, toDateString5, toNonEmptyString7, getRawMaterialBillingReportData;
 var init_rawMaterialBilling = __esm({
   "src/services/reports/rawMaterialBilling.ts"() {
     "use strict";
     init_reportScope();
-    dayjs23.extend(utc23);
-    dayjs23.extend(timezone23);
-    dayjs23.tz.setDefault("Asia/Kolkata");
-    toNumber9 = (value) => {
+    dayjs25.extend(utc25);
+    dayjs25.extend(timezone25);
+    dayjs25.tz.setDefault("Asia/Kolkata");
+    toNumber10 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -27479,7 +29619,7 @@ var init_rawMaterialBilling = __esm({
       }
       return 0;
     };
-    toInteger5 = (value) => Math.trunc(toNumber9(value));
+    toInteger5 = (value) => Math.trunc(toNumber10(value));
     toDateString5 = (value) => {
       if (value instanceof Date) {
         return Number.isNaN(value.getTime()) ? "" : value.toISOString();
@@ -27516,15 +29656,15 @@ var init_rawMaterialBilling = __esm({
     };
     getRawMaterialBillingReportData = async (req, args = {}) => {
       const { payload } = req;
-      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs23().format("YYYY-MM-DD");
-      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs23().format("YYYY-MM-DD");
+      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs25().format("YYYY-MM-DD");
+      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs25().format("YYYY-MM-DD");
       const companyParam = typeof args.company === "string" ? args.company : "";
       const dealerParam = typeof args.dealer === "string" ? args.dealer : "";
       const categoryParam = typeof args.category === "string" ? args.category : "";
-      const tzStart = dayjs23.tz(startDateParam, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
-      const utcStart = dayjs23.utc(startDateParam).startOf("day").toDate();
-      const tzEnd = dayjs23.tz(endDateParam, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
-      const utcEnd = dayjs23.utc(endDateParam).endOf("day").toDate();
+      const tzStart = dayjs25.tz(startDateParam, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
+      const utcStart = dayjs25.utc(startDateParam).startOf("day").toDate();
+      const tzEnd = dayjs25.tz(endDateParam, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
+      const utcEnd = dayjs25.utc(endDateParam).endOf("day").toDate();
       const startOfDay = tzStart < utcStart ? tzStart : utcStart;
       const endOfDay = tzEnd > utcEnd ? tzEnd : utcEnd;
       const { companyIds } = await resolveReportCompanyScope(req, companyParam);
@@ -27546,10 +29686,10 @@ var init_rawMaterialBilling = __esm({
       const viewModeParam = (args.viewMode || "single").toLowerCase();
       const matchQuery = {};
       if (plannedStartDateParam && plannedEndDateParam) {
-        const plannedTzStart = dayjs23.tz(plannedStartDateParam, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
-        const plannedUtcStart = dayjs23.utc(plannedStartDateParam).startOf("day").toDate();
-        const plannedTzEnd = dayjs23.tz(plannedEndDateParam, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
-        const plannedUtcEnd = dayjs23.utc(plannedEndDateParam).endOf("day").toDate();
+        const plannedTzStart = dayjs25.tz(plannedStartDateParam, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
+        const plannedUtcStart = dayjs25.utc(plannedStartDateParam).startOf("day").toDate();
+        const plannedTzEnd = dayjs25.tz(plannedEndDateParam, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
+        const plannedUtcEnd = dayjs25.utc(plannedEndDateParam).endOf("day").toDate();
         const startPlanned = plannedTzStart < plannedUtcStart ? plannedTzStart : plannedUtcStart;
         const endPlanned = plannedTzEnd > plannedUtcEnd ? plannedTzEnd : plannedUtcEnd;
         matchQuery.plannedPaymentDate = {
@@ -27895,11 +30035,11 @@ var init_rawMaterialBilling = __esm({
                 const itemPhotoUrl = toNonEmptyString7(m.photoUrl) || (m.photoFilename ? `/api/media/file/${m.photoFilename}` : "") || (typeof m.photo === "object" && m.photo?.url ? m.photo.url : "") || void 0;
                 rawMaterials.push({
                   name: toNonEmptyString7(m.rawMaterialName || m.name, "Unknown Material").trim(),
-                  quantity: toNumber9(m.quantity),
+                  quantity: toNumber10(m.quantity),
                   unit: toNonEmptyString7(m.unit, "kg"),
-                  packageSize: m.packageSize !== void 0 ? toNumber9(m.packageSize) : void 0,
-                  numberOfPackages: m.numberOfPackages !== void 0 ? toNumber9(m.numberOfPackages) : void 0,
-                  totalAmount: m.totalAmount !== void 0 ? toNumber9(m.totalAmount) : void 0,
+                  packageSize: m.packageSize !== void 0 ? toNumber10(m.packageSize) : void 0,
+                  numberOfPackages: m.numberOfPackages !== void 0 ? toNumber10(m.numberOfPackages) : void 0,
+                  totalAmount: m.totalAmount !== void 0 ? toNumber10(m.totalAmount) : void 0,
                   category: m.category ? toNonEmptyString7(m.category) : void 0,
                   photoUrl: itemPhotoUrl || (productsPhotoUrls.length > 0 ? productsPhotoUrls[0] : void 0)
                 });
@@ -27911,7 +30051,7 @@ var init_rawMaterialBilling = __esm({
             item.payments.forEach((p) => {
               if (p && typeof p === "object") {
                 payments.push({
-                  amount: toNumber9(p.amount),
+                  amount: toNumber10(p.amount),
                   date: toDateString5(p.date)
                 });
               }
@@ -27926,8 +30066,8 @@ var init_rawMaterialBilling = __esm({
             dealerBranch: toNonEmptyString7(item.dealerBranch, ""),
             dealerHasBankAccount: typeof item.dealerHasBankAccount === "boolean" ? item.dealerHasBankAccount : void 0,
             dealerPreferredPaymentMethod: toNonEmptyString7(item.dealerPreferredPaymentMethod, ""),
-            amount: toNumber9(item.amount),
-            paidAmount: toNumber9(item.paidAmount),
+            amount: toNumber10(item.amount),
+            paidAmount: toNumber10(item.paidAmount),
             payments,
             time: toDateString5(item.time || item.createdAt),
             createdAt: item.createdAt ? toDateString5(item.createdAt) : void 0,
@@ -27945,7 +30085,7 @@ var init_rawMaterialBilling = __esm({
         return {
           _id: toNonEmptyString7(group._id),
           companyName: toNonEmptyString7(group.companyName, "Unknown Company"),
-          total: toNumber9(group.total),
+          total: toNumber10(group.total),
           count: toInteger5(group.count),
           items: sortedItems
         };
@@ -27959,7 +30099,7 @@ var init_rawMaterialBilling = __esm({
       const plannedDatesSet = /* @__PURE__ */ new Set();
       plannedDocs.forEach((doc) => {
         if (doc.plannedPaymentDate) {
-          const dateStr = dayjs23.utc(doc.plannedPaymentDate).format("YYYY-MM-DD");
+          const dateStr = dayjs25.utc(doc.plannedPaymentDate).format("YYYY-MM-DD");
           if (dateStr) plannedDatesSet.add(dateStr);
         }
       });
@@ -28035,17 +30175,17 @@ var init_RawMaterialBillingReport = __esm({
 });
 
 // src/services/reports/returnOrder.ts
-import dayjs24 from "dayjs";
-import utc24 from "dayjs/plugin/utc.js";
-import timezone24 from "dayjs/plugin/timezone.js";
-var resolveMediaUrl2, toNumber10, toInteger6, toDateString6, toNonEmptyString8, getReturnOrderReportData;
+import dayjs26 from "dayjs";
+import utc26 from "dayjs/plugin/utc.js";
+import timezone26 from "dayjs/plugin/timezone.js";
+var resolveMediaUrl2, toNumber11, toInteger6, toDateString6, toNonEmptyString8, getReturnOrderReportData;
 var init_returnOrder = __esm({
   "src/services/reports/returnOrder.ts"() {
     "use strict";
     init_reportScope();
-    dayjs24.extend(utc24);
-    dayjs24.extend(timezone24);
-    dayjs24.tz.setDefault("Asia/Kolkata");
+    dayjs26.extend(utc26);
+    dayjs26.extend(timezone26);
+    dayjs26.tz.setDefault("Asia/Kolkata");
     resolveMediaUrl2 = (url, filename2, prefix) => {
       if (url && typeof url === "string") {
         const trimmed = url.trim();
@@ -28069,7 +30209,7 @@ var init_returnOrder = __esm({
       const fullPath = [cleanRoot, finalDocPrefix, filenameWithoutRoot].filter(Boolean).join("/").replace(/\/+/g, "/");
       return `${cleanURL}/${fullPath}`;
     };
-    toNumber10 = (value) => {
+    toNumber11 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
         const parsed = Number(value);
@@ -28077,7 +30217,7 @@ var init_returnOrder = __esm({
       }
       return 0;
     };
-    toInteger6 = (value) => Math.trunc(toNumber10(value));
+    toInteger6 = (value) => Math.trunc(toNumber11(value));
     toDateString6 = (value) => {
       if (value instanceof Date) {
         return Number.isNaN(value.getTime()) ? "" : value.toISOString();
@@ -28118,14 +30258,14 @@ var init_returnOrder = __esm({
     };
     getReturnOrderReportData = async (req, args = {}) => {
       const { payload } = req;
-      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs24().format("YYYY-MM-DD");
-      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs24().format("YYYY-MM-DD");
+      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs26().format("YYYY-MM-DD");
+      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs26().format("YYYY-MM-DD");
       const branchParam = typeof args.branch === "string" ? args.branch : null;
       const allowedStatuses = ["pending", "accepted", "returned", "cancelled"];
       const requestedStatus = typeof args.status === "string" && args.status.trim().length > 0 ? args.status.toLowerCase() : "all";
       const selectedStatus = allowedStatuses.includes(requestedStatus) ? requestedStatus : "all";
-      const startOfDay = dayjs24.utc(startDateParam).startOf("day").toDate();
-      const endOfDay = dayjs24.utc(endDateParam).endOf("day").toDate();
+      const startOfDay = dayjs26.utc(startDateParam).startOf("day").toDate();
+      const endOfDay = dayjs26.utc(endDateParam).endOf("day").toDate();
       const { branchIds } = await resolveReportBranchScope(req, branchParam);
       const selectedBranches = branchIds ?? [];
       const ReturnOrderModel = payload.db.collections["return-orders"];
@@ -28153,7 +30293,10 @@ var init_returnOrder = __esm({
           $match: matchQuery
         },
         {
-          $unwind: "$items"
+          $unwind: {
+            path: "$items",
+            includeArrayIndex: "itemIndex"
+          }
         },
         {
           $lookup: {
@@ -28211,7 +30354,8 @@ var init_returnOrder = __esm({
             items: {
               $push: {
                 id: { $toString: "$_id" },
-                itemId: { $toString: "$items._id" },
+                itemId: { $ifNull: [{ $toString: "$items._id" }, "$items.id"] },
+                itemIndex: "$itemIndex",
                 returnNumber: "$returnNumber",
                 status: "$status",
                 product: "$items.name",
@@ -28224,6 +30368,7 @@ var init_returnOrder = __esm({
                 filename: "$mediaInfo.filename",
                 prefix: "$mediaInfo.prefix",
                 proofPhoto: "$items.proofPhoto",
+                itemVerification: "$items.verification",
                 verification: "$verification"
               }
             }
@@ -28291,10 +30436,10 @@ var init_returnOrder = __esm({
         if (stillMissing.length > 0 && payload.db.collections["media"]) {
           try {
             const MediaModel = payload.db.collections["media"];
-            const mongoose10 = await import("mongoose");
+            const mongoose9 = await import("mongoose");
             const objectIds = stillMissing.map((id) => {
               try {
-                return new mongoose10.Types.ObjectId(id);
+                return new mongoose9.Types.ObjectId(id);
               } catch {
                 return null;
               }
@@ -28314,6 +30459,22 @@ var init_returnOrder = __esm({
           }
         }
       }
+      const hasItemVerification = (ver) => {
+        if (!ver || typeof ver !== "object") return false;
+        return Boolean(
+          ver.overallStatus || ver.accountant?.status || ver.watcher?.status || ver.manager?.status
+        );
+      };
+      const ordersWithItemVerification = /* @__PURE__ */ new Set();
+      for (const group of groupsRaw) {
+        if (Array.isArray(group.items)) {
+          for (const it of group.items) {
+            if (hasItemVerification(it.itemVerification)) {
+              ordersWithItemVerification.add(toNonEmptyString8(it.id));
+            }
+          }
+        }
+      }
       const groups = groupsRaw.map((group) => {
         const items = (Array.isArray(group.items) ? [...group.items] : []).sort((a, b) => new Date(toDateString6(b.time)).getTime() - new Date(toDateString6(a.time)).getTime()).map((item) => {
           const filename2 = toNonEmptyString8(item.filename);
@@ -28328,27 +30489,30 @@ var init_returnOrder = __esm({
               resolvedUrl = mediaMap.get(proofPhotoId);
             }
           }
+          const orderIdStr = toNonEmptyString8(item.id);
+          const resolvedVerification = hasItemVerification(item.itemVerification) ? item.itemVerification : ordersWithItemVerification.has(orderIdStr) ? void 0 : item.verification || void 0;
           return {
-            id: toNonEmptyString8(item.id),
+            id: orderIdStr,
             itemId: toNonEmptyString8(item.itemId),
+            itemIndex: typeof item.itemIndex === "number" ? item.itemIndex : void 0,
             returnNumber: toNonEmptyString8(item.returnNumber),
             status: toNonEmptyString8(item.status, "pending"),
             product: toNonEmptyString8(item.product),
-            quantity: toNumber10(item.quantity),
-            unitPrice: toNumber10(item.unitPrice),
-            subtotal: toNumber10(item.subtotal),
+            quantity: toNumber11(item.quantity),
+            unitPrice: toNumber11(item.unitPrice),
+            subtotal: toNumber11(item.subtotal),
             notes: toNonEmptyString8(item.notes, "") || void 0,
             time: toDateString6(item.time),
             imageUrl: resolvedUrl,
-            verification: item.verification || void 0,
-            verificationJson: item.verification ? JSON.stringify(item.verification) : null
+            verification: resolvedVerification,
+            verificationJson: resolvedVerification ? JSON.stringify(resolvedVerification) : null
           };
         });
         return {
           _id: toNonEmptyString8(group._id),
           branchName: toNonEmptyString8(group.branchName, "Unknown Branch"),
-          totalAmount: toNumber10(group.totalAmount),
-          totalQuantity: toNumber10(group.totalQuantity),
+          totalAmount: toNumber11(group.totalAmount),
+          totalQuantity: toNumber11(group.totalQuantity),
           count: toInteger6(group.count),
           orderCount: toInteger6(group.orderCount),
           items
@@ -28729,6 +30893,179 @@ var init_BranchGeoSettings = __esm({
   }
 });
 
+// src/globals/FactorySettings.ts
+var FactorySettings;
+var init_FactorySettings = __esm({
+  "src/globals/FactorySettings.ts"() {
+    "use strict";
+    FactorySettings = {
+      slug: "factory-settings",
+      label: "Factory Settings",
+      admin: {
+        group: "Settings"
+      },
+      access: {
+        read: () => true,
+        update: ({ req }) => {
+          if (!req.user) return false;
+          return ["superadmin", "admin", "company", "factory", "manager"].includes(req.user.role);
+        }
+      },
+      fields: [
+        {
+          name: "company",
+          type: "relationship",
+          relationTo: "companies",
+          label: "Company",
+          required: false
+        },
+        {
+          name: "name",
+          type: "text",
+          label: "Factory Name",
+          required: false
+        },
+        {
+          name: "address",
+          type: "text",
+          label: "Factory Address",
+          required: false
+        },
+        {
+          name: "status",
+          type: "select",
+          label: "Status",
+          options: [
+            { label: "Active", value: "active" },
+            { label: "Inactive", value: "inactive" },
+            { label: "Others", value: "others" }
+          ],
+          defaultValue: "active",
+          required: false
+        },
+        {
+          name: "gst",
+          type: "text",
+          label: "GSTIN",
+          required: false
+        },
+        {
+          name: "gstMode",
+          type: "select",
+          label: "GST Mode",
+          defaultValue: "inclusive",
+          options: [
+            { label: "Inclusive (GST included in price)", value: "inclusive" },
+            { label: "Exclusive (GST added on top of price)", value: "exclusive" }
+          ],
+          required: false,
+          admin: {
+            description: "Default GST calculation mode for factory stock invoices."
+          }
+        },
+        {
+          name: "fssaiNumber",
+          type: "text",
+          label: "FSSAI License Number",
+          required: false
+        },
+        {
+          name: "phone",
+          type: "text",
+          label: "Phone",
+          required: false
+        },
+        {
+          name: "email",
+          type: "email",
+          label: "Email",
+          required: false
+        },
+        {
+          name: "bankName",
+          label: "Bank Name",
+          type: "text",
+          required: false,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "accountNumber",
+          label: "Account Number",
+          type: "text",
+          required: false,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "ifscCode",
+          label: "IFSC Code",
+          type: "text",
+          required: false,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "micrCode",
+          label: "MICR Code",
+          type: "text",
+          required: false,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "factoryDetails",
+          label: "Factory Details",
+          type: "textarea",
+          required: false,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "upiId",
+          label: "UPI ID",
+          type: "text",
+          required: false,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "qrUpload",
+          label: "QR Upload",
+          type: "upload",
+          relationTo: "media",
+          required: false,
+          admin: {
+            position: "sidebar"
+          }
+        },
+        {
+          name: "ipAddress",
+          type: "text",
+          label: "Factory IP Address (from ISP)",
+          admin: {
+            description: "Public IP for factory network identification."
+          }
+        },
+        {
+          name: "printerIp",
+          type: "text",
+          label: "Printer IP Address",
+          admin: {
+            description: "IP address of the network printer at the factory."
+          }
+        }
+      ]
+    };
+  }
+});
+
 // src/globals/NetworkStatus.ts
 var NetworkStatus;
 var init_NetworkStatus = __esm({
@@ -28815,6 +31152,225 @@ var init_getNetworkStatus = __esm({
       } catch (error) {
         payload.logger.error(error);
         return Response.json({ error: String(error) }, { status: 500 });
+      }
+    };
+  }
+});
+
+// src/endpoints/recipeActions.ts
+var extractRelId2, extractRelIds, getChefProductsAndMenuHandler, reviewRecipeHandler;
+var init_recipeActions = __esm({
+  "src/endpoints/recipeActions.ts"() {
+    "use strict";
+    extractRelId2 = (val) => {
+      if (!val) return null;
+      if (typeof val === "string") return val.trim() || null;
+      if (typeof val === "object" && val !== null) {
+        const obj = val;
+        const raw = obj.id ?? obj._id ?? obj.value;
+        if (typeof raw === "string" || typeof raw === "number") {
+          return String(raw).trim() || null;
+        }
+      }
+      return null;
+    };
+    extractRelIds = (val) => {
+      if (!Array.isArray(val)) {
+        const single = extractRelId2(val);
+        return single ? [single] : [];
+      }
+      return Array.from(
+        new Set(val.map(extractRelId2).filter((id) => Boolean(id)))
+      );
+    };
+    getChefProductsAndMenuHandler = async (req) => {
+      if (!req.user) {
+        return Response.json(
+          { success: false, message: "Unauthorized" },
+          { status: 401 }
+        );
+      }
+      try {
+        const user = req.user;
+        const role = String(user.role || "").toLowerCase();
+        const isAdminOrManager = [
+          "superadmin",
+          "admin",
+          "company",
+          "manager",
+          "branch"
+        ].includes(role);
+        const url = new URL(req.url || "http://localhost", "http://localhost");
+        const filterScope = (url.searchParams.get("scope") || "all").toLowerCase();
+        const kitchenCategoryIds = extractRelIds(user.kitchenCategories);
+        const stockCategoryIds = extractRelIds(user.stockCategories);
+        const allAssignedCategoryIds = Array.from(
+          /* @__PURE__ */ new Set([...kitchenCategoryIds, ...stockCategoryIds])
+        );
+        let targetCategoryIds = allAssignedCategoryIds;
+        if (filterScope === "kitchen") {
+          targetCategoryIds = kitchenCategoryIds;
+        } else if (filterScope === "stock") {
+          targetCategoryIds = stockCategoryIds;
+        }
+        const categoriesRes = await req.payload.find({
+          collection: "categories",
+          where: !isAdminOrManager && allAssignedCategoryIds.length > 0 ? { id: { in: allAssignedCategoryIds } } : void 0,
+          limit: 500,
+          depth: 0,
+          overrideAccess: true
+        });
+        const productsWhere = !isAdminOrManager ? targetCategoryIds.length > 0 ? { category: { in: targetCategoryIds } } : { id: { equals: "__no_assigned_categories__" } } : targetCategoryIds.length > 0 ? { category: { in: targetCategoryIds } } : void 0;
+        const productsRes = await req.payload.find({
+          collection: "products",
+          where: productsWhere,
+          limit: 1e3,
+          depth: 1,
+          sort: "name",
+          overrideAccess: true
+        });
+        const productIds = productsRes.docs.map((doc) => String(doc.id));
+        let recipesDocs = [];
+        if (productIds.length > 0) {
+          const recipesRes = await req.payload.find({
+            collection: "recipes",
+            where: { product: { in: productIds } },
+            limit: 1e3,
+            depth: 1,
+            sort: "-updatedAt",
+            overrideAccess: true
+          });
+          recipesDocs = recipesRes.docs;
+        }
+        const recipeByProductId = /* @__PURE__ */ new Map();
+        for (const r of recipesDocs) {
+          const pid = extractRelId2(r.product);
+          if (!pid) continue;
+          const existing = recipeByProductId.get(pid);
+          if (!existing || existing.status !== "approved" && r.status === "approved") {
+            recipeByProductId.set(pid, r);
+          }
+        }
+        let myAddedCount = 0;
+        let pendingCount = 0;
+        const enrichedProducts = productsRes.docs.map((prod) => {
+          const pid = String(prod.id);
+          const latestRecipe = recipeByProductId.get(pid) || null;
+          const createdById = extractRelId2(prod.createdBy);
+          const recipeSubmittedById = extractRelId2(latestRecipe?.submittedBy);
+          const isMyAdded = createdById === String(user.id) || recipeSubmittedById === String(user.id);
+          const recipeStatus = latestRecipe?.status || prod.recipeStatus || "none";
+          if (isMyAdded) myAddedCount += 1;
+          if (recipeStatus === "pending") pendingCount += 1;
+          return {
+            ...prod,
+            recipe: latestRecipe,
+            recipeStatus,
+            isMyAdded
+          };
+        });
+        return Response.json({
+          success: true,
+          kitchenCategoryIds,
+          stockCategoryIds,
+          categories: categoriesRes.docs,
+          products: enrichedProducts,
+          counts: {
+            all: enrichedProducts.length,
+            myAdded: myAddedCount,
+            pending: pendingCount
+          }
+        });
+      } catch (error) {
+        return Response.json(
+          {
+            success: false,
+            message: error?.message || "Failed to load chef products and recipes"
+          },
+          { status: 500 }
+        );
+      }
+    };
+    reviewRecipeHandler = async (req) => {
+      if (!req.user) {
+        return Response.json(
+          { success: false, message: "Unauthorized" },
+          { status: 401 }
+        );
+      }
+      const role = String(req.user.role || "").toLowerCase();
+      if (!["superadmin", "admin", "company", "manager"].includes(role)) {
+        return Response.json(
+          {
+            success: false,
+            message: "Only Office / Admin / Manager can approve or send back recipes."
+          },
+          { status: 403 }
+        );
+      }
+      try {
+        const recipeId = req.routeParams?.id;
+        if (!recipeId) {
+          return Response.json(
+            { success: false, message: "Missing recipe id" },
+            { status: 400 }
+          );
+        }
+        let body = {};
+        try {
+          body = await req.json?.() || {};
+        } catch (_e) {
+        }
+        const action = String(body.action || "").toLowerCase();
+        if (!["approve", "send_back"].includes(action)) {
+          return Response.json(
+            { success: false, message: "Invalid action. Use approve or send_back." },
+            { status: 400 }
+          );
+        }
+        const existing = await req.payload.findByID({
+          collection: "recipes",
+          id: recipeId,
+          depth: 0,
+          overrideAccess: true
+        });
+        if (!existing) {
+          return Response.json(
+            { success: false, message: "Recipe not found" },
+            { status: 404 }
+          );
+        }
+        const nextCosting = { ...existing.costing || {} };
+        if (body.otherCost !== void 0) {
+          nextCosting.otherCost = Number(body.otherCost) || 0;
+        }
+        if (body.sellingPrice !== void 0) {
+          nextCosting.sellingPrice = Number(body.sellingPrice) || 0;
+        }
+        const updated = await req.payload.update({
+          collection: "recipes",
+          id: recipeId,
+          data: {
+            status: action === "approve" ? "approved" : "send_back",
+            recipeType: action === "approve" ? "standard" : "trial",
+            officeRemarks: typeof body.officeRemarks === "string" ? body.officeRemarks.trim() : existing.officeRemarks,
+            costing: nextCosting
+          },
+          req,
+          overrideAccess: true
+        });
+        return Response.json({
+          success: true,
+          recipe: updated
+        });
+      } catch (error) {
+        return Response.json(
+          {
+            success: false,
+            message: error?.message || "Failed to review recipe"
+          },
+          { status: 500 }
+        );
       }
     };
   }
@@ -29202,6 +31758,26 @@ var init_Attendance = __esm({
                 }
               } catch (e) {
                 req.payload.logger.error({ err: e, msg: "Error auto-populating loginBranch from user.lastLoginBranch" });
+              }
+            }
+            if (data.activities && Array.isArray(data.activities)) {
+              const origSessions = Array.isArray(originalDoc?.activities) ? originalDoc.activities.filter((a) => a.type === "session") : [];
+              const isAddingFirstSession = operation === "create" || origSessions.length === 0;
+              if (isAddingFirstSession) {
+                const incomingSessions = data.activities.filter((a) => a.type === "session");
+                if (incomingSessions.length > 0) {
+                  const firstSession = [...incomingSessions].sort(
+                    (a, b) => new Date(a.punchIn).getTime() - new Date(b.punchIn).getTime()
+                  )[0];
+                  if (firstSession) {
+                    if (firstSession.punchInType === "auto" && !firstSession.capturedImage) {
+                      throw new Error("First attendance of the day must be a manual punch-in with a selfie.");
+                    }
+                    if (firstSession.capturedImage && firstSession.punchInType === "auto") {
+                      firstSession.punchInType = "manual";
+                    }
+                  }
+                }
               }
             }
             if (data.activities && Array.isArray(data.activities)) {
@@ -30109,8 +32685,8 @@ var init_CctvReports = __esm({
 });
 
 // src/utilities/syncFrontendEnv.ts
-import fs2 from "fs";
-import path2 from "path";
+import fs3 from "fs";
+import path3 from "path";
 var findFrontendDir, updateEnvFile, syncFrontendEnv, resolveActiveFrontendDomainFromDoc, syncFrontendEnvFromDoc;
 var init_syncFrontendEnv = __esm({
   "src/utilities/syncFrontendEnv.ts"() {
@@ -30118,14 +32694,14 @@ var init_syncFrontendEnv = __esm({
     findFrontendDir = () => {
       const candidates = [
         process.env.FRONTEND_DIR,
-        path2.resolve(process.cwd(), "../blackforest-frontend"),
-        path2.resolve(process.cwd(), "blackforest-frontend"),
-        path2.resolve(__dirname, "../../../../blackforest-frontend"),
-        path2.resolve(__dirname, "../../../blackforest-frontend")
+        path3.resolve(process.cwd(), "../blackforest-frontend"),
+        path3.resolve(process.cwd(), "blackforest-frontend"),
+        path3.resolve(__dirname, "../../../../blackforest-frontend"),
+        path3.resolve(__dirname, "../../../blackforest-frontend")
       ].filter(Boolean);
       for (const candidate of candidates) {
         try {
-          if (fs2.existsSync(candidate) && fs2.statSync(candidate).isDirectory()) {
+          if (fs3.existsSync(candidate) && fs3.statSync(candidate).isDirectory()) {
             return candidate;
           }
         } catch {
@@ -30136,8 +32712,8 @@ var init_syncFrontendEnv = __esm({
     updateEnvFile = (filePath, activeDomain) => {
       try {
         let content = "";
-        if (fs2.existsSync(filePath)) {
-          content = fs2.readFileSync(filePath, "utf-8");
+        if (fs3.existsSync(filePath)) {
+          content = fs3.readFileSync(filePath, "utf-8");
         }
         const key = "NEXT_PUBLIC_API_URL";
         const newLine = `${key}=${activeDomain}`;
@@ -30151,7 +32727,7 @@ ${newLine}
 ` : `${newLine}
 `;
         }
-        fs2.writeFileSync(filePath, updatedContent, "utf-8");
+        fs3.writeFileSync(filePath, updatedContent, "utf-8");
         return true;
       } catch (error) {
         console.error(`[syncFrontendEnv] Failed to update file at ${filePath}:`, error);
@@ -30180,8 +32756,8 @@ ${newLine}
       const filesToUpdate = [".env.local", ".env"];
       const updatedFiles = [];
       for (const fileName of filesToUpdate) {
-        const filePath = path2.join(frontendDir, fileName);
-        if (fileName === ".env.local" || fs2.existsSync(filePath)) {
+        const filePath = path3.join(frontendDir, fileName);
+        if (fileName === ".env.local" || fs3.existsSync(filePath)) {
           const ok = updateEnvFile(filePath, normalizedDomain);
           if (ok) {
             updatedFiles.push(fileName);
@@ -30233,13 +32809,13 @@ ${newLine}
 });
 
 // src/utilities/syncAppKeyGatekeeper.ts
-import fs3 from "fs";
-import path3 from "path";
+import fs4 from "fs";
+import path4 from "path";
 var GATEKEEPER_FILE, inMemoryGatekeeperData, getAppKeyGatekeeperData, syncAppKeyGatekeeperFromDoc;
 var init_syncAppKeyGatekeeper = __esm({
   "src/utilities/syncAppKeyGatekeeper.ts"() {
     "use strict";
-    GATEKEEPER_FILE = path3.resolve(process.cwd(), "app-key-gatekeeper.json");
+    GATEKEEPER_FILE = path4.resolve(process.cwd(), "app-key-gatekeeper.json");
     inMemoryGatekeeperData = {
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
       disabledBranchIds: [],
@@ -30249,8 +32825,8 @@ var init_syncAppKeyGatekeeper = __esm({
     getAppKeyGatekeeperData = () => {
       if (inMemoryGatekeeperData.disabledBranchIds.length === 0) {
         try {
-          if (fs3.existsSync(GATEKEEPER_FILE)) {
-            const raw = fs3.readFileSync(GATEKEEPER_FILE, "utf-8");
+          if (fs4.existsSync(GATEKEEPER_FILE)) {
+            const raw = fs4.readFileSync(GATEKEEPER_FILE, "utf-8");
             inMemoryGatekeeperData = JSON.parse(raw);
           }
         } catch (_) {
@@ -30314,7 +32890,7 @@ var init_syncAppKeyGatekeeper = __esm({
       };
       inMemoryGatekeeperData = data;
       try {
-        fs3.writeFileSync(GATEKEEPER_FILE, JSON.stringify(data, null, 2), "utf-8");
+        fs4.writeFileSync(GATEKEEPER_FILE, JSON.stringify(data, null, 2), "utf-8");
       } catch (err) {
         console.error("[syncAppKeyGatekeeper] Failed to write app-key-gatekeeper.json:", err);
       }
@@ -31035,16 +33611,16 @@ var init_WorkGPS = __esm({
 });
 
 // src/endpoints/createWidgetOrder.ts
-import dayjs25 from "dayjs";
-import utc25 from "dayjs/plugin/utc.js";
-import timezone25 from "dayjs/plugin/timezone.js";
+import dayjs27 from "dayjs";
+import utc27 from "dayjs/plugin/utc.js";
+import timezone27 from "dayjs/plugin/timezone.js";
 var createWidgetOrderHandler;
 var init_createWidgetOrder = __esm({
   "src/endpoints/createWidgetOrder.ts"() {
     "use strict";
     init_menuCache();
-    dayjs25.extend(utc25);
-    dayjs25.extend(timezone25);
+    dayjs27.extend(utc27);
+    dayjs27.extend(timezone27);
     createWidgetOrderHandler = async (req) => {
       if (!req.user) {
         return Response.json({ message: "Unauthorized" }, { status: 401 });
@@ -31198,7 +33774,7 @@ var init_createWidgetOrder = __esm({
         if (!branch) {
           return Response.json({ message: "Branch not found" }, { status: 404 });
         }
-        const finalDeliveryDate = orderType === "live" ? dayjs25().tz("Asia/Kolkata").toISOString() : dayjs25(deliveryDate).toISOString();
+        const finalDeliveryDate = orderType === "live" ? dayjs27().tz("Asia/Kolkata").toISOString() : dayjs27(deliveryDate).toISOString();
         const order = await req.payload.create({
           collection: "stock-orders",
           user: req.user,
@@ -31364,15 +33940,15 @@ var init_getAppKeyGatekeeperSettings = __esm({
 });
 
 // src/endpoints/getLiveTableStatus.ts
-import dayjs26 from "dayjs";
-import utc26 from "dayjs/plugin/utc.js";
-import timezone26 from "dayjs/plugin/timezone.js";
+import dayjs28 from "dayjs";
+import utc28 from "dayjs/plugin/utc.js";
+import timezone28 from "dayjs/plugin/timezone.js";
 var ACTIVE_BILLING_STATUSES, LIVE_TABLE_TIMEZONE, BRANCH_SCOPED_ROLES2, getRelationshipID8, normalizeSectionName, parseSimpleTableNumber, extractNumericTableIndex, normalizeTableIdentifier, toTableLabel, parseConfiguredTableRange2, resolveConfiguredTables, parseOfflineTablesToArrayOfStrings2, toKotLabel, toElapsedSeconds, toMoneyNumber, getBillingTotalAmount, getBranchNameFromRelation, buildBranchWhere, resolveBranchScope, ensureBranch, ensureSection, ensureTable, compareTables, areAllItemsCancelled, normalizeItemStatus, getNonCancelledStatuses, deriveLiveTableState, getActiveTimerStart, responseCache, CACHE_TTL_MS, getLiveTableStatusHandler;
 var init_getLiveTableStatus = __esm({
   "src/endpoints/getLiveTableStatus.ts"() {
     "use strict";
-    dayjs26.extend(utc26);
-    dayjs26.extend(timezone26);
+    dayjs28.extend(utc28);
+    dayjs28.extend(timezone28);
     ACTIVE_BILLING_STATUSES = /* @__PURE__ */ new Set(["ordered", "prepared", "confirmed", "delivered"]);
     LIVE_TABLE_TIMEZONE = "Asia/Kolkata";
     BRANCH_SCOPED_ROLES2 = /* @__PURE__ */ new Set([
@@ -31747,7 +34323,7 @@ var init_getLiveTableStatus = __esm({
           });
         }
         const branchWhere = buildBranchWhere(scope.branchIds);
-        const startOfToday = dayjs26().tz(LIVE_TABLE_TIMEZONE).startOf("day");
+        const startOfToday = dayjs28().tz(LIVE_TABLE_TIMEZONE).startOf("day");
         const endOfToday = startOfToday.add(1, "day");
         const startOfTodayISO = startOfToday.toISOString();
         const endOfTodayISO = endOfToday.toISOString();
@@ -32529,13 +35105,19 @@ var init_getReportBranches = __esm({
       const branchParam = typeof req.query.branch === "string" ? req.query.branch : null;
       const { branchIds, errorResponse } = await resolveReportBranchScope(req, branchParam);
       if (errorResponse) return errorResponse;
+      const where = {
+        status: {
+          not_equals: "inactive"
+        }
+      };
+      if (branchIds) {
+        where.id = {
+          in: branchIds
+        };
+      }
       const result = await req.payload.find({
         collection: "branches",
-        where: branchIds ? {
-          id: {
-            in: branchIds
-          }
-        } : void 0,
+        where,
         sort: "name",
         depth: 1,
         limit: 1e3,
@@ -32905,16 +35487,16 @@ var init_getBillingMenu = __esm({
 });
 
 // src/endpoints/aiAssistant.ts
-import dayjs27 from "dayjs";
-import utc27 from "dayjs/plugin/utc.js";
-import timezone27 from "dayjs/plugin/timezone.js";
+import dayjs29 from "dayjs";
+import utc29 from "dayjs/plugin/utc.js";
+import timezone29 from "dayjs/plugin/timezone.js";
 import axios2 from "axios";
 var aiAssistantHandler;
 var init_aiAssistant = __esm({
   "src/endpoints/aiAssistant.ts"() {
     "use strict";
-    dayjs27.extend(utc27);
-    dayjs27.extend(timezone27);
+    dayjs29.extend(utc29);
+    dayjs29.extend(timezone29);
     aiAssistantHandler = async (req) => {
       const { payload } = req;
       if (!req.user) {
@@ -32941,12 +35523,12 @@ var init_aiAssistant = __esm({
         let retrievedContext = "";
         const hasSalesTerms = /sale|revenue|income|earn|sold|bill|order|stat|popular/i.test(message);
         if (hasSalesTerms) {
-          let startDate = dayjs27().tz("Asia/Kolkata").startOf("day");
-          let endDate = dayjs27().tz("Asia/Kolkata").endOf("day");
+          let startDate = dayjs29().tz("Asia/Kolkata").startOf("day");
+          let endDate = dayjs29().tz("Asia/Kolkata").endOf("day");
           let dateLabel = "today";
           if (/yesterday/i.test(message)) {
-            startDate = dayjs27().tz("Asia/Kolkata").subtract(1, "day").startOf("day");
-            endDate = dayjs27().tz("Asia/Kolkata").subtract(1, "day").endOf("day");
+            startDate = dayjs29().tz("Asia/Kolkata").subtract(1, "day").startOf("day");
+            endDate = dayjs29().tz("Asia/Kolkata").subtract(1, "day").endOf("day");
             dateLabel = "yesterday";
           }
           const billsResult = await payload.find({
@@ -35542,7 +38124,7 @@ var init_CustomerOfferSettings = __esm({
 });
 
 // src/collections/APKFiles.ts
-var canManageApkFiles, normalizeAbsoluteURL2, buildPublicFileURL, addPublicURL3, APKFiles, APKFiles_default;
+var canManageApkFiles, normalizeAbsoluteURL2, buildPublicFileURL, addPublicURL4, APKFiles, APKFiles_default;
 var init_APKFiles = __esm({
   "src/collections/APKFiles.ts"() {
     "use strict";
@@ -35572,7 +38154,7 @@ var init_APKFiles = __esm({
         return null;
       }
     };
-    addPublicURL3 = ({ doc }) => {
+    addPublicURL4 = ({ doc }) => {
       const publicURL = process.env.NEXT_PUBLIC_S3_PUBLIC_URL || process.env.S3_PUBLIC_URL;
       if (publicURL && doc && doc.filename) {
         const rootPrefix = "blackforest/uploads/apk";
@@ -35601,7 +38183,7 @@ var init_APKFiles = __esm({
         staticDir: "uploads/apk"
       },
       hooks: {
-        afterRead: [addPublicURL3]
+        afterRead: [addPublicURL4]
       },
       fields: []
     };
@@ -35995,16 +38577,16 @@ var init_tableRedirect = __esm({
 });
 
 // src/endpoints/callWaiter.ts
-import dayjs28 from "dayjs";
-import utc28 from "dayjs/plugin/utc.js";
-import timezone28 from "dayjs/plugin/timezone.js";
+import dayjs30 from "dayjs";
+import utc30 from "dayjs/plugin/utc.js";
+import timezone30 from "dayjs/plugin/timezone.js";
 var ACTIVE_BILL_STATUSES, CLOSED_BILL_STATUSES, BILLING_TIMEZONE4, toText5, getRelationshipId, extractNumericTableIndex2, normalizeSectionName2, normalizeTableNumber, isActiveStatus, isClosedStatus, parseBody, getLatestActiveBillByTable, callWaiterHandler;
 var init_callWaiter = __esm({
   "src/endpoints/callWaiter.ts"() {
     "use strict";
     init_wsGateway();
-    dayjs28.extend(utc28);
-    dayjs28.extend(timezone28);
+    dayjs30.extend(utc30);
+    dayjs30.extend(timezone30);
     ACTIVE_BILL_STATUSES = ["ordered", "prepared", "confirmed", "delivered"];
     CLOSED_BILL_STATUSES = /* @__PURE__ */ new Set(["completed", "settled", "cancelled"]);
     BILLING_TIMEZONE4 = "Asia/Kolkata";
@@ -36196,7 +38778,7 @@ var init_callWaiter = __esm({
         }
         const resolvedTableNumber = toText5(matchedBill.tableDetails?.tableNumber) || requestedTableNumber || "UNKNOWN";
         const resolvedSection = toText5(matchedBill.tableDetails?.section) || requestedSection || "UNKNOWN";
-        const timestampIST = dayjs28().tz(BILLING_TIMEZONE4).format("YYYY-MM-DDTHH:mm:ss.SSSZ");
+        const timestampIST = dayjs30().tz(BILLING_TIMEZONE4).format("YYYY-MM-DDTHH:mm:ss.SSSZ");
         const signalLine = `WAITER_CALL_SOS ${timestampIST} TABLE-${resolvedTableNumber} SECTION-${resolvedSection}`;
         const existingNotes = toText5(matchedBill.notes);
         const notes = existingNotes ? `${existingNotes}
@@ -36270,15 +38852,15 @@ ${signalLine}` : signalLine;
 });
 
 // src/endpoints/ackWaiterCall.ts
-import dayjs29 from "dayjs";
-import utc29 from "dayjs/plugin/utc.js";
-import timezone29 from "dayjs/plugin/timezone.js";
+import dayjs31 from "dayjs";
+import utc31 from "dayjs/plugin/utc.js";
+import timezone31 from "dayjs/plugin/timezone.js";
 var ACTIVE_BILL_STATUSES2, CLOSED_BILL_STATUSES2, BRANCH_SCOPED_ROLES4, BILLING_TIMEZONE5, SOS_PREFIX, ACK_PREFIX, SOS_NOTE_REGEX, toText6, getRelationshipId2, toNoteToken, parseBody2, getHeaderValue, getActorFromUser, getSignalLines, parseSignalLine, ackWaiterCallHandler;
 var init_ackWaiterCall = __esm({
   "src/endpoints/ackWaiterCall.ts"() {
     "use strict";
-    dayjs29.extend(utc29);
-    dayjs29.extend(timezone29);
+    dayjs31.extend(utc31);
+    dayjs31.extend(timezone31);
     ACTIVE_BILL_STATUSES2 = /* @__PURE__ */ new Set(["ordered", "prepared", "confirmed", "delivered"]);
     CLOSED_BILL_STATUSES2 = /* @__PURE__ */ new Set(["completed", "settled", "cancelled"]);
     BRANCH_SCOPED_ROLES4 = /* @__PURE__ */ new Set([
@@ -36475,7 +39057,7 @@ var init_ackWaiterCall = __esm({
             message: "Waiter call was already acknowledged by this user"
           });
         }
-        const ackTimestamp = dayjs29().tz(BILLING_TIMEZONE5).format("YYYY-MM-DDTHH:mm:ss.SSSZ");
+        const ackTimestamp = dayjs31().tz(BILLING_TIMEZONE5).format("YYYY-MM-DDTHH:mm:ss.SSSZ");
         const ackLine = [
           "WAITER_CALL_ACK",
           ackTimestamp,
@@ -37171,23 +39753,23 @@ var init_StockAlerts = __esm({
 });
 
 // src/services/reports/timeWise.ts
-import dayjs30 from "dayjs";
-import utc30 from "dayjs/plugin/utc.js";
-import timezone30 from "dayjs/plugin/timezone.js";
+import dayjs32 from "dayjs";
+import utc32 from "dayjs/plugin/utc.js";
+import timezone32 from "dayjs/plugin/timezone.js";
 var toDayBoundary8, getTimeWiseReportData;
 var init_timeWise = __esm({
   "src/services/reports/timeWise.ts"() {
     "use strict";
     init_reportScope();
-    dayjs30.extend(utc30);
-    dayjs30.extend(timezone30);
-    dayjs30.tz.setDefault("Asia/Kolkata");
+    dayjs32.extend(utc32);
+    dayjs32.extend(timezone32);
+    dayjs32.tz.setDefault("Asia/Kolkata");
     toDayBoundary8 = (dateParam, mode) => {
       const [yearRaw, monthRaw, dayRaw] = dateParam.split("-");
       const year = parseInt(yearRaw, 10);
       const month = parseInt(monthRaw, 10);
       const day = parseInt(dayRaw, 10);
-      const parsedDate = dayjs30.tz(`${year}-${month}-${day}`, "YYYY-MM-DD", "Asia/Kolkata");
+      const parsedDate = dayjs32.tz(`${year}-${month}-${day}`, "YYYY-MM-DD", "Asia/Kolkata");
       return (mode === "start" ? parsedDate.startOf("day") : parsedDate.endOf("day")).toDate();
     };
     getTimeWiseReportData = async (req, args = {}) => {
@@ -37331,7 +39913,7 @@ var init_timeWise = __esm({
 // src/utilities/reportSecondDb.ts
 import { mongooseAdapter } from "@payloadcms/db-mongodb";
 import { MongoClient } from "mongodb";
-import mongoose9 from "mongoose";
+import mongoose8 from "mongoose";
 import { defaultBeginTransaction } from "payload";
 function invalidateReportDatabaseSettingsCache() {
   settingsCache = null;
@@ -37380,7 +39962,7 @@ async function buildSecondaryPayload(primaryPayload, secondDbUri) {
   if (!isValidMongoUri(secondDbUri)) {
     throw new Error("Invalid Second DB MongoDB URI. Must start with mongodb:// or mongodb+srv://");
   }
-  const connection = await mongoose9.createConnection(secondDbUri, {
+  const connection = await mongoose8.createConnection(secondDbUri, {
     autoIndex: false,
     maxPoolSize: 20,
     minPoolSize: 1,
@@ -38188,6 +40770,11 @@ var init_reportQueries = __esm({
           billingId: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           billNumber: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           billStatus: { type: graphQL.GraphQLString },
+          kotNumber: { type: graphQL.GraphQLString },
+          tableNumber: { type: graphQL.GraphQLString },
+          section: { type: graphQL.GraphQLString },
+          itemStatus: { type: graphQL.GraphQLString },
+          itemId: { type: graphQL.GraphQLString },
           amount: { type: graphQL.GraphQLFloat },
           productId: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           productName: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
@@ -38424,6 +41011,7 @@ var init_reportQueries = __esm({
         fields: {
           id: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           itemId: { type: graphQL.GraphQLString },
+          itemIndex: { type: graphQL.GraphQLInt },
           returnNumber: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           status: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           product: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
@@ -38523,7 +41111,10 @@ var init_reportQueries = __esm({
           invoice: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           isLive: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLBoolean) },
           createdAt: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
-          deliveryDate: { type: graphQL.GraphQLString }
+          deliveryDate: { type: graphQL.GraphQLString },
+          branchId: { type: graphQL.GraphQLString },
+          branchName: { type: graphQL.GraphQLString },
+          discountPercentage: { type: graphQL.GraphQLFloat }
         }
       });
       const StockOrderReportDetailType = new graphQL.GraphQLObjectType({
@@ -38533,6 +41124,11 @@ var init_reportQueries = __esm({
           categoryName: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           departmentName: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           price: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLFloat) },
+          discountedPrice: { type: graphQL.GraphQLFloat },
+          discountPercentage: { type: graphQL.GraphQLFloat },
+          gstRate: { type: graphQL.GraphQLFloat },
+          hsnCode: { type: graphQL.GraphQLString },
+          unit: { type: graphQL.GraphQLString },
           invoiceNumber: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
           ordQty: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLFloat) },
           ordTime: { type: graphQL.GraphQLString },
@@ -38550,6 +41146,7 @@ var init_reportQueries = __esm({
           conUpdatedByName: { type: graphQL.GraphQLString },
           picUpdatedByName: { type: graphQL.GraphQLString },
           recUpdatedByName: { type: graphQL.GraphQLString },
+          branchId: { type: graphQL.GraphQLString },
           branchName: { type: graphQL.GraphQLString },
           branchDisplay: { type: graphQL.GraphQLString }
         }
@@ -38900,6 +41497,7 @@ var init_reportQueries = __esm({
                             employeeId: { type: graphQL.GraphQLString },
                             employeeName: { type: new graphQL.GraphQLNonNull(graphQL.GraphQLString) },
                             employeeSalary: { type: graphQL.GraphQLFloat },
+                            employeeSalaryType: { type: graphQL.GraphQLString },
                             employeeWorkingHours: { type: graphQL.GraphQLFloat },
                             employeeLoginTime: { type: graphQL.GraphQLString },
                             employeeLogoutTime: { type: graphQL.GraphQLString },
@@ -40455,7 +43053,7 @@ var init_ReportCardRules = __esm({
 });
 
 // src/graphql/readQueries.ts
-var DEFAULT_PRODUCTS_PAGE_SIZE, DEFAULT_CATEGORIES_PAGE_SIZE, DEFAULT_CUSTOMER_LOOKUP_BILL_LIMIT, DEFAULT_REVIEWS_PAGE_SIZE, MAX_PRODUCTS_PAGE_SIZE, MAX_CATEGORIES_PAGE_SIZE, MAX_CUSTOMER_LOOKUP_BILL_LIMIT, MAX_REVIEWS_PAGE_SIZE, BRANCH_SCOPED_ROLES6, toText8, toNumber11, toInt, toId7, encodePageCursor, decodePageCursor, toPhoneDigits2, buildPhoneCandidates2, buildWhereOrEquals, clampNullableBoolean, getRelationshipId3, getAuthenticatedUser, resolveEffectiveBranchScope, getWidgetSettingForBranch, parseCustomerLookupBillSummary, readGraphQLQueries;
+var DEFAULT_PRODUCTS_PAGE_SIZE, DEFAULT_CATEGORIES_PAGE_SIZE, DEFAULT_CUSTOMER_LOOKUP_BILL_LIMIT, DEFAULT_REVIEWS_PAGE_SIZE, MAX_PRODUCTS_PAGE_SIZE, MAX_CATEGORIES_PAGE_SIZE, MAX_CUSTOMER_LOOKUP_BILL_LIMIT, MAX_REVIEWS_PAGE_SIZE, BRANCH_SCOPED_ROLES6, toText8, toNumber12, toInt, toId7, encodePageCursor, decodePageCursor, toPhoneDigits2, buildPhoneCandidates2, buildWhereOrEquals, clampNullableBoolean, getRelationshipId3, getAuthenticatedUser, resolveEffectiveBranchScope, getWidgetSettingForBranch, parseCustomerLookupBillSummary, readGraphQLQueries;
 var init_readQueries = __esm({
   "src/graphql/readQueries.ts"() {
     "use strict";
@@ -40482,7 +43080,7 @@ var init_readQueries = __esm({
       if (typeof value === "number" && Number.isFinite(value)) return String(value);
       return null;
     };
-    toNumber11 = (value, fallback = 0) => {
+    toNumber12 = (value, fallback = 0) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string" && value.trim().length > 0) {
         const parsed = Number(value);
@@ -40491,7 +43089,7 @@ var init_readQueries = __esm({
       return fallback;
     };
     toInt = (value, fallback, max) => {
-      const parsed = Math.trunc(toNumber11(value, fallback));
+      const parsed = Math.trunc(toNumber12(value, fallback));
       if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
       return Math.min(max, parsed);
     };
@@ -40604,8 +43202,8 @@ var init_readQueries = __esm({
       const record = row && typeof row === "object" ? row : {};
       return {
         lastBillAt: toText8(record.lastBillAt) || null,
-        totalAmount: Math.round(Math.max(0, toNumber11(record.totalAmount, 0)) * 100) / 100,
-        totalBills: Math.max(0, Math.trunc(toNumber11(record.totalBills, 0)))
+        totalAmount: Math.round(Math.max(0, toNumber12(record.totalAmount, 0)) * 100) / 100,
+        totalBills: Math.max(0, Math.trunc(toNumber12(record.totalBills, 0)))
       };
     };
     readGraphQLQueries = (graphQL) => {
@@ -41148,8 +43746,8 @@ var init_readQueries = __esm({
                 id: toId7(customerDoc.id),
                 name: toText8(customerDoc.name),
                 phoneNumber: toText8(customerDoc.phoneNumber) || phoneNumber,
-                rewardPoints: toNumber11(customerDoc.rewardPoints, 0),
-                rewardProgressAmount: toNumber11(customerDoc.rewardProgressAmount, 0),
+                rewardPoints: toNumber12(customerDoc.rewardPoints, 0),
+                rewardProgressAmount: toNumber12(customerDoc.rewardProgressAmount, 0),
                 isOfferEligible: Boolean(customerDoc.isOfferEligible),
                 totalOffersRedeemed: toInt(customerDoc.totalOffersRedeemed, 0, 1e6)
               } : null,
@@ -41160,7 +43758,7 @@ var init_readQueries = __esm({
                   id: toId7(bill._id),
                   invoiceNumber: toText8(bill.invoiceNumber),
                   status: toText8(bill.status),
-                  totalAmount: toNumber11(bill.totalAmount, 0),
+                  totalAmount: toNumber12(bill.totalAmount, 0),
                   createdAt: toText8(bill.createdAt),
                   branchId: toId7(bill.branch)
                 };
@@ -41217,7 +43815,7 @@ var init_readQueries = __esm({
                   items: items.map((item) => {
                     const row = item;
                     return {
-                      rating: toNumber11(row.rating, 0),
+                      rating: toNumber12(row.rating, 0),
                       feedback: toText8(row.feedback),
                       status: toText8(row.status),
                       chefReply: toText8(row.chefReply),
@@ -42070,7 +44668,7 @@ var init_callSignal = __esm({
 });
 
 // src/collections/BankStatements.ts
-var canManageStatements, normalizeAbsoluteURL3, buildPublicFileURL2, addPublicURL4, BankStatements, BankStatements_default;
+var canManageStatements, normalizeAbsoluteURL3, buildPublicFileURL2, addPublicURL5, BankStatements, BankStatements_default;
 var init_BankStatements = __esm({
   "src/collections/BankStatements.ts"() {
     "use strict";
@@ -42100,7 +44698,7 @@ var init_BankStatements = __esm({
         return null;
       }
     };
-    addPublicURL4 = ({ doc }) => {
+    addPublicURL5 = ({ doc }) => {
       const publicURL = process.env.NEXT_PUBLIC_S3_PUBLIC_URL || process.env.S3_PUBLIC_URL;
       if (publicURL && doc && doc.filename) {
         const rootPrefix = "blackforest/uploads/bank-statements";
@@ -42129,7 +44727,7 @@ var init_BankStatements = __esm({
         staticDir: "uploads/bank-statements"
       },
       hooks: {
-        afterRead: [addPublicURL4]
+        afterRead: [addPublicURL5]
       },
       fields: [
         {
@@ -47010,7 +49608,7 @@ import { s3Storage } from "@payloadcms/storage-s3";
 import { mongooseAdapter as mongooseAdapter2 } from "@payloadcms/db-mongodb";
 import { postgresAdapter } from "@payloadcms/db-postgres";
 import { lexicalEditor } from "@payloadcms/richtext-lexical";
-import path4 from "path";
+import path5 from "path";
 import { buildConfig } from "payload";
 import { fileURLToPath } from "url";
 import sharp from "sharp";
@@ -47025,6 +49623,8 @@ var init_payload_config = __esm({
     init_Departments();
     init_Categories();
     init_Products();
+    init_Recipes();
+    init_RecipeVideos();
     init_RawMaterialCategories();
     init_RawMaterials();
     init_RawMaterialDealers();
@@ -47083,6 +49683,7 @@ var init_payload_config = __esm({
     init_getInventoryReport();
     init_StockOrderReport();
     init_getStockOrderReport();
+    init_getStockOrderInvoice();
     init_getAfterstockCustomerReport();
     init_AfterstockCustomerReport();
     init_getReviewReport();
@@ -47114,8 +49715,10 @@ var init_payload_config = __esm({
     init_ReportGraph();
     init_MessagesChat();
     init_BranchGeoSettings();
+    init_FactorySettings();
     init_NetworkStatus();
     init_getNetworkStatus();
+    init_recipeActions();
     init_speedtest();
     init_Tables();
     init_Kitchens();
@@ -47195,7 +49798,7 @@ var init_payload_config = __esm({
     init_getReportCardData();
     initLogHook();
     filename = fileURLToPath(import.meta.url);
-    dirname = path4.dirname(filename);
+    dirname = path5.dirname(filename);
     wrapCollection = (collection) => {
       return {
         ...collection,
@@ -47557,6 +50160,7 @@ var init_payload_config = __esm({
       OtherProductsInventoryReportGlobal,
       RawMaterialInventoryReportGlobal,
       BranchGeoSettings,
+      FactorySettings,
       NetworkStatus,
       WidgetSettingsGlobal,
       CustomerOfferSettings,
@@ -47578,6 +50182,8 @@ var init_payload_config = __esm({
       Departments_default,
       Categories_default,
       Products_default,
+      Recipes_default,
+      RecipeVideos_default,
       RawMaterialCategories_default,
       RawMaterials_default,
       RawMaterialDealers_default,
@@ -47625,7 +50231,7 @@ var init_payload_config = __esm({
       admin: {
         user: Users.slug,
         importMap: {
-          baseDir: path4.resolve(dirname)
+          baseDir: path5.resolve(dirname)
         },
         timezones: {
           defaultTimezone: "Asia/Calcutta",
@@ -47750,6 +50356,11 @@ var init_payload_config = __esm({
           path: "/reports/stock-order",
           method: "get",
           handler: withReportSecondDb("stock-order", getStockOrderReportHandler)
+        },
+        {
+          path: "/reports/stock-order/invoice",
+          method: "get",
+          handler: withReportSecondDb("stock-order", getStockOrderInvoiceHandler)
         },
         {
           path: "/reports/afterstock-customer",
@@ -48126,6 +50737,16 @@ var init_payload_config = __esm({
           path: "/test-report-second-db",
           method: "post",
           handler: testReportSecondDbHandler
+        },
+        {
+          path: "/chef/my-products-menu",
+          method: "get",
+          handler: getChefProductsAndMenuHandler
+        },
+        {
+          path: "/recipes/:id/review",
+          method: "post",
+          handler: reviewRecipeHandler
         }
       ],
       globals: allGlobals.map(wrapGlobal),
@@ -48134,7 +50755,7 @@ var init_payload_config = __esm({
       editor: lexicalEditor(),
       secret: process.env.PAYLOAD_SECRET || "",
       typescript: {
-        outputFile: path4.resolve(dirname, "payload-types.ts")
+        outputFile: path5.resolve(dirname, "payload-types.ts")
       },
       db: dbAdapter,
       sharp,
@@ -48150,6 +50771,9 @@ var init_payload_config = __esm({
             },
             "apk-files": {
               prefix: "blackforest/uploads/apk"
+            },
+            "recipe-videos": {
+              prefix: "blackforest/uploads/recipe-videos"
             },
             "bank-statements": {
               prefix: "blackforest/uploads/bank-statements"
@@ -48182,9 +50806,9 @@ __export(cron_exports, {
   runAttendanceAutoPunchOut: () => runAttendanceAutoPunchOut,
   startCronJobs: () => startCronJobs
 });
-import dayjs31 from "dayjs";
-import utc31 from "dayjs/plugin/utc.js";
-import timezone31 from "dayjs/plugin/timezone.js";
+import dayjs33 from "dayjs";
+import utc33 from "dayjs/plugin/utc.js";
+import timezone33 from "dayjs/plugin/timezone.js";
 function sanitizeActivityItem(act) {
   if (!act || typeof act !== "object") return act;
   const clean = { ...act };
@@ -48214,7 +50838,7 @@ function sanitizeActivityItem(act) {
 }
 function getExpectedShiftEnd(punchInIso, employee) {
   const punchInDate = new Date(punchInIso);
-  const punchInDayjs = dayjs31.utc(punchInIso).tz("Asia/Kolkata");
+  const punchInDayjs = dayjs33.utc(punchInIso).tz("Asia/Kolkata");
   if (employee?.logoutTime) {
     const cleanLogout = String(employee.logoutTime).replace("_", ":");
     const [outHRaw, outMRaw] = cleanLogout.split(":").map(Number);
@@ -48234,7 +50858,7 @@ function getExpectedShiftEnd(punchInIso, employee) {
     const year = punchInDayjs.year();
     const month = String(punchInDayjs.month() + 1).padStart(2, "0");
     const day = String(punchInDayjs.date()).padStart(2, "0");
-    let shiftEndDayjs = dayjs31.tz(
+    let shiftEndDayjs = dayjs33.tz(
       `${year}-${month}-${day} ${String(outH).padStart(2, "0")}:${String(outM).padStart(2, "0")}:00`,
       "YYYY-MM-DD HH:mm:ss",
       "Asia/Kolkata"
@@ -48260,7 +50884,7 @@ function getExpectedShiftEnd(punchInIso, employee) {
     const year = punchInDayjs.year();
     const month = String(punchInDayjs.month() + 1).padStart(2, "0");
     const day = String(punchInDayjs.date()).padStart(2, "0");
-    let twoAmDayjs = dayjs31.tz(`${year}-${month}-${day} 02:00:00`, "YYYY-MM-DD HH:mm:ss", "Asia/Kolkata");
+    let twoAmDayjs = dayjs33.tz(`${year}-${month}-${day} 02:00:00`, "YYYY-MM-DD HH:mm:ss", "Asia/Kolkata");
     if (hourIST >= 23) {
       twoAmDayjs = twoAmDayjs.add(1, "day");
     }
@@ -48277,10 +50901,10 @@ function getExpectedShiftEnd(punchInIso, employee) {
 async function resolveEmployeeMap(payload, employeeIds, userIds) {
   const EmployeeModel = payload.db.collections["employees"];
   const UserModel = payload.db.collections["users"];
-  const mongoose10 = await import("mongoose");
+  const mongoose9 = await import("mongoose");
   const toOid = (id) => {
     try {
-      return new mongoose10.Types.ObjectId(id);
+      return new mongoose9.Types.ObjectId(id);
     } catch {
       return null;
     }
@@ -48496,7 +51120,7 @@ async function checkAndRunDatabaseSync(payload) {
       slug: "database-sync-settings"
     });
     if (!settings || !settings.enabled) return;
-    const nowKol = dayjs31().tz("Asia/Kolkata");
+    const nowKol = dayjs33().tz("Asia/Kolkata");
     const currentHHmm = nowKol.format("HH:mm");
     const rawTarget = (settings.syncTime || "03:00").trim();
     const targetHHmm = normalizeTimeString3(rawTarget);
@@ -48525,9 +51149,9 @@ var lastSyncMinuteRan;
 var init_cron = __esm({
   "src/cron.ts"() {
     "use strict";
-    dayjs31.extend(utc31);
-    dayjs31.extend(timezone31);
-    dayjs31.tz.setDefault("Asia/Kolkata");
+    dayjs33.extend(utc33);
+    dayjs33.extend(timezone33);
+    dayjs33.tz.setDefault("Asia/Kolkata");
     lastSyncMinuteRan = "";
   }
 });

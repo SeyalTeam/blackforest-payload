@@ -4,10 +4,12 @@ import React, { useState, useEffect } from 'react'
 import {
   ChevronDown as _ChevronDown,
   ChevronRight as _ChevronRight,
+  FileText,
   X as _X,
   Search as _Search,
 } from 'lucide-react'
 import StockOrderGraph from './StockOrderGraph'
+import { StockOrderInvoiceModal } from './StockOrderInvoiceModal'
 import './index.scss'
 import DatePicker from 'react-datepicker'
 import 'react-datepicker/dist/react-datepicker.css'
@@ -90,6 +92,11 @@ type ReportStats = {
 type DetailItem = {
   productName: string
   price: number
+  discountedPrice?: number
+  discountPercentage?: number
+  gstRate?: number
+  hsnCode?: string
+  unit?: string
   ordQty: number
   ordTime?: string
   sntQty: number
@@ -106,6 +113,7 @@ type DetailItem = {
   conUpdatedByName?: string
   picUpdatedByName?: string
   recUpdatedByName?: string
+  branchId?: string
   branchName: string
   branchDisplay?: string
   categoryName?: string
@@ -128,6 +136,9 @@ type ReportData = {
     isLive: boolean
     createdAt?: string
     deliveryDate?: string
+    branchId?: string
+    branchName?: string
+    discountPercentage?: number
   }>
   chefSummary?: Array<{
     chefName: string
@@ -342,6 +353,11 @@ const STOCK_ORDER_REPORT_QUERY = `
         categoryName
         departmentName
         price
+        discountedPrice
+        discountPercentage
+        gstRate
+        hsnCode
+        unit
         invoiceNumber
         ordQty
         ordTime
@@ -359,6 +375,7 @@ const STOCK_ORDER_REPORT_QUERY = `
         conUpdatedByName
         picUpdatedByName
         recUpdatedByName
+        branchId
         branchName
         branchDisplay
       }
@@ -367,6 +384,9 @@ const STOCK_ORDER_REPORT_QUERY = `
         isLive
         createdAt
         deliveryDate
+        branchId
+        branchName
+        discountPercentage
       }
       chefSummary {
         chefName
@@ -398,6 +418,11 @@ const StockOrderReport: React.FC = () => {
   const [selectedInvoice, setSelectedInvoice] = useState('')
   const [selectedUpdater, setSelectedUpdater] = useState('')
   const [selectedBranchCard, setSelectedBranchCard] = useState('')
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(false)
+  const [invoiceModalTarget, setInvoiceModalTarget] = useState<{
+    invoice: string
+    branchId: string
+  }>({ invoice: '', branchId: '' })
   const branchRowRef = React.useRef<HTMLDivElement | null>(null)
   const branchCardRefs = React.useRef<Array<HTMLDivElement | null>>([])
   const [branchWireTargets, setBranchWireTargets] = useState<number[]>([])
@@ -1569,6 +1594,34 @@ const StockOrderReport: React.FC = () => {
           </div>
 
           <div className="filter-group">
+            <button
+              className="export-btn invoice-trigger-btn"
+              onClick={() => {
+                if (selectedInvoice) {
+                  const invMeta = invoiceList.find((i) => i.invoice === selectedInvoice)
+                  setInvoiceModalTarget({
+                    invoice: selectedInvoice,
+                    branchId: invMeta?.branchId || selectedBranch || '',
+                  })
+                } else {
+                  const branchFromCard = selectedBranchCard
+                    ? branches.find((b: any) => b.name === selectedBranchCard)?.id || ''
+                    : ''
+                  setInvoiceModalTarget({
+                    invoice: '',
+                    branchId: selectedBranch || branchFromCard || '',
+                  })
+                }
+                setInvoiceModalOpen(true)
+              }}
+              title="Generate Factory Stock Order Tax Invoice"
+            >
+              <FileText size={16} />
+              <span>Factory Invoice</span>
+            </button>
+          </div>
+
+          <div className="filter-group">
             <button className="export-btn" onClick={handleExportExcel} title="Export to Excel">
               Export Excel
               <span className="icon">↓</span>
@@ -2620,6 +2673,11 @@ const StockOrderReport: React.FC = () => {
                       >
                         <div className="card-header">
                           <h4>{inv.invoice}</h4>
+                          {(inv.discountPercentage || 0) > 0 && (
+                            <span className="card-discount-badge">
+                              {inv.discountPercentage}% OFF
+                            </span>
+                          )}
                         </div>
                         <div className="card-row">
                           <span className="value">Ord: {formatCardDate(inv.createdAt)}</span>
@@ -2629,10 +2687,26 @@ const StockOrderReport: React.FC = () => {
                             Del: {formatCardDate(inv.deliveryDate) || 'N/A'}
                           </span>
                         </div>
-                        <div className="card-row amount">
+                        <div className="card-row amount" style={{ justifyContent: 'space-between' }}>
                           <span className="value" style={{ color: 'var(--theme-success-500)' }}>
                             Amt: ₹ {(inv.amount ?? 0).toLocaleString('en-IN')}
                           </span>
+                          <button
+                            type="button"
+                            className="card-invoice-btn"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setInvoiceModalTarget({
+                                invoice: inv.invoice,
+                                branchId: inv.branchId || '',
+                              })
+                              setInvoiceModalOpen(true)
+                            }}
+                            title={`Open Factory Tax Invoice for ${inv.invoice}`}
+                          >
+                            <FileText size={12} />
+                            <span>Invoice</span>
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -2650,6 +2724,29 @@ const StockOrderReport: React.FC = () => {
           onClose={() => setSelectedDetailProduct(null)}
         />
       )}
+      <StockOrderInvoiceModal
+        isOpen={invoiceModalOpen}
+        onClose={() => setInvoiceModalOpen(false)}
+        initialInvoice={invoiceModalTarget.invoice}
+        initialBranchId={invoiceModalTarget.branchId}
+        startDate={startDate ? toLocalDateStr(startDate) : ''}
+        endDate={endDate ? toLocalDateStr(endDate) : ''}
+        department={selectedDept}
+        category={selectedCat}
+        product={selectedProd}
+        orderType={selectedOrderType}
+        branches={branches.map((b: any) => ({
+          id: String(b.id),
+          name: String(b.name || 'Unknown'),
+          factoryDiscountPercentage: Number(b.factoryDiscountPercentage || 0),
+        }))}
+        invoiceOptions={invoiceList.map((inv) => ({
+          invoice: inv.invoice,
+          branchId: inv.branchId,
+          branchName: inv.branchName,
+          discountPercentage: inv.discountPercentage,
+        }))}
+      />
     </div>
   )
 }
