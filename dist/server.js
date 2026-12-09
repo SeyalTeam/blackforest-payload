@@ -31611,15 +31611,172 @@ var init_Tables = __esm({
 });
 
 // src/collections/Kitchens.ts
-var Kitchens, Kitchens_default;
+var getRelId, getRelIds, syncKitchenCategoriesToChefs, Kitchens, Kitchens_default;
 var init_Kitchens = __esm({
   "src/collections/Kitchens.ts"() {
     "use strict";
+    init_wsGateway();
+    getRelId = (value) => {
+      if (!value) return null;
+      if (typeof value === "string") return value.trim() || null;
+      if (typeof value === "number" && Number.isFinite(value)) return String(value);
+      if (typeof value === "object" && value !== null) {
+        const obj = value;
+        if (obj.id !== void 0 && obj.id !== null) return getRelId(obj.id);
+        if (obj._id !== void 0 && obj._id !== null) {
+          return typeof obj._id.toString === "function" ? obj._id.toString() : getRelId(obj._id);
+        }
+        if (obj.value !== void 0 && obj.value !== null) return getRelId(obj.value);
+      }
+      return null;
+    };
+    getRelIds = (value) => {
+      if (!value) return [];
+      const list = Array.isArray(value) ? value : [value];
+      return Array.from(new Set(list.map(getRelId).filter((id) => Boolean(id))));
+    };
+    syncKitchenCategoriesToChefs = async (payload, kitchenDoc, options = {}) => {
+      const kitchenId = getRelId(kitchenDoc?.id ?? kitchenDoc?._id);
+      if (!payload || !kitchenId) return;
+      const deletedKitchenCatIds = new Set(getRelIds(kitchenDoc?.categories));
+      const allKitchensRes = await payload.find({
+        collection: "kitchens",
+        depth: 0,
+        limit: 1e3,
+        pagination: false,
+        overrideAccess: true
+      });
+      const kitchenCatMap = /* @__PURE__ */ new Map();
+      for (const k of allKitchensRes.docs || []) {
+        const kId = getRelId(k.id);
+        if (!kId) continue;
+        if (options.deleted && kId === kitchenId) continue;
+        kitchenCatMap.set(kId, new Set(getRelIds(k.categories)));
+      }
+      const getAllowedCatsForKitchens = (kitchenIds) => {
+        const allowed = /* @__PURE__ */ new Set();
+        for (const kId of kitchenIds) {
+          kitchenCatMap.get(kId)?.forEach((cId) => allowed.add(cId));
+        }
+        return allowed;
+      };
+      const affectedUsers = await payload.find({
+        collection: "users",
+        where: {
+          kitchen: {
+            equals: kitchenId
+          }
+        },
+        depth: 0,
+        limit: 500,
+        pagination: false,
+        overrideAccess: true
+      });
+      for (const user of affectedUsers.docs || []) {
+        const curKitchens = getRelIds(user.kitchen);
+        const nextKitchens = options.deleted ? curKitchens.filter((id) => id !== kitchenId) : curKitchens;
+        const curCats = getRelIds(user.categories);
+        const allowedCats = getAllowedCatsForKitchens(nextKitchens);
+        const nextCats = allowedCats.size > 0 ? curCats.filter((id) => allowedCats.has(id)) : options.deleted ? curCats.filter((id) => !deletedKitchenCatIds.has(id)) : curCats;
+        const kitchensChanged = nextKitchens.length !== curKitchens.length || nextKitchens.some((id, idx) => id !== curKitchens[idx]);
+        const catsChanged = nextCats.length !== curCats.length || nextCats.some((id, idx) => id !== curCats[idx]);
+        if (!kitchensChanged && !catsChanged) continue;
+        await payload.update({
+          collection: "users",
+          id: user.id,
+          data: {
+            ...kitchensChanged ? { kitchen: nextKitchens } : {},
+            ...catsChanged ? { categories: nextCats } : {}
+          },
+          context: {
+            fromKitchenSync: true,
+            skipChefCategorySync: true
+          },
+          overrideAccess: true
+        });
+        if (catsChanged) {
+          try {
+            publishChefCategoryUpdate({
+              targetUserId: String(user.id),
+              action: "removed",
+              kitchenCategoryIds: nextCats,
+              stockCategoryIds: getRelIds(user.stockCategories)
+            });
+          } catch (_) {
+          }
+        }
+      }
+      try {
+        const chefSettings = await payload.findGlobal({
+          slug: "chef-settings",
+          depth: 0,
+          overrideAccess: true
+        });
+        const assignments = Array.isArray(chefSettings?.chefAssignments) ? chefSettings.chefAssignments : [];
+        if (assignments.length === 0) return;
+        let settingsChanged = false;
+        const updatedAssignments = assignments.map((entry) => {
+          const curKitchens = getRelIds(entry.kitchen);
+          if (!curKitchens.includes(kitchenId)) return entry;
+          const nextKitchens = options.deleted ? curKitchens.filter((id) => id !== kitchenId) : curKitchens;
+          const curCats = getRelIds(entry.kitchenCategories);
+          const allowedCats = getAllowedCatsForKitchens(nextKitchens);
+          const nextCats = allowedCats.size > 0 ? curCats.filter((id) => allowedCats.has(id)) : options.deleted ? curCats.filter((id) => !deletedKitchenCatIds.has(id)) : curCats;
+          const kChanged = nextKitchens.length !== curKitchens.length;
+          const cChanged = nextCats.length !== curCats.length;
+          if (!kChanged && !cChanged) return entry;
+          settingsChanged = true;
+          return {
+            ...entry,
+            kitchen: nextKitchens,
+            kitchenCategories: nextCats
+          };
+        });
+        if (settingsChanged) {
+          await payload.updateGlobal({
+            slug: "chef-settings",
+            data: {
+              chefAssignments: updatedAssignments
+            },
+            context: {
+              fromChefUserSync: true
+            },
+            overrideAccess: true
+          });
+        }
+      } catch (err) {
+        console.error("[Kitchens sync] Error updating chef-settings:", err);
+      }
+    };
     Kitchens = {
       slug: "kitchens",
       admin: {
         useAsTitle: "name",
         group: "Organization"
+      },
+      hooks: {
+        afterChange: [
+          async ({ doc, req }) => {
+            if (!req?.payload || req.context?.fromKitchenSync) return doc;
+            try {
+              await syncKitchenCategoriesToChefs(req.payload, doc);
+            } catch (err) {
+              console.error("[Kitchens afterChange] Error syncing chef categories:", err);
+            }
+            return doc;
+          }
+        ],
+        afterDelete: [
+          async ({ doc, req }) => {
+            if (!req?.payload || req.context?.fromKitchenSync) return doc;
+            try {
+              await syncKitchenCategoriesToChefs(req.payload, doc, { deleted: true });
+            } catch (err) {
+              console.error("[Kitchens afterDelete] Error syncing chef categories:", err);
+            }
+            return doc;
+          }
+        ]
       },
       access: {
         create: ({ req: { user } }) => {
@@ -46482,7 +46639,7 @@ var init_KotTime = __esm({
 });
 
 // src/globals/ChefSettings.ts
-var getRelationshipID14, getRelationshipIDs2, enforceOneCategoryOneChef, syncActiveChefsAndNames, ChefSettingsGlobal;
+var getRelationshipID14, getRelationshipIDs2, enforceOneCategoryOneChef, sanitizeAssignmentsAgainstKitchens, syncActiveChefsAndNames, ChefSettingsGlobal;
 var init_ChefSettings = __esm({
   "src/globals/ChefSettings.ts"() {
     "use strict";
@@ -46598,6 +46755,62 @@ var init_ChefSettings = __esm({
       }
       return currentAssignments;
     };
+    sanitizeAssignmentsAgainstKitchens = async (currentAssignments, payload) => {
+      if (!payload || !Array.isArray(currentAssignments) || currentAssignments.length === 0) {
+        return Array.isArray(currentAssignments) ? currentAssignments : [];
+      }
+      try {
+        const allKitchens = await payload.find({
+          collection: "kitchens",
+          depth: 0,
+          limit: 1e3,
+          pagination: false,
+          overrideAccess: true
+        });
+        const kitchenMap = /* @__PURE__ */ new Map();
+        for (const k of allKitchens.docs || []) {
+          kitchenMap.set(String(k.id), {
+            branches: new Set(getRelationshipIDs2(k.branches)),
+            categories: new Set(getRelationshipIDs2(k.categories))
+          });
+        }
+        for (const entry of currentAssignments) {
+          if (!entry || typeof entry !== "object") continue;
+          const rawKitchenBranches = getRelationshipIDs2(entry.kitchenBranches);
+          const primaryBranch = getRelationshipID14(entry.branch);
+          const selectedBranches = rawKitchenBranches.length > 0 ? rawKitchenBranches : primaryBranch ? [primaryBranch] : [];
+          let kitchenIds = getRelationshipIDs2(entry.kitchen);
+          if (selectedBranches.length > 0 && kitchenIds.length > 0) {
+            const branchSet = new Set(selectedBranches);
+            const filteredKitchens = kitchenIds.filter((kId) => {
+              const kInfo = kitchenMap.get(kId);
+              if (!kInfo || kInfo.branches.size === 0) return true;
+              return Array.from(kInfo.branches).some((bId) => branchSet.has(bId));
+            });
+            if (filteredKitchens.length !== kitchenIds.length) {
+              entry.kitchen = filteredKitchens;
+              kitchenIds = filteredKitchens;
+            }
+          }
+          if (kitchenIds.length > 0) {
+            const allowedCategoryIds = /* @__PURE__ */ new Set();
+            for (const kId of kitchenIds) {
+              kitchenMap.get(kId)?.categories.forEach((cId) => allowedCategoryIds.add(cId));
+            }
+            if (allowedCategoryIds.size > 0) {
+              const curKitchenCats = getRelationshipIDs2(entry.kitchenCategories);
+              const filteredKitchenCats = curKitchenCats.filter((cId) => allowedCategoryIds.has(cId));
+              if (filteredKitchenCats.length !== curKitchenCats.length) {
+                entry.kitchenCategories = filteredKitchenCats;
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.error("[ChefSettings] Error sanitizing assignments against kitchens:", err);
+      }
+      return currentAssignments;
+    };
     syncActiveChefsAndNames = async (currentAssignments, payload) => {
       if (!payload) return currentAssignments;
       const categoryMap = /* @__PURE__ */ new Map();
@@ -46677,6 +46890,11 @@ var init_ChefSettings = __esm({
           existingChefIds.add(chefId);
         }
       });
+      await sanitizeAssignmentsAgainstKitchens(assignments, payload);
+      for (const entry of assignments) {
+        const kCats = getRelationshipIDs2(entry.kitchenCategories);
+        entry.kitchenCategoryNames = kCats.map((id) => categoryMap.get(id)).filter((n) => Boolean(n)).join(", ");
+      }
       return assignments;
     };
     ChefSettingsGlobal = {
@@ -46703,6 +46921,13 @@ var init_ChefSettings = __esm({
               console.error("[ChefSettings afterRead] Error syncing active chefs:", err);
             }
             return doc;
+          }
+        ],
+        beforeValidate: [
+          async ({ data, req }) => {
+            if (!req.payload || !Array.isArray(data?.chefAssignments)) return data;
+            await sanitizeAssignmentsAgainstKitchens(data.chefAssignments, req.payload);
+            return data;
           }
         ],
         beforeChange: [

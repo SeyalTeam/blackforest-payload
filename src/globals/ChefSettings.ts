@@ -142,6 +142,74 @@ const enforceOneCategoryOneChef = async (
   return currentAssignments
 }
 
+const sanitizeAssignmentsAgainstKitchens = async (
+  currentAssignments: any[],
+  payload: any,
+): Promise<any[]> => {
+  if (!payload || !Array.isArray(currentAssignments) || currentAssignments.length === 0) {
+    return Array.isArray(currentAssignments) ? currentAssignments : []
+  }
+
+  try {
+    const allKitchens = await payload.find({
+      collection: 'kitchens',
+      depth: 0,
+      limit: 1000,
+      pagination: false,
+      overrideAccess: true,
+    })
+
+    const kitchenMap = new Map<string, { branches: Set<string>; categories: Set<string> }>()
+    for (const k of allKitchens.docs || []) {
+      kitchenMap.set(String(k.id), {
+        branches: new Set(getRelationshipIDs((k as any).branches)),
+        categories: new Set(getRelationshipIDs((k as any).categories)),
+      })
+    }
+
+    for (const entry of currentAssignments) {
+      if (!entry || typeof entry !== 'object') continue
+
+      const rawKitchenBranches = getRelationshipIDs(entry.kitchenBranches)
+      const primaryBranch = getRelationshipID(entry.branch)
+      const selectedBranches =
+        rawKitchenBranches.length > 0 ? rawKitchenBranches : primaryBranch ? [primaryBranch] : []
+
+      let kitchenIds = getRelationshipIDs(entry.kitchen)
+      if (selectedBranches.length > 0 && kitchenIds.length > 0) {
+        const branchSet = new Set(selectedBranches)
+        const filteredKitchens = kitchenIds.filter((kId) => {
+          const kInfo = kitchenMap.get(kId)
+          if (!kInfo || kInfo.branches.size === 0) return true
+          return Array.from(kInfo.branches).some((bId) => branchSet.has(bId))
+        })
+        if (filteredKitchens.length !== kitchenIds.length) {
+          entry.kitchen = filteredKitchens
+          kitchenIds = filteredKitchens
+        }
+      }
+
+      if (kitchenIds.length > 0) {
+        const allowedCategoryIds = new Set<string>()
+        for (const kId of kitchenIds) {
+          kitchenMap.get(kId)?.categories.forEach((cId) => allowedCategoryIds.add(cId))
+        }
+        if (allowedCategoryIds.size > 0) {
+          const curKitchenCats = getRelationshipIDs(entry.kitchenCategories)
+          const filteredKitchenCats = curKitchenCats.filter((cId) => allowedCategoryIds.has(cId))
+          if (filteredKitchenCats.length !== curKitchenCats.length) {
+            entry.kitchenCategories = filteredKitchenCats
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error('[ChefSettings] Error sanitizing assignments against kitchens:', err)
+  }
+
+  return currentAssignments
+}
+
 const syncActiveChefsAndNames = async (
   currentAssignments: any[],
   payload: any,
@@ -252,6 +320,16 @@ const syncActiveChefsAndNames = async (
     }
   })
 
+  await sanitizeAssignmentsAgainstKitchens(assignments, payload)
+
+  for (const entry of assignments) {
+    const kCats = getRelationshipIDs(entry.kitchenCategories)
+    entry.kitchenCategoryNames = kCats
+      .map((id) => categoryMap.get(id))
+      .filter((n): n is string => Boolean(n))
+      .join(', ')
+  }
+
   return assignments
 }
 
@@ -282,6 +360,13 @@ export const ChefSettingsGlobal: GlobalConfig = {
           console.error('[ChefSettings afterRead] Error syncing active chefs:', err)
         }
         return doc
+      },
+    ],
+    beforeValidate: [
+      async ({ data, req }) => {
+        if (!req.payload || !Array.isArray(data?.chefAssignments)) return data
+        await sanitizeAssignmentsAgainstKitchens(data.chefAssignments, req.payload)
+        return data
       },
     ],
     beforeChange: [
