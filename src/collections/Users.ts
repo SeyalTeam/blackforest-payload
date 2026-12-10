@@ -75,6 +75,11 @@ const canUpdateChefDetails = ({ req, id }: { req: any; id?: string | number }): 
 let cachedMenuSettings: any = null
 let cachedMenuSettingsAt = 0
 
+export const clearMenuSettingsCache = () => {
+  cachedMenuSettings = null
+  cachedMenuSettingsAt = 0
+}
+
 export const Users: CollectionConfig = {
   slug: 'users',
   // @ts-ignore
@@ -813,7 +818,7 @@ export const Users: CollectionConfig = {
         // --- Session Duration Logic ---
         // Global is set to 30 days (2592000s)
         // If Role is NOT (superadmin, admin, company, factory, account) -> ideally enforce 14h (50400s)
-        const longSessionRoles = ['superadmin', 'admin', 'company', 'factory', 'account']
+        const longSessionRoles = ['superadmin', 'admin', 'company', 'factory', 'account', 'watcher']
         if (!longSessionRoles.includes(user.role)) {
           console.log(
             `[Session] User ${user.email} (${user.role}) logged in. Standard 14h intended.`,

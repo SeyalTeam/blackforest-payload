@@ -74,6 +74,8 @@ export interface Config {
     departments: Department;
     categories: Category;
     products: Product;
+    recipes: Recipe;
+    'recipe-videos': RecipeVideo;
     'raw-material-categories': RawMaterialCategory;
     'raw-materials': RawMaterial;
     'raw-material-dealers': RawMaterialDealer;
@@ -128,6 +130,8 @@ export interface Config {
     departments: DepartmentsSelect<false> | DepartmentsSelect<true>;
     categories: CategoriesSelect<false> | CategoriesSelect<true>;
     products: ProductsSelect<false> | ProductsSelect<true>;
+    recipes: RecipesSelect<false> | RecipesSelect<true>;
+    'recipe-videos': RecipeVideosSelect<false> | RecipeVideosSelect<true>;
     'raw-material-categories': RawMaterialCategoriesSelect<false> | RawMaterialCategoriesSelect<true>;
     'raw-materials': RawMaterialsSelect<false> | RawMaterialsSelect<true>;
     'raw-material-dealers': RawMaterialDealersSelect<false> | RawMaterialDealersSelect<true>;
@@ -536,6 +540,9 @@ export interface Product {
   hsnCode?: string | null;
   productId?: string | null;
   upc?: string | null;
+  createdBy?: (string | null) | User;
+  recipeStatus?: ('none' | 'draft' | 'pending' | 'approved' | 'send_back') | null;
+  activeRecipe?: (string | null) | Recipe;
   isVeg?: boolean | null;
   isAvailable?: boolean | null;
   isStock?: boolean | null;
@@ -640,78 +647,6 @@ export interface Dealer {
     accountNumber?: string | null;
     ifscCode?: string | null;
     branch?: string | null;
-  };
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * Daily closing entries for branches. Auto-calculates totals, returns, stock receipts, and net.
- *
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "closing-entries".
- */
-export interface ClosingEntry {
-  id: string;
-  closingNumber: string;
-  date: string;
-  createdBy?: (string | null) | User;
-  systemSales?: number | null;
-  /**
-   * Auto-calculated from Billings (can be overridden)
-   */
-  totalBills?: number | null;
-  manualSales: number;
-  onlineSales: number;
-  expenses: number;
-  returnTotal: number;
-  stockOrders?: number | null;
-  creditCard: number;
-  upi: number;
-  cash: number;
-  denominations?: {
-    count2000?: number | null;
-    count500?: number | null;
-    count200?: number | null;
-    count100?: number | null;
-    count50?: number | null;
-    count20?: number | null;
-    count10?: number | null;
-    count5?: number | null;
-  };
-  totalSales?: number | null;
-  totalPayments?: number | null;
-  net?: number | null;
-  branch: string | Branch;
-  /**
-   * Notes from the accounts team about this closing
-   */
-  notes?: string | null;
-  verification?: {
-    overallStatus?: ('pending' | 'partially_verified' | 'verified' | 'rejected') | null;
-    accountant?: {
-      status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
-      notes?: string | null;
-      verifiedBy?: (string | null) | User;
-      verifiedByName?: string | null;
-      verifiedByRole?: string | null;
-      verifiedAt?: string | null;
-    };
-    watcher?: {
-      status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
-      notes?: string | null;
-      verifiedBy?: (string | null) | User;
-      verifiedByName?: string | null;
-      verifiedByRole?: string | null;
-      verifiedAt?: string | null;
-    };
-    manager?: {
-      status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
-      notes?: string | null;
-      verifiedBy?: (string | null) | User;
-      verifiedByName?: string | null;
-      verifiedByRole?: string | null;
-      verifiedAt?: string | null;
-    };
   };
   updatedAt: string;
   createdAt: string;
@@ -978,13 +913,76 @@ export interface Employee {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "raw-material-categories".
+ * via the `definition` "recipes".
  */
-export interface RawMaterialCategory {
+export interface Recipe {
   id: string;
-  name: string;
-  image?: (string | null) | Media;
-  company: (string | Company)[];
+  title?: string | null;
+  product: string | Product;
+  category?: (string | null) | Category;
+  recipeType: 'standard' | 'trial';
+  status: 'draft' | 'pending' | 'approved' | 'send_back';
+  submittedBy?: (string | null) | User;
+  approvedBy?: (string | null) | User;
+  approvedAt?: string | null;
+  yieldQuantity: number;
+  yieldUnit: 'pcs' | 'kg' | 'g' | 'l' | 'ml' | 'pack' | 'box' | 'plate';
+  prepTimeMinutes?: number | null;
+  cookingTimeMinutes?: number | null;
+  ingredients?:
+    | {
+        rawMaterial?: (string | null) | RawMaterial;
+        name: string;
+        quantity: number;
+        unit:
+          | 'g'
+          | 'kg'
+          | 'ml'
+          | 'l'
+          | 'pcs'
+          | 'pack'
+          | 'tbsp'
+          | 'tsp'
+          | 'cup'
+          | 'pinch'
+          | 'bag'
+          | 'tin'
+          | 'box'
+          | 'bottle';
+        unitCost?: number | null;
+        totalCost?: number | null;
+        notes?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  steps?:
+    | {
+        stepNumber?: number | null;
+        title?: string | null;
+        durationMinutes?: number | null;
+        instruction: string;
+        id?: string | null;
+      }[]
+    | null;
+  sopNotes?: string | null;
+  videos?:
+    | {
+        title: string;
+        video?: (string | null) | RecipeVideo;
+        videoUrl?: string | null;
+        durationLabel?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  costing?: {
+    ingredientCost?: number | null;
+    otherCost?: number | null;
+    totalCostPerUnit?: number | null;
+    sellingPrice?: number | null;
+    grossProfit?: number | null;
+    profitPercent?: number | null;
+  };
+  officeRemarks?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1067,6 +1065,18 @@ export interface RawMaterial {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "raw-material-categories".
+ */
+export interface RawMaterialCategory {
+  id: string;
+  name: string;
+  image?: (string | null) | Media;
+  company: (string | Company)[];
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "raw-material-dealers".
  */
 export interface RawMaterialDealer {
@@ -1097,6 +1107,99 @@ export interface RawMaterialDealer {
     accountNumber?: string | null;
     ifscCode?: string | null;
     branch?: string | null;
+  };
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "recipe-videos".
+ */
+export interface RecipeVideo {
+  id: string;
+  title?: string | null;
+  durationLabel?: string | null;
+  prefix?: string | null;
+  updatedAt: string;
+  createdAt: string;
+  url?: string | null;
+  thumbnailURL?: string | null;
+  filename?: string | null;
+  mimeType?: string | null;
+  filesize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  focalX?: number | null;
+  focalY?: number | null;
+}
+/**
+ * Daily closing entries for branches. Auto-calculates totals, returns, stock receipts, and net.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "closing-entries".
+ */
+export interface ClosingEntry {
+  id: string;
+  closingNumber: string;
+  date: string;
+  createdBy?: (string | null) | User;
+  systemSales?: number | null;
+  /**
+   * Auto-calculated from Billings (can be overridden)
+   */
+  totalBills?: number | null;
+  manualSales: number;
+  onlineSales: number;
+  expenses: number;
+  returnTotal: number;
+  stockOrders?: number | null;
+  creditCard: number;
+  upi: number;
+  cash: number;
+  denominations?: {
+    count2000?: number | null;
+    count500?: number | null;
+    count200?: number | null;
+    count100?: number | null;
+    count50?: number | null;
+    count20?: number | null;
+    count10?: number | null;
+    count5?: number | null;
+  };
+  totalSales?: number | null;
+  totalPayments?: number | null;
+  net?: number | null;
+  branch: string | Branch;
+  /**
+   * Notes from the accounts team about this closing
+   */
+  notes?: string | null;
+  verification?: {
+    overallStatus?: ('pending' | 'partially_verified' | 'verified' | 'rejected') | null;
+    accountant?: {
+      status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
+      notes?: string | null;
+      verifiedBy?: (string | null) | User;
+      verifiedByName?: string | null;
+      verifiedByRole?: string | null;
+      verifiedAt?: string | null;
+    };
+    watcher?: {
+      status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
+      notes?: string | null;
+      verifiedBy?: (string | null) | User;
+      verifiedByName?: string | null;
+      verifiedByRole?: string | null;
+      verifiedAt?: string | null;
+    };
+    manager?: {
+      status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
+      notes?: string | null;
+      verifiedBy?: (string | null) | User;
+      verifiedByName?: string | null;
+      verifiedByRole?: string | null;
+      verifiedAt?: string | null;
+    };
   };
   updatedAt: string;
   createdAt: string;
@@ -1142,6 +1245,7 @@ export interface Task {
         | 'supervisor'
         | 'driver'
         | 'store_keeper'
+        | 'watcher'
       )
     | null;
   /**
@@ -1224,6 +1328,7 @@ export interface TaskColumn {
         | 'supervisor'
         | 'driver'
         | 'store_keeper'
+        | 'watcher'
       )
     | null;
   assignedEmployee?: (string | null) | Employee;
@@ -3015,6 +3120,14 @@ export interface PayloadLockedDocument {
         value: string | Product;
       } | null)
     | ({
+        relationTo: 'recipes';
+        value: string | Recipe;
+      } | null)
+    | ({
+        relationTo: 'recipe-videos';
+        value: string | RecipeVideo;
+      } | null)
+    | ({
         relationTo: 'raw-material-categories';
         value: string | RawMaterialCategory;
       } | null)
@@ -3407,6 +3520,9 @@ export interface ProductsSelect<T extends boolean = true> {
   hsnCode?: T;
   productId?: T;
   upc?: T;
+  createdBy?: T;
+  recipeStatus?: T;
+  activeRecipe?: T;
   isVeg?: T;
   isAvailable?: T;
   isStock?: T;
@@ -3445,6 +3561,88 @@ export interface ProductsSelect<T extends boolean = true> {
       };
   updatedAt?: T;
   createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "recipes_select".
+ */
+export interface RecipesSelect<T extends boolean = true> {
+  title?: T;
+  product?: T;
+  category?: T;
+  recipeType?: T;
+  status?: T;
+  submittedBy?: T;
+  approvedBy?: T;
+  approvedAt?: T;
+  yieldQuantity?: T;
+  yieldUnit?: T;
+  prepTimeMinutes?: T;
+  cookingTimeMinutes?: T;
+  ingredients?:
+    | T
+    | {
+        rawMaterial?: T;
+        name?: T;
+        quantity?: T;
+        unit?: T;
+        unitCost?: T;
+        totalCost?: T;
+        notes?: T;
+        id?: T;
+      };
+  steps?:
+    | T
+    | {
+        stepNumber?: T;
+        title?: T;
+        durationMinutes?: T;
+        instruction?: T;
+        id?: T;
+      };
+  sopNotes?: T;
+  videos?:
+    | T
+    | {
+        title?: T;
+        video?: T;
+        videoUrl?: T;
+        durationLabel?: T;
+        id?: T;
+      };
+  costing?:
+    | T
+    | {
+        ingredientCost?: T;
+        otherCost?: T;
+        totalCostPerUnit?: T;
+        sellingPrice?: T;
+        grossProfit?: T;
+        profitPercent?: T;
+      };
+  officeRemarks?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "recipe-videos_select".
+ */
+export interface RecipeVideosSelect<T extends boolean = true> {
+  title?: T;
+  durationLabel?: T;
+  prefix?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  url?: T;
+  thumbnailURL?: T;
+  filename?: T;
+  mimeType?: T;
+  filesize?: T;
+  width?: T;
+  height?: T;
+  focalX?: T;
+  focalY?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -6674,7 +6872,8 @@ export interface WorkSetting {
           | 'waiter'
           | 'supervisor'
           | 'driver'
-          | 'store_keeper';
+          | 'store_keeper'
+          | 'watcher';
         trackDays?: boolean | null;
         workDays?: ('monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday')[] | null;
         trackHours?: boolean | null;
@@ -6725,7 +6924,8 @@ export interface MenuSetting {
           | 'waiter'
           | 'supervisor'
           | 'driver'
-          | 'store_keeper';
+          | 'store_keeper'
+          | 'watcher';
         visibleCollections?:
           | (
               | 'apk-files'
@@ -6765,6 +6965,8 @@ export interface MenuSetting {
               | 'raw-material-dealers'
               | 'raw-material-instock-entries'
               | 'raw-materials'
+              | 'recipe-videos'
+              | 'recipes'
               | 'report-card-rules'
               | 'return-order'
               | 'return-orders'

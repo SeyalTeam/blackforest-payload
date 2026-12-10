@@ -915,6 +915,7 @@ const AttendanceReport: React.FC = () => {
     { value: 'driver', label: 'Driver' },
     { value: 'store_keeper', label: 'Store Keeper' },
     { value: 'account', label: 'Account' },
+    { value: 'watcher', label: 'Watcher' },
   ]
 
   const statusOptions: SelectOption[] = [

@@ -1,4 +1,5 @@
 import { GlobalConfig } from 'payload'
+import { clearMenuSettingsCache } from '../collections/Users'
 
 export const MenuSettingsGlobal: GlobalConfig = {
   slug: 'menu-settings',
@@ -9,6 +10,13 @@ export const MenuSettingsGlobal: GlobalConfig = {
   access: {
     read: () => true,
     update: ({ req }) => req.user?.role === 'superadmin',
+  },
+  hooks: {
+    afterChange: [
+      () => {
+        clearMenuSettingsCache()
+      },
+    ],
   },
   fields: [
     {
@@ -39,6 +47,7 @@ export const MenuSettingsGlobal: GlobalConfig = {
             { label: 'Supervisor', value: 'supervisor' },
             { label: 'Driver', value: 'driver' },
             { label: 'Store Keeper', value: 'store_keeper' },
+            { label: 'Watcher', value: 'watcher' },
           ],
         },
         {

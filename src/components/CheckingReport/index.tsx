@@ -42,6 +42,7 @@ const ROLE_EMOJIS: Record<string, string> = {
   driver: '🚚',
   store_keeper: '📦',
   account: '📊',
+  watcher: '👁️',
 }
 
 export default function CheckingReport() {

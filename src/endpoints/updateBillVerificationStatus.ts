@@ -4,7 +4,7 @@ export const updateBillVerificationStatusHandler: PayloadHandler = async (req): 
   const { payload } = req
 
   // Authenticate user and verify role
-  if (!req.user || !['superadmin', 'admin', 'account'].includes(req.user.role)) {
+  if (!req.user || !['superadmin', 'admin', 'account', 'watcher'].includes(req.user.role)) {
     return Response.json({ message: 'Unauthorized' }, { status: 401 })
   }
 

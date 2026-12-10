@@ -169,7 +169,13 @@ export const resolveReportCompanyScope = async (
 
   if (!user) return { companyIds: [] }
 
-  if (user.role === 'superadmin' || user.role === 'admin' || user.role === 'account' || user.role === 'store_keeper') {
+  if (
+    user.role === 'superadmin' ||
+    user.role === 'admin' ||
+    user.role === 'account' ||
+    user.role === 'store_keeper' ||
+    user.role === 'watcher'
+  ) {
     if (requestedCompanyIds.length > 0) {
       return { companyIds: requestedCompanyIds }
     }

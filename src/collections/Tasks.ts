@@ -16,6 +16,7 @@ export const ROLE_OPTIONS = [
   { label: 'Supervisor', value: 'supervisor' },
   { label: 'Driver', value: 'driver' },
   { label: 'Store Keeper', value: 'store_keeper' },
+  { label: 'Watcher', value: 'watcher' },
 ]
 
 export const Tasks: CollectionConfig = {

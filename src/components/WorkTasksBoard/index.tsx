@@ -150,6 +150,7 @@ const DEFAULT_ROLES = [
   { value: 'driver', label: 'Driver', emoji: '🚚' },
   { value: 'store_keeper', label: 'Store Keeper', emoji: '📦' },
   { value: 'account', label: 'Account', emoji: '📊' },
+  { value: 'watcher', label: 'Watcher', emoji: '👁️' },
   { value: 'admin', label: 'Admin', emoji: '🛡️' },
 ]
 

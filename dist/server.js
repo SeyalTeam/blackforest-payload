@@ -1741,7 +1741,7 @@ var init_appVersionGuard = __esm({
 });
 
 // src/collections/Users.ts
-var getRelationshipID, getRelationshipIDs, canManageChefDetails, canUpdateChefDetails, cachedMenuSettings, cachedMenuSettingsAt, Users;
+var getRelationshipID, getRelationshipIDs, canManageChefDetails, canUpdateChefDetails, cachedMenuSettings, cachedMenuSettingsAt, clearMenuSettingsCache, Users;
 var init_Users = __esm({
   "src/collections/Users.ts"() {
     "use strict";
@@ -1804,6 +1804,10 @@ var init_Users = __esm({
     };
     cachedMenuSettings = null;
     cachedMenuSettingsAt = 0;
+    clearMenuSettingsCache = () => {
+      cachedMenuSettings = null;
+      cachedMenuSettingsAt = 0;
+    };
     Users = {
       slug: "users",
       // @ts-ignore
@@ -2477,7 +2481,7 @@ var init_Users = __esm({
                 console.error("[Users afterLogin] Error terminating previous user sessions:", e);
               }
             }
-            const longSessionRoles = ["superadmin", "admin", "company", "factory", "account"];
+            const longSessionRoles = ["superadmin", "admin", "company", "factory", "account", "watcher"];
             if (!longSessionRoles.includes(user.role)) {
               console.log(
                 `[Session] User ${user.email} (${user.role}) logged in. Standard 14h intended.`
@@ -3984,7 +3988,7 @@ var init_Categories = __esm({
           hasMany: true,
           filterOptions: async ({ req }) => {
             const user = req.user;
-            if (user?.role === "superadmin" || user?.role === "admin" || user?.role === "account") return true;
+            if (user?.role === "superadmin" || user?.role === "admin" || user?.role === "account" || user?.role === "watcher") return true;
             if (user?.role === "company") {
               const company = user.company;
               const companyId = typeof company === "object" && company !== null ? company.id : company;
@@ -4081,7 +4085,7 @@ var init_Products = __esm({
       access: {
         // Make read public (anyone can access without login)
         read: async ({ req }) => {
-          if (req.user && ["superadmin", "admin", "company", "account"].includes(req.user.role) && !req.query?.branch) {
+          if (req.user && ["superadmin", "admin", "company", "account", "watcher"].includes(req.user.role) && !req.query?.branch) {
             return true;
           }
           let branchId = null;
@@ -4090,7 +4094,7 @@ var init_Products = __esm({
           } else if (req.user?.branch) {
             branchId = typeof req.user.branch === "string" ? req.user.branch : req.user.branch.id;
           } else {
-            if (req.user && ["superadmin", "admin", "company", "account"].includes(req.user.role)) {
+            if (req.user && ["superadmin", "admin", "company", "account", "watcher"].includes(req.user.role)) {
               return true;
             }
             let clientIp = "127.0.0.1";
@@ -6911,7 +6915,8 @@ var init_Tasks = __esm({
       { label: "Waiter", value: "waiter" },
       { label: "Supervisor", value: "supervisor" },
       { label: "Driver", value: "driver" },
-      { label: "Store Keeper", value: "store_keeper" }
+      { label: "Store Keeper", value: "store_keeper" },
+      { label: "Watcher", value: "watcher" }
     ];
     Tasks = {
       slug: "tasks",
@@ -7313,7 +7318,8 @@ var init_TaskColumns = __esm({
             { label: "Waiter", value: "waiter" },
             { label: "Supervisor", value: "supervisor" },
             { label: "Driver", value: "driver" },
-            { label: "Store Keeper", value: "store_keeper" }
+            { label: "Store Keeper", value: "store_keeper" },
+            { label: "Watcher", value: "watcher" }
           ],
           admin: {
             position: "sidebar"
@@ -7358,7 +7364,7 @@ var init_TaskCompletions = __esm({
       access: {
         read: ({ req: { user } }) => {
           if (!user) return false;
-          if (["superadmin", "admin", "company", "account"].includes(user.role)) return true;
+          if (["superadmin", "admin", "company", "account", "watcher"].includes(user.role)) return true;
           if (user.role === "branch") {
             return {
               "user.branch": {
@@ -17893,7 +17899,7 @@ var init_reportScope = __esm({
       const requestedCompanyIds = companyParam && companyParam !== "all" ? companyParam.split(",").map((id) => id.trim()).filter((id) => id.length > 0 && id !== "all") : [];
       const user = req.user;
       if (!user) return { companyIds: [] };
-      if (user.role === "superadmin" || user.role === "admin" || user.role === "account" || user.role === "store_keeper") {
+      if (user.role === "superadmin" || user.role === "admin" || user.role === "account" || user.role === "store_keeper" || user.role === "watcher") {
         if (requestedCompanyIds.length > 0) {
           return { companyIds: requestedCompanyIds };
         }
@@ -19643,7 +19649,7 @@ var init_updateBillVerificationStatus = __esm({
     "use strict";
     updateBillVerificationStatusHandler = async (req) => {
       const { payload } = req;
-      if (!req.user || !["superadmin", "admin", "account"].includes(req.user.role)) {
+      if (!req.user || !["superadmin", "admin", "account", "watcher"].includes(req.user.role)) {
         return Response.json({ message: "Unauthorized" }, { status: 401 });
       }
       try {
@@ -19679,7 +19685,7 @@ var init_updateBillTransactionId = __esm({
     "use strict";
     updateBillTransactionIdHandler = async (req) => {
       const { payload } = req;
-      if (!req.user || !["superadmin", "admin", "account"].includes(req.user.role)) {
+      if (!req.user || !["superadmin", "admin", "account", "watcher"].includes(req.user.role)) {
         return Response.json({ message: "Unauthorized" }, { status: 401 });
       }
       try {
@@ -33628,7 +33634,8 @@ var init_WorkSettings = __esm({
       { label: "Waiter", value: "waiter" },
       { label: "Supervisor", value: "supervisor" },
       { label: "Driver", value: "driver" },
-      { label: "Store Keeper", value: "store_keeper" }
+      { label: "Store Keeper", value: "store_keeper" },
+      { label: "Watcher", value: "watcher" }
     ];
     WORK_DAYS = [
       { label: "Monday", value: "monday" },
@@ -44377,6 +44384,7 @@ var MenuSettingsGlobal;
 var init_MenuSettings = __esm({
   "src/globals/MenuSettings.ts"() {
     "use strict";
+    init_Users();
     MenuSettingsGlobal = {
       slug: "menu-settings",
       label: "Menu Settings",
@@ -44386,6 +44394,13 @@ var init_MenuSettings = __esm({
       access: {
         read: () => true,
         update: ({ req }) => req.user?.role === "superadmin"
+      },
+      hooks: {
+        afterChange: [
+          () => {
+            clearMenuSettingsCache();
+          }
+        ]
       },
       fields: [
         {
@@ -44415,7 +44430,8 @@ var init_MenuSettings = __esm({
                 { label: "Waiter", value: "waiter" },
                 { label: "Supervisor", value: "supervisor" },
                 { label: "Driver", value: "driver" },
-                { label: "Store Keeper", value: "store_keeper" }
+                { label: "Store Keeper", value: "store_keeper" },
+                { label: "Watcher", value: "watcher" }
               ]
             },
             {

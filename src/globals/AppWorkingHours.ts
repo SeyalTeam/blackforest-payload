@@ -16,6 +16,7 @@ const ALL_ROLES = [
   { label: 'Supervisor', value: 'supervisor' },
   { label: 'Driver', value: 'driver' },
   { label: 'Store Keeper', value: 'store_keeper' },
+  { label: 'Watcher', value: 'watcher' },
 ]
 
 export const AppWorkingHours: GlobalConfig = {

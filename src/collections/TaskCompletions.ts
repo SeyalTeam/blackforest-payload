@@ -10,7 +10,7 @@ export const TaskCompletions: CollectionConfig = {
   access: {
     read: ({ req: { user } }) => {
       if (!user) return false
-      if (['superadmin', 'admin', 'company', 'account'].includes(user.role)) return true
+      if (['superadmin', 'admin', 'company', 'account', 'watcher'].includes(user.role)) return true
       if (user.role === 'branch') {
         return {
           'user.branch': {

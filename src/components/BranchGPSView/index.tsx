@@ -97,6 +97,7 @@ const ROLE_EMOJIS: Record<string, string> = {
   kitchen: '🍳',
   store_keeper: '📦',
   account: '📊',
+  watcher: '👁️',
   admin: '🛡️',
 }
 
