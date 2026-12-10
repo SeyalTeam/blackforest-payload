@@ -140,9 +140,27 @@ export const MessageReceipts: CollectionConfig = {
 
       if (isAdminMessagingUser(user)) {
         return {
-          recipientAudience: {
-            equals: 'admins',
-          },
+          or: [
+            {
+              recipientAudience: {
+                equals: 'admins',
+              },
+            },
+            {
+              and: [
+                {
+                  staffUser: {
+                    equals: user.id,
+                  },
+                },
+                {
+                  recipientAudience: {
+                    equals: 'staff',
+                  },
+                },
+              ],
+            },
+          ],
         } as any
       }
 

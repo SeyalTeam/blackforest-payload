@@ -2,12 +2,28 @@ type MessagingUser = {
   id?: string | null
   role?: string | null
   employee?: unknown | null
+  allowedGlobals?: string[] | null
+  allowedCollections?: string[] | null
 }
 
 export type MessagingAudience = 'admins' | 'staff'
 export type MessagingReceiptStatus = 'sent' | 'delivered' | 'read'
 
 const ADMIN_MESSAGE_ROLES = new Set(['admin', 'superadmin'])
+const DEFAULT_DASHBOARD_CHAT_ROLES = new Set(['account', 'watcher'])
+
+export const isCoreAdminMessagingRole = (role?: string | null): boolean => {
+  return Boolean(role && ADMIN_MESSAGE_ROLES.has(role))
+}
+
+export const hasDashboardChatAccess = (user: MessagingUser | null | undefined): boolean => {
+  if (!user?.role) return false
+  if (ADMIN_MESSAGE_ROLES.has(user.role)) return true
+  if (Array.isArray(user.allowedGlobals)) {
+    return user.allowedGlobals.includes('messages-chat')
+  }
+  return DEFAULT_DASHBOARD_CHAT_ROLES.has(user.role)
+}
 
 export const normalizeRelationshipID = (value: unknown): string | null => {
   if (typeof value === 'string' && value.trim().length > 0) {
@@ -23,7 +39,7 @@ export const normalizeRelationshipID = (value: unknown): string | null => {
 }
 
 export const isAdminMessagingUser = (user: MessagingUser | null | undefined): boolean => {
-  return Boolean(user?.role && ADMIN_MESSAGE_ROLES.has(user.role))
+  return hasDashboardChatAccess(user)
 }
 
 export const isStaffMessagingUser = (user: MessagingUser | null | undefined): boolean => {

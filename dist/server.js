@@ -18,13 +18,91 @@ var init_logBuffer = __esm({
   }
 });
 
+// src/utilities/callSessionStore.ts
+var GLOBAL_CALL_SESSIONS_KEY, getHttpCallSessions, syncWsSignalToHttpCallStore;
+var init_callSessionStore = __esm({
+  "src/utilities/callSessionStore.ts"() {
+    "use strict";
+    GLOBAL_CALL_SESSIONS_KEY = "__blackforestHttpCallSessions";
+    getHttpCallSessions = () => {
+      const g = globalThis;
+      if (!(g[GLOBAL_CALL_SESSIONS_KEY] instanceof Map)) {
+        g[GLOBAL_CALL_SESSIONS_KEY] = /* @__PURE__ */ new Map();
+      }
+      return g[GLOBAL_CALL_SESSIONS_KEY];
+    };
+    syncWsSignalToHttpCallStore = (signal) => {
+      const callId = typeof signal.callId === "string" ? signal.callId.trim() : "";
+      const signalType = typeof signal.signalType === "string" ? signal.signalType.trim() : "";
+      if (!callId || !signalType) return;
+      const sessions = getHttpCallSessions();
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      let session = sessions.get(callId);
+      if (signalType === "offer" && !session) {
+        session = {
+          callId,
+          threadId: "",
+          callerId: String(signal.senderId || ""),
+          callerName: signal.senderName,
+          callerRole: String(signal.senderRole || "staff"),
+          calleeId: String(signal.targetUserId || "admin"),
+          callType: "audio",
+          status: "ringing",
+          offer: signal.sdp || null,
+          callerIce: [],
+          calleeIce: [],
+          createdAt: now,
+          updatedAt: now
+        };
+        sessions.set(callId, session);
+        return;
+      }
+      if (!session) return;
+      if (signalType === "ringing") {
+        if (session.status !== "accepted") {
+          session.status = "ringing";
+        }
+        session.updatedAt = now;
+      } else if (signalType === "answer") {
+        session.status = "accepted";
+        if (signal.sdp) session.answer = signal.sdp;
+        session.updatedAt = now;
+      } else if (signalType === "ice_candidate" && signal.candidate) {
+        if (String(signal.senderId || "") === session.callerId) {
+          session.callerIce.push(signal.candidate);
+        } else {
+          session.calleeIce.push(signal.candidate);
+        }
+        session.updatedAt = now;
+      } else if (signalType === "reject" || signalType === "declined") {
+        session.status = "rejected";
+        session.reason = signal.reason;
+        session.updatedAt = now;
+      } else if (signalType === "busy") {
+        session.status = "busy";
+        session.reason = signal.reason || "User is busy on another call.";
+        session.updatedAt = now;
+      } else if (signalType === "user_offline") {
+        session.status = "offline";
+        session.reason = signal.reason || "User mobile app is offline.";
+        session.updatedAt = now;
+      } else if (signalType === "call_ended" || signalType === "end") {
+        session.status = "ended";
+        session.reason = signal.reason;
+        session.updatedAt = now;
+      }
+    };
+  }
+});
+
 // src/realtime/wsGateway.ts
 import { randomUUID } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
-var parsePositiveInteger, WS_ENDPOINT_PATH, KOT_TOPIC, HEARTBEAT_PING_MS, HEARTBEAT_TIMEOUT_MS, REPLAY_RETENTION_MS, MAX_CONNECTIONS_PER_USER, MAX_TOTAL_CONNECTIONS, MAX_PAYLOAD_BYTES, INCLUDE_ITEM_SNAPSHOT, BRANCH_SCOPED_ROLES, realtimeState, WORKER_ID, BUS_COLLECTION, ACTIVE_CONNS_COLLECTION, getMongoDb, publishToBus, busChangeStream, isClusterInitialized, deliverBusCallSignal, deliverBusChatEvent, deliverBusBillingEvent, deliverBusSessionTermination, deliverBusChefCategoryEvent, startBusListener, initCrossWorkerCluster, parseRelationshipID, parseRelationshipIDs, parseJSONMessage, normalizeBearerToken, decodeJWTExpiryMs, readHeaderValue, toHeaderObject, nowISO, closeSocket, encodeJSON, ensurePayloadSize, sendServerMessage, sendSystemMessage, removeConnection, pruneEventBuffers, matchesSubscription, canAccessBranch, canAccessKitchen, scheduleTokenExpiry, startHeartbeatLoop, resolveAllowedBranchIDs, resolveAllowedKitchenIDs, authenticateRequest, validateKitchenSubscription, sendSubscriptionNack, sendUnsubscribeNack, handleReplay, handleSubscribe, handleUnsubscribe, registerConnection, enforceConnectionLimits, isMongoId, recordCallEventToDb, getTodayDateStringIST, checkActivitiesPunchedIn, isUserPunchedIn, activeLiveCalls, terminateActiveCallsForUser, handleCallSignal, bootSocket, rejectUpgrade, isRealtimePath, createRealtimeGateway, publishBillingRealtimeEvent, publishChatRealtimeEvent, terminateUserSession, publishChefCategoryUpdate, getRealtimeEndpointPath;
+var parsePositiveInteger, WS_ENDPOINT_PATH, KOT_TOPIC, HEARTBEAT_PING_MS, HEARTBEAT_TIMEOUT_MS, REPLAY_RETENTION_MS, MAX_CONNECTIONS_PER_USER, MAX_TOTAL_CONNECTIONS, MAX_PAYLOAD_BYTES, INCLUDE_ITEM_SNAPSHOT, BRANCH_SCOPED_ROLES, GLOBAL_REALTIME_STATE_KEY, globalObj, realtimeState, WORKER_ID, BUS_COLLECTION, ACTIVE_CONNS_COLLECTION, getMongoDb, publishToBus, busChangeStream, isClusterInitialized, deliverBusCallSignal, deliverBusChatEvent, deliverBusBillingEvent, deliverBusSessionTermination, deliverBusChefCategoryEvent, startBusListener, initCrossWorkerCluster, parseRelationshipID, parseRelationshipIDs, parseJSONMessage, normalizeBearerToken, decodeJWTExpiryMs, readHeaderValue, toHeaderObject, nowISO, closeSocket, encodeJSON, ensurePayloadSize, sendServerMessage, sendSystemMessage, removeConnection, pruneEventBuffers, matchesSubscription, canAccessBranch, canAccessKitchen, scheduleTokenExpiry, startHeartbeatLoop, resolveAllowedBranchIDs, resolveAllowedKitchenIDs, authenticateRequest, validateKitchenSubscription, sendSubscriptionNack, sendUnsubscribeNack, handleReplay, handleSubscribe, handleUnsubscribe, registerConnection, enforceConnectionLimits, isMongoId, recordCallEventToDb, getTodayDateStringIST, checkActivitiesPunchedIn, isUserPunchedIn, activeLiveCalls, terminateActiveCallsForUser, handleCallSignal, bootSocket, rejectUpgrade, isRealtimePath, createRealtimeGateway, publishBillingRealtimeEvent, publishChatRealtimeEvent, terminateUserSession, publishChefCategoryUpdate, publishCallSignalFromHttp, getRealtimeEndpointPath;
 var init_wsGateway = __esm({
   "src/realtime/wsGateway.ts"() {
     "use strict";
+    init_callSessionStore();
     parsePositiveInteger = (value, fallback) => {
       const parsed = Number.parseInt(value || "", 10);
       return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -48,25 +126,30 @@ var init_wsGateway = __esm({
       "driver",
       "chef"
     ]);
-    realtimeState = {
-      wss: new WebSocketServer({ noServer: true }),
-      payload: null,
-      connections: /* @__PURE__ */ new Map(),
-      connectionsByUserID: /* @__PURE__ */ new Map(),
-      events: [],
-      evictedEventIDs: /* @__PURE__ */ new Map(),
-      heartbeatTimer: null
-    };
+    GLOBAL_REALTIME_STATE_KEY = "__blackforestRealtimeState";
+    globalObj = globalThis;
+    if (!globalObj[GLOBAL_REALTIME_STATE_KEY]) {
+      globalObj[GLOBAL_REALTIME_STATE_KEY] = {
+        wss: new WebSocketServer({ noServer: true }),
+        payload: null,
+        connections: /* @__PURE__ */ new Map(),
+        connectionsByUserID: /* @__PURE__ */ new Map(),
+        events: [],
+        evictedEventIDs: /* @__PURE__ */ new Map(),
+        heartbeatTimer: null
+      };
+    }
+    realtimeState = globalObj[GLOBAL_REALTIME_STATE_KEY];
     WORKER_ID = randomUUID();
     BUS_COLLECTION = "realtime_bus";
     ACTIVE_CONNS_COLLECTION = "active_connections";
-    getMongoDb = () => {
-      const payload = realtimeState.payload;
+    getMongoDb = (payloadOverride) => {
+      const payload = payloadOverride || realtimeState.payload;
       if (!payload) return null;
       return payload.db?.connection?.db || payload.db?.dbs?.[payload.db?.defaultDB]?.connection?.db || payload.db?.collections?.["users"]?.collection?.conn?.db || null;
     };
-    publishToBus = (msg) => {
-      const db = getMongoDb();
+    publishToBus = (msg, payloadOverride) => {
+      const db = getMongoDb(payloadOverride);
       if (!db) return;
       db.collection(BUS_COLLECTION).insertOne({
         ...msg,
@@ -79,6 +162,17 @@ var init_wsGateway = __esm({
     busChangeStream = null;
     isClusterInitialized = false;
     deliverBusCallSignal = (payload, targetUserId) => {
+      syncWsSignalToHttpCallStore({
+        callId: typeof payload.callId === "string" ? payload.callId : void 0,
+        signalType: typeof payload.signalType === "string" ? payload.signalType : void 0,
+        senderId: typeof payload.senderId === "string" ? payload.senderId : void 0,
+        senderName: typeof payload.senderName === "string" ? payload.senderName : void 0,
+        senderRole: typeof payload.senderRole === "string" ? payload.senderRole : void 0,
+        targetUserId: typeof payload.targetUserId === "string" ? payload.targetUserId : void 0,
+        sdp: payload.sdp,
+        candidate: payload.candidate,
+        reason: typeof payload.reason === "string" ? payload.reason : void 0
+      });
       if (!targetUserId) return;
       const targetConnIDs = realtimeState.connectionsByUserID.get(targetUserId);
       if (!targetConnIDs || targetConnIDs.size === 0) return;
@@ -1029,7 +1123,8 @@ var init_wsGateway = __esm({
       }
       if (signalType === "offer") {
         const callerRole = (connection.role || "").toLowerCase();
-        if (callerRole !== "admin") {
+        const isDashboardRole = ["admin", "superadmin", "watcher", "account"].includes(callerRole);
+        if (!isDashboardRole) {
           const callerPunchedIn = await isUserPunchedIn(connection.userID);
           if (!callerPunchedIn) {
             sendServerMessage(connection, {
@@ -1136,6 +1231,17 @@ var init_wsGateway = __esm({
           }
         }
       }
+      syncWsSignalToHttpCallStore({
+        callId,
+        signalType,
+        senderId: connection.userID,
+        senderName,
+        senderRole: connection.role,
+        targetUserId,
+        sdp: value.sdp,
+        candidate: value.candidate,
+        reason: typeof value.reason === "string" ? value.reason : void 0
+      });
       if (signalType === "offer") {
         activeLiveCalls.set(callId, { callerId: connection.userID, calleeId: targetUserId });
       } else if (signalType === "call_ended" || signalType === "declined" || signalType === "busy" || signalType === "user_offline") {
@@ -1500,6 +1606,56 @@ var init_wsGateway = __esm({
         });
       }
     });
+    publishCallSignalFromHttp = async (params) => {
+      const { payload: payloadArg, callId, signalType, senderId, senderName, senderRole, targetUserId } = params;
+      const eventPayload = {
+        eventType: "call_signal",
+        callId,
+        signalType,
+        senderId,
+        senderName,
+        senderRole,
+        targetUserId,
+        timestamp: nowISO()
+      };
+      if (params.sdp !== void 0) eventPayload.sdp = params.sdp;
+      if (params.candidate !== void 0) eventPayload.candidate = params.candidate;
+      if (params.reason !== void 0) eventPayload.reason = params.reason;
+      let deliveredLocally = false;
+      const targetConnIDs = realtimeState.connectionsByUserID.get(targetUserId);
+      if (targetConnIDs && targetConnIDs.size > 0) {
+        for (const connID of targetConnIDs) {
+          const targetConn = realtimeState.connections.get(connID);
+          if (targetConn && targetConn.socket.readyState === WebSocket.OPEN) {
+            sendServerMessage(targetConn, eventPayload);
+            deliveredLocally = true;
+          }
+        }
+      }
+      publishToBus(
+        {
+          channel: "call_signal",
+          targetUserId,
+          payload: eventPayload
+        },
+        payloadArg
+      );
+      let isOnline = deliveredLocally;
+      if (!deliveredLocally) {
+        const db = getMongoDb(payloadArg);
+        if (db) {
+          try {
+            const count = await db.collection(ACTIVE_CONNS_COLLECTION).countDocuments({
+              userId: targetUserId
+            });
+            isOnline = count > 0;
+          } catch {
+            isOnline = true;
+          }
+        }
+      }
+      return { deliveredLocally, isOnline };
+    };
     getRealtimeEndpointPath = () => WS_ENDPOINT_PATH;
   }
 });
@@ -13152,11 +13308,23 @@ var init_Billings = __esm({
 });
 
 // src/utilities/messaging.ts
-var ADMIN_MESSAGE_ROLES, normalizeRelationshipID, isAdminMessagingUser, isStaffMessagingUser, canAccessMessaging, getMessagingAudienceForUser, getReceiptStatusRank, isReceiptStatusForward;
+var ADMIN_MESSAGE_ROLES, DEFAULT_DASHBOARD_CHAT_ROLES, isCoreAdminMessagingRole, hasDashboardChatAccess, normalizeRelationshipID, isAdminMessagingUser, isStaffMessagingUser, canAccessMessaging, getReceiptStatusRank, isReceiptStatusForward;
 var init_messaging = __esm({
   "src/utilities/messaging.ts"() {
     "use strict";
     ADMIN_MESSAGE_ROLES = /* @__PURE__ */ new Set(["admin", "superadmin"]);
+    DEFAULT_DASHBOARD_CHAT_ROLES = /* @__PURE__ */ new Set(["account", "watcher"]);
+    isCoreAdminMessagingRole = (role) => {
+      return Boolean(role && ADMIN_MESSAGE_ROLES.has(role));
+    };
+    hasDashboardChatAccess = (user) => {
+      if (!user?.role) return false;
+      if (ADMIN_MESSAGE_ROLES.has(user.role)) return true;
+      if (Array.isArray(user.allowedGlobals)) {
+        return user.allowedGlobals.includes("messages-chat");
+      }
+      return DEFAULT_DASHBOARD_CHAT_ROLES.has(user.role);
+    };
     normalizeRelationshipID = (value) => {
       if (typeof value === "string" && value.trim().length > 0) {
         return value;
@@ -13168,18 +13336,13 @@ var init_messaging = __esm({
       return null;
     };
     isAdminMessagingUser = (user) => {
-      return Boolean(user?.role && ADMIN_MESSAGE_ROLES.has(user.role));
+      return hasDashboardChatAccess(user);
     };
     isStaffMessagingUser = (user) => {
       return Boolean(user?.id && !isAdminMessagingUser(user) && normalizeRelationshipID(user.employee));
     };
     canAccessMessaging = (user) => {
       return isAdminMessagingUser(user) || isStaffMessagingUser(user);
-    };
-    getMessagingAudienceForUser = (user) => {
-      if (isAdminMessagingUser(user)) return "admins";
-      if (isStaffMessagingUser(user)) return "staff";
-      return null;
     };
     getReceiptStatusRank = (status) => {
       switch (status) {
@@ -13449,13 +13612,14 @@ var init_Messages = __esm({
         depth: 0,
         overrideAccess: true
       });
+      const isDashboardAdminSend = isAdminMessagingUser(user) && (isCoreAdminMessagingRole(user?.role) || user.id !== staffUserID || data?.recipientAudience === "staff");
       data.thread = threadID;
       data.staffUser = staffUserID;
       data.employee = employeeID;
       data.seq = latestMessage.docs.length > 0 ? Number(latestMessage.docs[0]?.seq || 0) + 1 : 1;
       data.senderUser = user.id;
       data.senderRole = user.role;
-      data.recipientAudience = getMessagingAudienceForUser(user) === "admins" ? "staff" : "admins";
+      data.recipientAudience = isDashboardAdminSend ? "staff" : "admins";
       data.messageType = messageType;
       data.attachment = attachmentID || null;
       data.text = trimmedText;
@@ -13744,9 +13908,27 @@ var init_MessageReceipts = __esm({
           if (!canAccessMessaging(user)) return false;
           if (isAdminMessagingUser(user)) {
             return {
-              recipientAudience: {
-                equals: "admins"
-              }
+              or: [
+                {
+                  recipientAudience: {
+                    equals: "admins"
+                  }
+                },
+                {
+                  and: [
+                    {
+                      staffUser: {
+                        equals: user.id
+                      }
+                    },
+                    {
+                      recipientAudience: {
+                        equals: "staff"
+                      }
+                    }
+                  ]
+                }
+              ]
             };
           }
           return {
@@ -44513,7 +44695,6 @@ var init_MenuSettings = __esm({
                 { label: "Closing Entry Report", value: "closing-entry-report" },
                 { label: "Customer Offer Settings", value: "customer-offer-settings" },
                 { label: "Database Sync Settings", value: "database-sync-settings" },
-                { label: "Dealer Report", value: "dealer-report" },
                 { label: "Expense Report", value: "expense-report" },
                 { label: "GST Report", value: "gst-report" },
                 { label: "Instock Entry Report", value: "instock-entry-report" },
@@ -44524,6 +44705,7 @@ var init_MenuSettings = __esm({
                 { label: "Menu Settings", value: "menu-settings" },
                 { label: "Message Chat", value: "messages-chat" },
                 { label: "Network Status", value: "network-status" },
+                { label: "Other Products", value: "dealer-report" },
                 { label: "Other Products Inventory", value: "other-products-inventory-report" },
                 { label: "Overall (Dashboard)", value: "general-dashboard" },
                 { label: "Payment Settings", value: "payment-settings" },
@@ -44714,11 +44896,13 @@ var init_cashfreeVerifyOrder = __esm({
 });
 
 // src/endpoints/callSignal.ts
-var activeCallSessions, callSignalHandler;
+var callSignalHandler;
 var init_callSignal = __esm({
   "src/endpoints/callSignal.ts"() {
     "use strict";
-    activeCallSessions = /* @__PURE__ */ new Map();
+    init_messaging();
+    init_callSessionStore();
+    init_wsGateway();
     callSignalHandler = async (req) => {
       if (!req.user) {
         return Response.json({ error: "Unauthorized" }, { status: 401 });
@@ -44732,7 +44916,9 @@ var init_callSignal = __esm({
         const now = (/* @__PURE__ */ new Date()).toISOString();
         const userId = String(req.user.id);
         const userRole = (req.user.role || "").toLowerCase();
-        const isAdmin = userRole === "admin" || userRole === "superadmin";
+        const userName = typeof req.user.name === "string" && req.user.name.trim().length > 0 ? req.user.name.trim() : typeof req.user.email === "string" ? req.user.email : "Admin";
+        const isAdmin = isAdminMessagingUser(req.user);
+        const activeCallSessions = getHttpCallSessions();
         if (action === "initiate") {
           if (!threadId || !calleeId) {
             return Response.json({ error: "threadId and calleeId are required" }, { status: 400 });
@@ -44740,6 +44926,7 @@ var init_callSignal = __esm({
           for (const [id, s] of activeCallSessions.entries()) {
             if (s.threadId === threadId && s.status === "ringing") {
               s.status = "ended";
+              s.updatedAt = now;
               activeCallSessions.set(id, s);
             }
           }
@@ -44748,6 +44935,7 @@ var init_callSignal = __esm({
             callId: newCallId,
             threadId,
             callerId: userId,
+            callerName: userName,
             callerRole: userRole,
             calleeId: String(calleeId),
             callType: callType === "video" ? "video" : "audio",
@@ -44759,9 +44947,26 @@ var init_callSignal = __esm({
             updatedAt: now
           };
           activeCallSessions.set(newCallId, newSession);
+          const wsDelivery = await publishCallSignalFromHttp({
+            payload: req.payload,
+            callId: newCallId,
+            signalType: "offer",
+            senderId: userId,
+            senderName: userName,
+            senderRole: userRole || "admin",
+            targetUserId: String(calleeId),
+            sdp: offer || null
+          });
+          if (!wsDelivery.isOnline) {
+            newSession.status = "offline";
+            newSession.reason = "Staff mobile app is offline or not connected.";
+            newSession.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+            activeCallSessions.set(newCallId, newSession);
+          }
           return Response.json({
             success: true,
             callId: newCallId,
+            online: wsDelivery.isOnline,
             session: newSession
           });
         }
@@ -44792,23 +44997,58 @@ var init_callSignal = __esm({
           return Response.json({ error: "Call session not found or expired" }, { status: 404 });
         }
         const session = activeCallSessions.get(callId);
+        const otherUserId = session.callerId === userId ? session.calleeId : session.callerId;
         if (action === "accept") {
           session.status = "accepted";
           if (answer) session.answer = answer;
           session.updatedAt = now;
           activeCallSessions.set(callId, session);
+          if (otherUserId && otherUserId !== "admin") {
+            await publishCallSignalFromHttp({
+              payload: req.payload,
+              callId,
+              signalType: "answer",
+              senderId: userId,
+              senderName: userName,
+              senderRole: userRole || "admin",
+              targetUserId: otherUserId,
+              sdp: answer
+            });
+          }
           return Response.json({ success: true, session });
         }
         if (action === "reject") {
           session.status = "rejected";
           session.updatedAt = now;
           activeCallSessions.set(callId, session);
+          if (otherUserId && otherUserId !== "admin") {
+            await publishCallSignalFromHttp({
+              payload: req.payload,
+              callId,
+              signalType: "reject",
+              senderId: userId,
+              senderName: userName,
+              senderRole: userRole || "admin",
+              targetUserId: otherUserId
+            });
+          }
           return Response.json({ success: true, session });
         }
         if (action === "end") {
           session.status = "ended";
           session.updatedAt = now;
           activeCallSessions.set(callId, session);
+          if (otherUserId && otherUserId !== "admin") {
+            await publishCallSignalFromHttp({
+              payload: req.payload,
+              callId,
+              signalType: "call_ended",
+              senderId: userId,
+              senderName: userName,
+              senderRole: userRole || "admin",
+              targetUserId: otherUserId
+            });
+          }
           setTimeout(() => {
             activeCallSessions.delete(callId);
           }, 1e4);
@@ -44822,6 +45062,18 @@ var init_callSignal = __esm({
           }
           session.updatedAt = now;
           activeCallSessions.set(callId, session);
+          if (otherUserId && otherUserId !== "admin") {
+            await publishCallSignalFromHttp({
+              payload: req.payload,
+              callId,
+              signalType: "ice_candidate",
+              senderId: userId,
+              senderName: userName,
+              senderRole: userRole || "admin",
+              targetUserId: otherUserId,
+              candidate: iceCandidate
+            });
+          }
           return Response.json({ success: true, session });
         }
         if (action === "sdp") {
@@ -44829,6 +45081,18 @@ var init_callSignal = __esm({
           if (answer) session.answer = answer;
           session.updatedAt = now;
           activeCallSessions.set(callId, session);
+          if (otherUserId && otherUserId !== "admin") {
+            await publishCallSignalFromHttp({
+              payload: req.payload,
+              callId,
+              signalType: answer ? "answer" : "offer",
+              senderId: userId,
+              senderName: userName,
+              senderRole: userRole || "admin",
+              targetUserId: otherUserId,
+              sdp: answer || offer
+            });
+          }
           return Response.json({ success: true, session });
         }
         return Response.json({ error: "Invalid action parameter" }, { status: 400 });

@@ -2,8 +2,8 @@ import type { CollectionConfig } from 'payload'
 
 import {
   canAccessMessaging,
-  getMessagingAudienceForUser,
   isAdminMessagingUser,
+  isCoreAdminMessagingRole,
   normalizeRelationshipID,
 } from '../utilities/messaging'
 import { publishChatRealtimeEvent } from '../realtime/wsGateway'
@@ -133,13 +133,19 @@ const prepareMessageForCreate = async ({ data, req }: any) => {
     overrideAccess: true,
   })
 
+  const isDashboardAdminSend =
+    isAdminMessagingUser(user) &&
+    (isCoreAdminMessagingRole(user?.role) ||
+      user.id !== staffUserID ||
+      data?.recipientAudience === 'staff')
+
   data.thread = threadID
   data.staffUser = staffUserID
   data.employee = employeeID
   data.seq = latestMessage.docs.length > 0 ? Number(latestMessage.docs[0]?.seq || 0) + 1 : 1
   data.senderUser = user.id
   data.senderRole = user.role
-  data.recipientAudience = getMessagingAudienceForUser(user) === 'admins' ? 'staff' : 'admins'
+  data.recipientAudience = isDashboardAdminSend ? 'staff' : 'admins'
   data.messageType = messageType
   data.attachment = attachmentID || null
   data.text = trimmedText

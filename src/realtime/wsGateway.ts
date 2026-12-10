@@ -3,6 +3,7 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { Payload } from 'payload'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
+import { syncWsSignalToHttpCallStore } from '../utilities/callSessionStore'
 
 const parsePositiveInteger = (value: string | undefined, fallback: number): number => {
   const parsed = Number.parseInt(value || '', 10)
@@ -159,15 +160,20 @@ type RealtimeGateway = {
   handleUpgrade: (request: IncomingMessage, socket: Duplex, head: Buffer) => Promise<boolean>
 }
 
-const realtimeState: RealtimeState = {
-  wss: new WebSocketServer({ noServer: true }),
-  payload: null,
-  connections: new Map(),
-  connectionsByUserID: new Map(),
-  events: [],
-  evictedEventIDs: new Map(),
-  heartbeatTimer: null,
+const GLOBAL_REALTIME_STATE_KEY = '__blackforestRealtimeState'
+const globalObj = globalThis as Record<string, any>
+if (!globalObj[GLOBAL_REALTIME_STATE_KEY]) {
+  globalObj[GLOBAL_REALTIME_STATE_KEY] = {
+    wss: new WebSocketServer({ noServer: true }),
+    payload: null,
+    connections: new Map(),
+    connectionsByUserID: new Map(),
+    events: [],
+    evictedEventIDs: new Map(),
+    heartbeatTimer: null,
+  } satisfies RealtimeState
 }
+const realtimeState: RealtimeState = globalObj[GLOBAL_REALTIME_STATE_KEY]
 
 const WORKER_ID = randomUUID()
 const BUS_COLLECTION = 'realtime_bus'
@@ -184,8 +190,8 @@ type RealtimeBusMessage = {
   targetUserId?: string | null
 }
 
-const getMongoDb = (): any => {
-  const payload = realtimeState.payload
+const getMongoDb = (payloadOverride?: Payload | null): any => {
+  const payload = payloadOverride || realtimeState.payload
   if (!payload) return null
   return (
     (payload.db as any)?.connection?.db ||
@@ -195,8 +201,11 @@ const getMongoDb = (): any => {
   )
 }
 
-const publishToBus = (msg: Omit<RealtimeBusMessage, 'fromWorkerId' | 'createdAt'>): void => {
-  const db = getMongoDb()
+const publishToBus = (
+  msg: Omit<RealtimeBusMessage, 'fromWorkerId' | 'createdAt'>,
+  payloadOverride?: Payload | null,
+): void => {
+  const db = getMongoDb(payloadOverride)
   if (!db) return
   db.collection(BUS_COLLECTION)
     .insertOne({
@@ -213,6 +222,18 @@ let busChangeStream: any = null
 let isClusterInitialized = false
 
 const deliverBusCallSignal = (payload: Record<string, unknown>, targetUserId?: string | null): void => {
+  syncWsSignalToHttpCallStore({
+    callId: typeof payload.callId === 'string' ? payload.callId : undefined,
+    signalType: typeof payload.signalType === 'string' ? payload.signalType : undefined,
+    senderId: typeof payload.senderId === 'string' ? payload.senderId : undefined,
+    senderName: typeof payload.senderName === 'string' ? payload.senderName : undefined,
+    senderRole: typeof payload.senderRole === 'string' ? payload.senderRole : undefined,
+    targetUserId: typeof payload.targetUserId === 'string' ? payload.targetUserId : undefined,
+    sdp: payload.sdp,
+    candidate: payload.candidate,
+    reason: typeof payload.reason === 'string' ? payload.reason : undefined,
+  })
+
   if (!targetUserId) return
   const targetConnIDs = realtimeState.connectionsByUserID.get(targetUserId)
   if (!targetConnIDs || targetConnIDs.size === 0) return
@@ -1397,7 +1418,8 @@ const handleCallSignal = async (connection: ConnectionState, value: Record<strin
   // 1. STRICT PUNCH-IN CHECK FOR CALLER: Non-admin users MUST be punched in to place calls
   if (signalType === 'offer') {
     const callerRole = (connection.role || '').toLowerCase()
-    if (callerRole !== 'admin') {
+    const isDashboardRole = ['admin', 'superadmin', 'watcher', 'account'].includes(callerRole)
+    if (!isDashboardRole) {
       const callerPunchedIn = await isUserPunchedIn(connection.userID)
       if (!callerPunchedIn) {
         sendServerMessage(connection, {
@@ -1517,6 +1539,19 @@ const handleCallSignal = async (connection: ConnectionState, value: Record<strin
       }
     }
   }
+
+  // Sync call signal to shared HTTP call store so Dashboard MessageChat polling receives it
+  syncWsSignalToHttpCallStore({
+    callId,
+    signalType,
+    senderId: connection.userID,
+    senderName,
+    senderRole: connection.role,
+    targetUserId,
+    sdp: value.sdp,
+    candidate: value.candidate,
+    reason: typeof value.reason === 'string' ? value.reason : undefined,
+  })
 
   // Track active calls in memory
   if (signalType === 'offer') {
@@ -1987,5 +2022,74 @@ process.on('beforeExit', () => {
     db.collection(ACTIVE_CONNS_COLLECTION).deleteMany({ workerId: WORKER_ID }).catch(() => {})
   }
 })
+
+export const publishCallSignalFromHttp = async (params: {
+  payload?: Payload | null
+  callId: string
+  signalType: 'offer' | 'answer' | 'ice_candidate' | 'reject' | 'call_ended'
+  senderId: string
+  senderName: string
+  senderRole: string
+  targetUserId: string
+  sdp?: unknown
+  candidate?: unknown
+  reason?: string
+}): Promise<{ deliveredLocally: boolean; isOnline: boolean }> => {
+  const { payload: payloadArg, callId, signalType, senderId, senderName, senderRole, targetUserId } =
+    params
+
+  const eventPayload: Record<string, unknown> = {
+    eventType: 'call_signal',
+    callId,
+    signalType,
+    senderId,
+    senderName,
+    senderRole,
+    targetUserId,
+    timestamp: nowISO(),
+  }
+  if (params.sdp !== undefined) eventPayload.sdp = params.sdp
+  if (params.candidate !== undefined) eventPayload.candidate = params.candidate
+  if (params.reason !== undefined) eventPayload.reason = params.reason
+
+  let deliveredLocally = false
+  const targetConnIDs = realtimeState.connectionsByUserID.get(targetUserId)
+  if (targetConnIDs && targetConnIDs.size > 0) {
+    for (const connID of targetConnIDs) {
+      const targetConn = realtimeState.connections.get(connID)
+      if (targetConn && targetConn.socket.readyState === WebSocket.OPEN) {
+        sendServerMessage(targetConn, eventPayload)
+        deliveredLocally = true
+      }
+    }
+  }
+
+  publishToBus(
+    {
+      channel: 'call_signal',
+      targetUserId,
+      payload: eventPayload,
+    },
+    payloadArg,
+  )
+
+  let isOnline = deliveredLocally
+  if (!deliveredLocally) {
+    const db = getMongoDb(payloadArg)
+    if (db) {
+      try {
+        const count = await db.collection(ACTIVE_CONNS_COLLECTION).countDocuments({
+          userId: targetUserId,
+        })
+        isOnline = count > 0
+      } catch {
+        // Assume reachable via bus if presence collection lookup fails
+        isOnline = true
+      }
+    }
+  }
+
+  return { deliveredLocally, isOnline }
+}
 
 export const getRealtimeEndpointPath = (): string => WS_ENDPOINT_PATH

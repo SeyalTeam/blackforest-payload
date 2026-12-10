@@ -135,6 +135,7 @@
           width: 48px;
           height: 48px;
           border-radius: 50%;
+          overflow: hidden;
           background: linear-gradient(135deg, #00a884, #056162);
           color: #ffffff;
           display: flex;
@@ -144,6 +145,13 @@
           font-size: 1.1rem;
           flex-shrink: 0;
           box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+
+          .avatar-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+          }
         }
 
         .thread-info {
@@ -154,7 +162,16 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 6px;
             margin-bottom: 4px;
+
+            .thread-name-group {
+              display: flex;
+              align-items: baseline;
+              gap: 6px;
+              min-width: 0;
+              flex: 1;
+            }
 
             .participant-name {
               font-weight: 600;
@@ -163,6 +180,14 @@
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
+            }
+
+            .role-inline-text {
+              font-size: 0.75rem;
+              color: #8696a0;
+              font-weight: 400;
+              white-space: nowrap;
+              flex-shrink: 0;
             }
 
             .message-time {
@@ -395,6 +420,7 @@
           width: 42px;
           height: 42px;
           border-radius: 50%;
+          overflow: hidden;
           background: linear-gradient(135deg, #00a884, #056162);
           color: #fff;
           display: flex;
@@ -402,6 +428,14 @@
           justify-content: center;
           font-weight: 700;
           font-size: 1rem;
+          flex-shrink: 0;
+
+          .avatar-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+          }
         }
 
         .user-details {
@@ -410,8 +444,14 @@
             font-size: 1rem;
             color: #e9edef;
             display: flex;
-            align-items: center;
+            align-items: baseline;
             gap: 8px;
+
+            .role-inline-text {
+              font-size: 0.75rem;
+              color: #8696a0;
+              font-weight: 400;
+            }
           }
 
           .user-subtext {
@@ -496,15 +536,21 @@
 
           .sender-header {
             display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
+            align-items: baseline;
+            justify-content: flex-start;
+            gap: 6px;
             margin-bottom: 4px;
 
             .sender-name {
               font-size: 0.75rem;
               font-weight: 700;
               color: #53bdeb;
+            }
+
+            .role-inline-text {
+              font-size: 0.72rem;
+              font-weight: 400;
+              color: #8696a0;
             }
 
             .role-badge {
@@ -857,6 +903,7 @@
           width: 80px;
           height: 80px;
           border-radius: 50%;
+          overflow: hidden;
           background: linear-gradient(135deg, #00a884, #056162);
           color: #fff;
           font-size: 1.8rem;
@@ -865,6 +912,13 @@
           align-items: center;
           justify-content: center;
           box-shadow: 0 4px 16px rgba(0, 168, 132, 0.3);
+
+          .avatar-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+          }
         }
 
         p {

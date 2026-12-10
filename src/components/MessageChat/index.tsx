@@ -39,11 +39,24 @@ type StaffUser = {
   lastLoginBranch?: BranchRef | string
 }
 
+type MediaRef = {
+  id?: string
+  url?: string
+  filename?: string
+  prefix?: string
+  sizes?: {
+    thumbnail?: {
+      url?: string
+    }
+  }
+}
+
 type Employee = {
   id: string
   name?: string
   code?: string
   designation?: string
+  photo?: MediaRef | string
   branch?: {
     id: string
     name?: string
@@ -99,6 +112,8 @@ export default function MessageChat() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
 
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({})
+  const [employeePhotoMap, setEmployeePhotoMap] = useState<Record<string, string>>({})
+  const [failedAvatarUrls, setFailedAvatarUrls] = useState<Record<string, boolean>>({})
   const [loadingThreads, setLoadingThreads] = useState(true)
   const [loadingMessages, setLoadingMessages] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -114,6 +129,8 @@ export default function MessageChat() {
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null)
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null)
   const localStreamRef = useRef<MediaStream | null>(null)
+  const remoteStreamRef = useRef<MediaStream | null>(null)
+  const addedRemoteIceCountRef = useRef<number>(0)
 
   const [activeCall, setActiveCall] = useState<{
     callId: string
@@ -148,11 +165,28 @@ export default function MessageChat() {
       peerConnectionRef.current = null
     }
 
+    remoteStreamRef.current = null
+    addedRemoteIceCountRef.current = 0
     setActiveCall(null)
     setIsMuted(false)
     setIsVideoOff(false)
     setCallTimer(0)
   }, [activeCall?.callId])
+
+  useEffect(() => {
+    if (!activeCall) return
+    if (remoteStreamRef.current) {
+      if (remoteVideoRef.current && activeCall.callType === 'video') {
+        remoteVideoRef.current.srcObject = remoteStreamRef.current
+      }
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.srcObject = remoteStreamRef.current
+      }
+    }
+    if (localStreamRef.current && localVideoRef.current && activeCall.callType === 'video') {
+      localVideoRef.current.srcObject = localStreamRef.current
+    }
+  }, [activeCall])
 
   // Scroll messages viewport to bottom
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
@@ -173,6 +207,35 @@ export default function MessageChat() {
     if (!empRef) return null
     if (typeof empRef === 'object') return empRef
     return null
+  }
+
+  const extractMediaUrl = (media: unknown): string | null => {
+    if (!media || typeof media !== 'object') return null
+    const m = media as MediaRef
+    if (typeof m.sizes?.thumbnail?.url === 'string' && m.sizes.thumbnail.url.trim()) {
+      return m.sizes.thumbnail.url.trim()
+    }
+    if (typeof m.url === 'string' && m.url.trim()) {
+      return m.url.trim()
+    }
+    if (typeof m.filename === 'string' && m.filename.trim()) {
+      const prefix = typeof m.prefix === 'string' ? m.prefix.replace(/^\/+|\/+$/g, '') : ''
+      const cleanName = m.filename.replace(/^\/+/, '')
+      return prefix ? `/api/media/file/${prefix}/${cleanName}` : `/api/media/file/${cleanName}`
+    }
+    return null
+  }
+
+  const resolveEmployeePhotoUrl = (empRef: Employee | string | undefined): string | null => {
+    if (!empRef) return null
+    let url: string | null = null
+    if (typeof empRef === 'string') {
+      url = employeePhotoMap[empRef] || null
+    } else {
+      url = extractMediaUrl(empRef.photo) || (empRef.id ? employeePhotoMap[empRef.id] || null : null)
+    }
+    if (!url || failedAvatarUrls[url]) return null
+    return url
   }
 
   // Fetch Unread Receipts
@@ -238,11 +301,14 @@ export default function MessageChat() {
     setErrorMsg(null)
 
     try {
-      const [threadsRes, usersRes] = await Promise.all([
+      const [threadsRes, usersRes, employeesRes] = await Promise.all([
         fetch('/api/message-threads?sort=-lastMessageAt&limit=100&depth=3', {
           headers: { 'Content-Type': 'application/json' },
         }),
         fetch('/api/users?limit=300&depth=2', {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+        fetch('/api/employees?limit=1000&depth=1', {
           headers: { 'Content-Type': 'application/json' },
         }),
       ])
@@ -251,8 +317,30 @@ export default function MessageChat() {
 
       const threadsData = await threadsRes.json().catch(() => ({}))
       const usersData = await usersRes.json().catch(() => ({}))
+      const employeesData = await employeesRes.json().catch(() => ({}))
 
-      const threadDocs: MessageThread[] = threadsData.docs || []
+      const empDocs: Employee[] = employeesData.docs || []
+      const empById = new Map<string, Employee>()
+      const nextPhotoMap: Record<string, string> = {}
+      empDocs.forEach((emp) => {
+        if (!emp?.id) return
+        empById.set(String(emp.id), emp)
+        const photoUrl = extractMediaUrl(emp.photo)
+        if (photoUrl) {
+          nextPhotoMap[String(emp.id)] = photoUrl
+        }
+      })
+      setEmployeePhotoMap(nextPhotoMap)
+
+      const rawThreadDocs: MessageThread[] = threadsData.docs || []
+      const threadDocs: MessageThread[] = rawThreadDocs.map((t) => {
+        const empId = typeof t.employee === 'object' ? t.employee?.id : t.employee
+        const populatedEmp = empId ? empById.get(String(empId)) : undefined
+        if (populatedEmp) {
+          return { ...t, employee: populatedEmp }
+        }
+        return t
+      })
       const userDocs: any[] = usersData.docs || []
 
       // Track existing staff user IDs that already have a thread
@@ -266,11 +354,13 @@ export default function MessageChat() {
       const virtualThreads: MessageThread[] = []
       userDocs.forEach((u) => {
         if (u.id && !existingStaffUserIds.has(String(u.id)) && u.employee) {
+          const empId = typeof u.employee === 'object' ? u.employee?.id : u.employee
+          const populatedEmp = (empId ? empById.get(String(empId)) : undefined) || u.employee
           virtualThreads.push({
             id: 'virtual-' + u.id,
             participantName: u.name || u.email || 'Staff Member',
             staffUser: u,
-            employee: u.employee,
+            employee: populatedEmp,
             status: 'open',
             isVirtual: true,
           })
@@ -370,6 +460,7 @@ export default function MessageChat() {
 
       pc.ontrack = (event) => {
         if (event.streams && event.streams[0]) {
+          remoteStreamRef.current = event.streams[0]
           if (remoteVideoRef.current && callType === 'video') {
             remoteVideoRef.current.srcObject = event.streams[0]
           }
@@ -379,6 +470,7 @@ export default function MessageChat() {
         }
       }
 
+      addedRemoteIceCountRef.current = 0
       const offer = await pc.createOffer()
       await pc.setLocalDescription(offer)
 
@@ -399,6 +491,12 @@ export default function MessageChat() {
         throw new Error(data.error || 'Failed to initiate call signal')
       }
 
+      if (data.online === false || data.session?.status === 'offline') {
+        throw new Error(
+          data.session?.reason || 'Staff mobile app is currently offline or not connected.',
+        )
+      }
+
       const callId = data.callId
       setActiveCall({ callId, callType, status: 'ringing' })
 
@@ -410,7 +508,10 @@ export default function MessageChat() {
             body: JSON.stringify({
               action: 'ice',
               callId,
-              iceCandidate: event.candidate,
+              iceCandidate:
+                typeof event.candidate.toJSON === 'function'
+                  ? event.candidate.toJSON()
+                  : event.candidate,
             }),
           }).catch(() => {})
         }
@@ -450,15 +551,29 @@ export default function MessageChat() {
               }
             }
 
-            if (session.calleeIce && session.calleeIce.length > 0 && peerConnectionRef.current) {
-              for (const cand of session.calleeIce) {
+            if (session.calleeIce && session.calleeIce.length > addedRemoteIceCountRef.current && peerConnectionRef.current) {
+              const newCandidates = session.calleeIce.slice(addedRemoteIceCountRef.current)
+              for (const cand of newCandidates) {
                 try {
                   await peerConnectionRef.current.addIceCandidate(new RTCIceCandidate(cand))
                 } catch (_e) {}
               }
+              addedRemoteIceCountRef.current = session.calleeIce.length
             }
 
-            if (session.status === 'rejected' || session.status === 'ended') {
+            if (
+              session.status === 'rejected' ||
+              session.status === 'busy' ||
+              session.status === 'offline' ||
+              session.status === 'ended'
+            ) {
+              if (session.status === 'rejected') {
+                setErrorMsg(session.reason || 'Call declined by staff.')
+              } else if (session.status === 'busy') {
+                setErrorMsg(session.reason || 'Staff is busy on another call.')
+              } else if (session.status === 'offline') {
+                setErrorMsg(session.reason || 'Staff mobile app is currently offline.')
+              }
               endWebRTCCall()
             }
           }
@@ -694,6 +809,7 @@ export default function MessageChat() {
       const payloadBody: any = {
         thread: selectedThread.id,
         text: textToSend,
+        recipientAudience: 'staff',
       }
 
       if (attachmentId) {
@@ -739,6 +855,9 @@ export default function MessageChat() {
     const clean = role.trim().toLowerCase()
     if (clean === 'superadmin') return 'Superadmin'
     if (clean === 'admin') return 'Admin'
+    if (clean === 'account') return 'Account'
+    if (clean === 'watcher') return 'Watcher'
+    if (clean === 'store_keeper') return 'Store Keeper'
     if (clean === 'staff') return 'Staff'
     if (clean === 'cashier') return 'Cashier'
     if (clean === 'waiter') return 'Waiter'
@@ -751,6 +870,7 @@ export default function MessageChat() {
     const clean = role.trim().toLowerCase()
     if (clean === 'superadmin') return 'superadmin'
     if (clean === 'admin') return 'admin'
+    if (clean === 'account' || clean === 'watcher') return 'admin'
     if (clean === 'staff') return 'staff'
     return ''
   }
@@ -794,6 +914,27 @@ export default function MessageChat() {
   // Active Participant User & Employee Details
   const activeStaffUser = selectedThread ? resolveUser(selectedThread.staffUser) : null
   const activeEmployee = selectedThread ? resolveEmployee(selectedThread.employee) : null
+  const activeEmployeePhotoUrl = selectedThread
+    ? resolveEmployeePhotoUrl(selectedThread.employee)
+    : null
+
+  const renderAvatarContent = (name?: string, photoUrl?: string | null) => {
+    if (photoUrl) {
+      return (
+        <img
+          src={photoUrl}
+          alt={name || 'Staff'}
+          className="avatar-img"
+          onError={() =>
+            setFailedAvatarUrls((prev) =>
+              prev[photoUrl] ? prev : { ...prev, [photoUrl]: true },
+            )
+          }
+        />
+      )
+    }
+    return getInitials(name)
+  }
 
   const getSubtext = () => {
     if (!activeEmployee) return 'Staff Member'
@@ -861,6 +1002,7 @@ export default function MessageChat() {
               const staffRole = staffUser?.role || ''
               const branchName = resolveLastLoginBranchName(thread)
               const unreadCount = getUnreadCount(thread)
+              const avatarPhotoUrl = resolveEmployeePhotoUrl(thread.employee)
 
               return (
                 <div
@@ -869,22 +1011,22 @@ export default function MessageChat() {
                   onClick={() => handleSelectThread(thread)}
                 >
                   <div className="participant-avatar">
-                    {getInitials(thread.participantName)}
+                    {renderAvatarContent(thread.participantName, avatarPhotoUrl)}
                   </div>
 
                   <div className="thread-info">
                     <div className="thread-top">
-                      <span className="participant-name">{thread.participantName}</span>
+                      <div className="thread-name-group">
+                        <span className="participant-name">{thread.participantName}</span>
+                        {staffRole && (
+                          <span className="role-inline-text">{formatRoleLabel(staffRole)}</span>
+                        )}
+                      </div>
                       <span className="message-time">{formatMessageTime(thread.lastMessageAt || thread.updatedAt)}</span>
                     </div>
 
                     <div className="thread-meta-row">
                       <div className="meta-left">
-                        {staffRole && (
-                          <span className={'sender-role-tag ' + getRoleBadgeClass(staffRole)}>
-                            {formatRoleLabel(staffRole)}
-                          </span>
-                        )}
                         {branchName && (
                           <span className="branch-tag">
                             <Building2 size={11} />
@@ -912,14 +1054,14 @@ export default function MessageChat() {
             <div className="chat-header">
               <div className="header-user-info">
                 <div className="user-avatar">
-                  {getInitials(selectedThread.participantName)}
+                  {renderAvatarContent(selectedThread.participantName, activeEmployeePhotoUrl)}
                 </div>
 
                 <div className="user-details">
                   <div className="user-name">
                     <span>{selectedThread.participantName}</span>
                     {activeStaffUser?.role && (
-                      <span className={'sender-role-tag ' + getRoleBadgeClass(activeStaffUser.role)}>
+                      <span className="role-inline-text">
                         {formatRoleLabel(activeStaffUser.role)}
                       </span>
                     )}
@@ -994,7 +1136,7 @@ export default function MessageChat() {
                       <div className="chat-bubble">
                         <div className="sender-header">
                           <span className="sender-name">{senderName}</span>
-                          <span className={'role-badge ' + getRoleBadgeClass(msg.senderRole)}>
+                          <span className="role-inline-text">
                             {formatRoleLabel(msg.senderRole)}
                           </span>
                         </div>
@@ -1146,7 +1288,7 @@ export default function MessageChat() {
               ) : (
                 <div className="audio-call-placeholder">
                   <div className="audio-avatar">
-                    {getInitials(selectedThread?.participantName)}
+                    {renderAvatarContent(selectedThread?.participantName, activeEmployeePhotoUrl)}
                   </div>
                   <p>{selectedThread?.participantName}</p>
                   <audio ref={remoteAudioRef} autoPlay />
