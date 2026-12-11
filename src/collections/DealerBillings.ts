@@ -353,10 +353,23 @@ const DealerBillings: CollectionConfig = {
         },
       ],
     },
+    {
+      name: 'createdBy',
+      type: 'relationship',
+      relationTo: 'users',
+      index: true,
+      admin: {
+        readOnly: true,
+        description: 'User who created/submitted this dealer bill.',
+      },
+    },
   ],
   hooks: {
     beforeChange: [
       async ({ req, operation, data, originalDoc }: any) => {
+        if (operation === 'create' && req.user && !data.createdBy) {
+          data.createdBy = req.user.id
+        }
         if (!data.cashierId && req.user) {
           const emp = (req.user as any)?.employee
           const empId = typeof emp === 'object' && emp !== null ? (emp.id || emp._id) : emp

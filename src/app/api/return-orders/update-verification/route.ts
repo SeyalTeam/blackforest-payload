@@ -10,6 +10,7 @@ import {
   type VerificationStatus,
   type VerificationStep,
 } from '@/utilities/reportVerification'
+import { sendReportRejectionMessage } from '@/utilities/rejectionMessaging'
 
 export async function POST(request: NextRequest) {
   try {
@@ -118,6 +119,30 @@ export async function POST(request: NextRequest) {
       })
 
       const savedItem = Array.isArray((updated as any)?.items) ? (updated as any).items[targetItemIndex] : null
+      const rejectedItem = savedItem || orderItems[targetItemIndex]
+      await sendReportRejectionMessage({
+        payload,
+        reportType: 'return_order',
+        doc: updated || existingOrder,
+        step: step as VerificationStep,
+        status: status as VerificationStatus,
+        notes,
+        verifier: user,
+        itemContext: rejectedItem
+          ? {
+              itemName: rejectedItem.name || rejectedItem.productName || null,
+              itemAmount:
+                typeof rejectedItem.total === 'number'
+                  ? rejectedItem.total
+                  : typeof rejectedItem.amount === 'number'
+                    ? rejectedItem.amount
+                    : null,
+              itemQuantity:
+                typeof rejectedItem.quantity === 'number' ? rejectedItem.quantity : null,
+            }
+          : null,
+      })
+
       return Response.json({
         success: true,
         id: (updated as any)?.id || targetId,
@@ -135,6 +160,16 @@ export async function POST(request: NextRequest) {
         notes: combinedNotes || '',
       },
       overrideAccess: true,
+    })
+
+    await sendReportRejectionMessage({
+      payload,
+      reportType: 'return_order',
+      doc: updated || existingOrder,
+      step: step as VerificationStep,
+      status: status as VerificationStatus,
+      notes,
+      verifier: user,
     })
 
     return Response.json({

@@ -22,7 +22,7 @@ const populateThreadParticipantFields = async ({ data, originalDoc, req, operati
 
   const employeeID = normalizeRelationshipID(staffUser?.employee)
 
-  if (!employeeID) {
+  if (!employeeID && staffUser?.role !== 'branch') {
     throw new Error('Selected user must be linked to an employee before messaging can be used.')
   }
 
@@ -45,7 +45,7 @@ const populateThreadParticipantFields = async ({ data, originalDoc, req, operati
   }
 
   data.staffUser = staffUserID
-  data.employee = employeeID
+  data.employee = employeeID || null
   data.participantName =
     (typeof staffUser?.name === 'string' && staffUser.name.trim().length > 0
       ? staffUser.name.trim()
@@ -92,7 +92,7 @@ export const MessageThreads: CollectionConfig = {
       name: 'employee',
       type: 'relationship',
       relationTo: 'employees',
-      required: true,
+      required: false,
       index: true,
       admin: {
         readOnly: true,

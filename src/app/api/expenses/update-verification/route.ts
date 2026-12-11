@@ -10,6 +10,7 @@ import {
   type VerificationStatus,
   type VerificationStep,
 } from '@/utilities/reportVerification'
+import { sendReportRejectionMessage } from '@/utilities/rejectionMessaging'
 
 export async function POST(request: NextRequest) {
   try {
@@ -75,6 +76,16 @@ export async function POST(request: NextRequest) {
         notes: combinedNotes || '',
       },
       overrideAccess: true,
+    })
+
+    await sendReportRejectionMessage({
+      payload,
+      reportType: 'expense',
+      doc: updated || existingExpense,
+      step: step as VerificationStep,
+      status: status as VerificationStatus,
+      notes,
+      verifier: user,
     })
 
     return Response.json({

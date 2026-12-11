@@ -88,6 +88,24 @@ type Attachment = {
   mimeType?: string
 }
 
+type ReportRejectionMetadata = {
+  assistantName?: 'Maya' | 'Sarah' | string
+  reportType?: string
+  reportLabel?: string
+  recordId?: string
+  billNumber?: string
+  branchOrCompanyName?: string | null
+  dealerName?: string | null
+  totalAmount?: number | null
+  amountDisplay?: string | null
+  billDate?: string | null
+  rejectedByRole?: string | null
+  rejectedByName?: string | null
+  rejectedAt?: string | null
+  rejectionNotes?: string | null
+  itemSummary?: string | null
+}
+
 type Message = {
   id: string
   thread: string | MessageThread
@@ -97,9 +115,10 @@ type Message = {
   senderUser?: StaffUser | string
   senderRole: string
   recipientAudience: 'admins' | 'staff'
-  messageType: 'text' | 'image' | 'video'
+  messageType: 'text' | 'image' | 'video' | 'report_rejection'
   attachment?: Attachment | string
   text?: string
+  metadata?: ReportRejectionMetadata | null
   createdAt: string
 }
 
@@ -353,7 +372,7 @@ export default function MessageChat() {
       // Generate virtual candidate threads for staff users without an existing thread
       const virtualThreads: MessageThread[] = []
       userDocs.forEach((u) => {
-        if (u.id && !existingStaffUserIds.has(String(u.id)) && u.employee) {
+        if (u.id && !existingStaffUserIds.has(String(u.id)) && (u.employee || u.role === 'branch')) {
           const empId = typeof u.employee === 'object' ? u.employee?.id : u.employee
           const populatedEmp = (empId ? empById.get(String(empId)) : undefined) || u.employee
           virtualThreads.push({
@@ -1157,8 +1176,79 @@ export default function MessageChat() {
                           </div>
                         )}
 
-                        {/* Message Text */}
-                        {msg.text && <div className="message-body">{msg.text}</div>}
+                        {/* Report Rejection Rich Card */}
+                        {msg.messageType === 'report_rejection' && msg.metadata ? (
+                          <div className="rejection-card">
+                            <div className="rejection-card-header">
+                              <span className="rejection-badge">REJECTED</span>
+                              <span className="rejection-report-type">
+                                {msg.metadata.reportLabel || 'Report'}
+                              </span>
+                              {msg.metadata.assistantName && (
+                                <span className="rejection-assistant-tag">
+                                  via {msg.metadata.assistantName}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="rejection-details-grid">
+                              {msg.metadata.billNumber && (
+                                <div className="detail-row">
+                                  <span className="detail-label">Bill / Ref</span>
+                                  <span className="detail-value">#{msg.metadata.billNumber}</span>
+                                </div>
+                              )}
+                              {msg.metadata.amountDisplay && (
+                                <div className="detail-row">
+                                  <span className="detail-label">Amount</span>
+                                  <span className="detail-value amount">{msg.metadata.amountDisplay}</span>
+                                </div>
+                              )}
+                              {msg.metadata.branchOrCompanyName && (
+                                <div className="detail-row">
+                                  <span className="detail-label">Location</span>
+                                  <span className="detail-value">{msg.metadata.branchOrCompanyName}</span>
+                                </div>
+                              )}
+                              {msg.metadata.dealerName && (
+                                <div className="detail-row">
+                                  <span className="detail-label">Dealer</span>
+                                  <span className="detail-value">{msg.metadata.dealerName}</span>
+                                </div>
+                              )}
+                              {msg.metadata.itemSummary && (
+                                <div className="detail-row">
+                                  <span className="detail-label">Item</span>
+                                  <span className="detail-value">{msg.metadata.itemSummary}</span>
+                                </div>
+                              )}
+                              {msg.metadata.billDate && (
+                                <div className="detail-row">
+                                  <span className="detail-label">Bill Date</span>
+                                  <span className="detail-value">
+                                    {dayjs(msg.metadata.billDate).format('DD MMM YYYY')}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="rejection-note-box">
+                              <div className="rejection-by">
+                                Rejected by{' '}
+                                <strong>
+                                  {msg.metadata.rejectedByRole || 'Verifier'}
+                                  {msg.metadata.rejectedByName ? ` (${msg.metadata.rejectedByName})` : ''}
+                                </strong>
+                              </div>
+                              <div className="rejection-note-text">
+                                {msg.metadata.rejectionNotes || 'No remarks provided.'}
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          /* Message Text */
+                          msg.text && <div className="message-body">{msg.text}</div>
+                        )}
 
                         {/* Message Metadata (Time & Ticks) */}
                         <div className="bubble-meta">

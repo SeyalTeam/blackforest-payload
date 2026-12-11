@@ -65,7 +65,8 @@ export type BillingRealtimePublishInput = {
 export type ChatRealtimePublishInput = {
   createdAt?: string
   messageId: string
-  messageType?: 'text' | 'image' | 'video'
+  messageType?: 'text' | 'image' | 'video' | 'report_rejection'
+  metadata?: Record<string, unknown> | null
   recipientAudience: 'admins' | 'staff'
   recipientUserId?: string | null
   senderId: string
@@ -1883,6 +1884,7 @@ export const publishChatRealtimeEvent = (input: ChatRealtimePublishInput): void 
     senderRole: input.senderRole || null,
     text: input.text,
     messageType: input.messageType || 'text',
+    metadata: input.metadata || null,
     createdAt: input.createdAt || nowISO(),
     recipientAudience: input.recipientAudience,
     recipientUserId: input.recipientUserId || null,

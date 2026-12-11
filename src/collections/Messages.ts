@@ -8,7 +8,7 @@ import {
 } from '../utilities/messaging'
 import { publishChatRealtimeEvent } from '../realtime/wsGateway'
 
-type MessageType = 'text' | 'image' | 'video'
+type MessageType = 'text' | 'image' | 'video' | 'report_rejection'
 
 const resolveAttachmentMessageType = (attachment: any): MessageType | null => {
   if (attachment?.attachmentType === 'image' || attachment?.attachmentType === 'video') {
@@ -36,6 +36,10 @@ const getThreadPreviewText = (doc: any): string => {
 
   if (doc?.messageType === 'video') {
     return 'Video'
+  }
+
+  if (doc?.messageType === 'report_rejection') {
+    return 'Report Rejected'
   }
 
   return 'Message'
@@ -72,8 +76,8 @@ const prepareMessageForCreate = async ({ data, req }: any) => {
   const staffUserID = normalizeRelationshipID(thread.staffUser)
   const employeeID = normalizeRelationshipID(thread.employee)
 
-  if (!staffUserID || !employeeID) {
-    throw new Error('Message thread is missing participant links.')
+  if (!staffUserID) {
+    throw new Error('Message thread is missing participant user link.')
   }
 
   if (!canAccessMessaging(user)) {
@@ -82,7 +86,8 @@ const prepareMessageForCreate = async ({ data, req }: any) => {
 
   const trimmedText = typeof data?.text === 'string' ? data.text.trim() : ''
   const attachmentID = normalizeRelationshipID(data?.attachment)
-  let messageType: MessageType = 'text'
+  let messageType: MessageType =
+    data?.messageType === 'report_rejection' ? 'report_rejection' : 'text'
 
   if (attachmentID) {
     const attachment = await req.payload.findByID({
@@ -102,7 +107,7 @@ const prepareMessageForCreate = async ({ data, req }: any) => {
 
     if (
       normalizeRelationshipID(attachment.staffUser) !== staffUserID ||
-      normalizeRelationshipID(attachment.employee) !== employeeID
+      (employeeID && normalizeRelationshipID(attachment.employee) !== employeeID)
     ) {
       throw new Error('Attachment participant mismatch.')
     }
@@ -116,7 +121,7 @@ const prepareMessageForCreate = async ({ data, req }: any) => {
     messageType = attachmentType
   }
 
-  if (!trimmedText && !attachmentID) {
+  if (!trimmedText && !attachmentID && messageType !== 'report_rejection') {
     throw new Error('Message must include text, an image, or a video.')
   }
 
@@ -134,14 +139,15 @@ const prepareMessageForCreate = async ({ data, req }: any) => {
   })
 
   const isDashboardAdminSend =
-    isAdminMessagingUser(user) &&
-    (isCoreAdminMessagingRole(user?.role) ||
-      user.id !== staffUserID ||
-      data?.recipientAudience === 'staff')
+    (isAdminMessagingUser(user) &&
+      (isCoreAdminMessagingRole(user?.role) ||
+        user.id !== staffUserID ||
+        data?.recipientAudience === 'staff')) ||
+    (messageType === 'report_rejection' && data?.recipientAudience === 'staff')
 
   data.thread = threadID
   data.staffUser = staffUserID
-  data.employee = employeeID
+  data.employee = employeeID || null
   data.seq = latestMessage.docs.length > 0 ? Number(latestMessage.docs[0]?.seq || 0) + 1 : 1
   data.senderUser = user.id
   data.senderRole = user.role
@@ -149,6 +155,9 @@ const prepareMessageForCreate = async ({ data, req }: any) => {
   data.messageType = messageType
   data.attachment = attachmentID || null
   data.text = trimmedText
+  if (messageType !== 'report_rejection') {
+    data.metadata = null
+  }
 
   return data
 }
@@ -210,6 +219,7 @@ const createInitialReceiptAndUpdateThread = async ({ doc, operation, req }: any)
       senderRole: doc.senderRole,
       text: doc.text || '',
       messageType: doc.messageType || 'text',
+      metadata: doc.metadata || null,
       createdAt,
       recipientUserId:
         doc.recipientAudience === 'staff' ? (staffUserID as string) : null,
@@ -268,7 +278,7 @@ export const Messages: CollectionConfig = {
       name: 'employee',
       type: 'relationship',
       relationTo: 'employees',
-      required: true,
+      required: false,
       index: true,
       admin: {
         readOnly: true,
@@ -322,6 +332,7 @@ export const Messages: CollectionConfig = {
         { label: 'Text', value: 'text' },
         { label: 'Image', value: 'image' },
         { label: 'Video', value: 'video' },
+        { label: 'Report Rejection', value: 'report_rejection' },
       ],
       required: true,
       index: true,
@@ -344,6 +355,15 @@ export const Messages: CollectionConfig = {
       required: false,
       admin: {
         description: 'Optional text or caption. Required when no attachment is provided.',
+      },
+    },
+    {
+      name: 'metadata',
+      type: 'json',
+      required: false,
+      admin: {
+        readOnly: true,
+        description: 'Structured metadata for rich system/rejection cards.',
       },
     },
   ],

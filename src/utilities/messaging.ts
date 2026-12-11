@@ -43,7 +43,11 @@ export const isAdminMessagingUser = (user: MessagingUser | null | undefined): bo
 }
 
 export const isStaffMessagingUser = (user: MessagingUser | null | undefined): boolean => {
-  return Boolean(user?.id && !isAdminMessagingUser(user) && normalizeRelationshipID(user.employee))
+  return Boolean(
+    user?.id &&
+      !isAdminMessagingUser(user) &&
+      (normalizeRelationshipID(user.employee) || user.role === 'branch'),
+  )
 }
 
 export const canAccessMessaging = (user: MessagingUser | null | undefined): boolean => {

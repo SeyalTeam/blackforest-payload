@@ -611,6 +611,99 @@
             white-space: pre-wrap;
           }
 
+          .rejection-card {
+            margin: 4px 0 2px;
+            border-radius: 10px;
+            background: rgba(17, 27, 33, 0.72);
+            border: 1px solid rgba(239, 68, 68, 0.45);
+            overflow: hidden;
+
+            .rejection-card-header {
+              display: flex;
+              align-items: center;
+              flex-wrap: wrap;
+              gap: 6px;
+              padding: 7px 10px;
+              background: rgba(239, 68, 68, 0.16);
+              border-bottom: 1px solid rgba(239, 68, 68, 0.25);
+
+              .rejection-badge {
+                background: #ef4444;
+                color: #ffffff;
+                font-size: 0.65rem;
+                font-weight: 800;
+                letter-spacing: 0.05em;
+                padding: 2px 6px;
+                border-radius: 4px;
+              }
+
+              .rejection-report-type {
+                font-size: 0.8rem;
+                font-weight: 700;
+                color: #fecaca;
+              }
+
+              .rejection-assistant-tag {
+                margin-left: auto;
+                font-size: 0.7rem;
+                font-weight: 600;
+                color: #f9a8d4;
+                background: rgba(217, 4, 121, 0.2);
+                padding: 1px 6px;
+                border-radius: 999px;
+              }
+            }
+
+            .rejection-details-grid {
+              padding: 8px 10px;
+              display: flex;
+              flex-direction: column;
+              gap: 4px;
+
+              .detail-row {
+                display: flex;
+                justify-content: space-between;
+                align-items: baseline;
+                gap: 12px;
+                font-size: 0.78rem;
+
+                .detail-label {
+                  color: #94a3b8;
+                  flex-shrink: 0;
+                }
+
+                .detail-value {
+                  color: #f1f5f9;
+                  font-weight: 600;
+                  text-align: right;
+
+                  &.amount {
+                    color: #fbbf24;
+                  }
+                }
+              }
+            }
+
+            .rejection-note-box {
+              padding: 8px 10px;
+              background: rgba(239, 68, 68, 0.08);
+              border-top: 1px dashed rgba(248, 113, 113, 0.35);
+
+              .rejection-by {
+                font-size: 0.72rem;
+                color: #fca5a5;
+                margin-bottom: 3px;
+              }
+
+              .rejection-note-text {
+                font-size: 0.82rem;
+                color: #ffffff;
+                line-height: 1.35;
+                white-space: pre-wrap;
+              }
+            }
+          }
+
           .bubble-meta {
             display: flex;
             align-items: center;
