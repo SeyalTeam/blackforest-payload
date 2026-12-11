@@ -122,10 +122,42 @@ type Message = {
   createdAt: string
 }
 
+const REPORT_COLLECTION_ENDPOINTS: Record<string, string> = {
+  raw_material: 'raw-material-billings',
+  dealer_billing: 'dealer-billings',
+  expense: 'expenses',
+  closing_entry: 'closing-entries',
+  return_order: 'return-orders',
+}
+
+function getRejectionRoleKey(roleLabel?: string | null): 'manager' | 'watcher' | 'accountant' | null {
+  const lower = (roleLabel || '').toLowerCase()
+  if (lower.includes('manager')) return 'manager'
+  if (lower.includes('watcher')) return 'watcher'
+  if (lower.includes('accountant')) return 'accountant'
+  return null
+}
+
+function formatVerificationStatusLabel(rawStatus: string): string {
+  switch (rawStatus.toLowerCase().trim()) {
+    case 'verified':
+    case 'approved':
+      return 'Approved'
+    case 'rejected':
+      return 'Rejected'
+    case 'skipped':
+      return 'Skipped'
+    case 'pending':
+    default:
+      return 'Pending'
+  }
+}
+
 export default function MessageChat() {
   const [threads, setThreads] = useState<MessageThread[]>([])
   const [selectedThread, setSelectedThread] = useState<MessageThread | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [liveVerificationByRecordKey, setLiveVerificationByRecordKey] = useState<Record<string, any>>({})
   const [searchQuery, setSearchQuery] = useState('')
   const [inputText, setInputText] = useState('')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -664,6 +696,81 @@ export default function MessageChat() {
     return (mins < 10 ? '0' : '') + mins + ':' + (s < 10 ? '0' : '') + s
   }
 
+  const fetchRejectionCardStatuses = useCallback(async (docs: Message[]) => {
+    const idsByReportType: Record<string, Set<string>> = {}
+    for (const msg of docs) {
+      if (msg.messageType !== 'report_rejection' || !msg.metadata) continue
+      const reportType = typeof msg.metadata.reportType === 'string' ? msg.metadata.reportType : ''
+      const recordId = typeof msg.metadata.recordId === 'string' ? msg.metadata.recordId : ''
+      if (!REPORT_COLLECTION_ENDPOINTS[reportType] || !recordId) continue
+      if (!idsByReportType[reportType]) idsByReportType[reportType] = new Set()
+      idsByReportType[reportType].add(recordId)
+    }
+
+    const entries = Object.entries(idsByReportType)
+    if (entries.length === 0) return
+
+    const nextMap: Record<string, any> = {}
+    await Promise.all(
+      entries.map(async ([reportType, idSet]) => {
+        const endpoint = REPORT_COLLECTION_ENDPOINTS[reportType]
+        const ids = Array.from(idSet)
+        if (!endpoint || ids.length === 0) return
+        const fetchedIds = new Set<string>()
+        try {
+          const params = new URLSearchParams({
+            limit: String(Math.min(Math.max(ids.length, 1), 200)),
+            depth: '0',
+          })
+          ids.forEach((id, idx) => params.set(`where[id][in][${idx}]`, id))
+          const res = await fetch(`/api/${endpoint}?${params.toString()}`, {
+            headers: { 'Content-Type': 'application/json' },
+          })
+          if (res.ok) {
+            const json = await res.json().catch(() => ({}))
+            const foundDocs = Array.isArray(json?.docs) ? json.docs : []
+            for (const doc of foundDocs) {
+              const docId = String(doc?.id || doc?._id || '').trim()
+              if (docId) {
+                fetchedIds.add(docId)
+                if (doc?.verification && typeof doc.verification === 'object') {
+                  nextMap[`${reportType}:${docId}`] = doc.verification
+                }
+              }
+            }
+          }
+        } catch {
+          // Fallback below
+        }
+
+        const missingIds = ids.filter((id) => !fetchedIds.has(id))
+        if (missingIds.length > 0) {
+          await Promise.all(
+            missingIds.map(async (id) => {
+              try {
+                const res = await fetch(`/api/${endpoint}/${id}?depth=0`, {
+                  headers: { 'Content-Type': 'application/json' },
+                })
+                if (!res.ok) return
+                const json = await res.json().catch(() => ({}))
+                const doc = json?.doc && typeof json.doc === 'object' ? json.doc : json
+                if (doc?.verification && typeof doc.verification === 'object') {
+                  nextMap[`${reportType}:${id}`] = doc.verification
+                }
+              } catch {
+                // Ignore
+              }
+            }),
+          )
+        }
+      }),
+    )
+
+    if (Object.keys(nextMap).length > 0) {
+      setLiveVerificationByRecordKey((prev) => ({ ...prev, ...nextMap }))
+    }
+  }, [])
+
   // Fetch Messages for active thread
   const fetchMessages = useCallback(async (threadId: string, isQuiet = false) => {
     if (!threadId) return
@@ -682,12 +789,13 @@ export default function MessageChat() {
       const data = await res.json()
       const docs: Message[] = data.docs || []
       setMessages(docs)
+      void fetchRejectionCardStatuses(docs)
     } catch (err: any) {
       console.error('Fetch messages error:', err)
     } finally {
       setLoadingMessages(false)
     }
-  }, [])
+  }, [fetchRejectionCardStatuses])
 
   // Initial load
   useEffect(() => {
@@ -1177,56 +1285,87 @@ export default function MessageChat() {
                         )}
 
                         {/* Report Rejection Rich Card */}
-                        {msg.messageType === 'report_rejection' && msg.metadata ? (
-                          <div className="rejection-card">
+                        {msg.messageType === 'report_rejection' && msg.metadata ? (() => {
+                          const meta = msg.metadata!
+                          const reportType = typeof meta.reportType === 'string' ? meta.reportType : ''
+                          const recordId = typeof meta.recordId === 'string' ? meta.recordId : ''
+                          const liveVer = liveVerificationByRecordKey[`${reportType}:${recordId}`]
+                          const roleKey = getRejectionRoleKey(meta.rejectedByRole)
+                          const rawStepStatus = liveVer
+                            ? String(
+                                (roleKey && liveVer[roleKey]?.status) ||
+                                  liveVer.overallStatus ||
+                                  'pending',
+                              ).toLowerCase()
+                            : 'rejected'
+                          const stepStatusLabel = formatVerificationStatusLabel(rawStepStatus)
+                          const statusClass =
+                            rawStepStatus === 'verified' || rawStepStatus === 'approved'
+                              ? 'status-approved'
+                              : rawStepStatus === 'pending'
+                                ? 'status-pending'
+                                : rawStepStatus === 'skipped'
+                                  ? 'status-skipped'
+                                  : 'status-rejected'
+                          const badgeText =
+                            rawStepStatus === 'verified' || rawStepStatus === 'approved'
+                              ? 'APPROVED'
+                              : rawStepStatus === 'pending'
+                                ? 'PENDING'
+                                : rawStepStatus === 'skipped'
+                                  ? 'SKIPPED'
+                                  : 'REJECTED'
+
+                          return (
+                          <div className={`rejection-card ${statusClass}`}>
                             <div className="rejection-card-header">
-                              <span className="rejection-badge">REJECTED</span>
+                              <span className="rejection-badge">{badgeText}</span>
                               <span className="rejection-report-type">
-                                {msg.metadata.reportLabel || 'Report'}
+                                {meta.reportLabel || 'Report'}
                               </span>
-                              {msg.metadata.assistantName && (
+                              {meta.assistantName && (
                                 <span className="rejection-assistant-tag">
-                                  via {msg.metadata.assistantName}
+                                  via {meta.assistantName}
                                 </span>
                               )}
                             </div>
 
                             <div className="rejection-details-grid">
-                              {msg.metadata.billNumber && (
+                              {meta.billNumber && (
                                 <div className="detail-row">
                                   <span className="detail-label">Bill / Ref</span>
-                                  <span className="detail-value">#{msg.metadata.billNumber}</span>
+                                  <span className="detail-value">#{meta.billNumber}</span>
                                 </div>
                               )}
-                              {msg.metadata.amountDisplay && (
+                              {meta.amountDisplay && (
                                 <div className="detail-row">
                                   <span className="detail-label">Amount</span>
-                                  <span className="detail-value amount">{msg.metadata.amountDisplay}</span>
+                                  <span className="detail-value amount">{meta.amountDisplay}</span>
                                 </div>
                               )}
-                              {msg.metadata.branchOrCompanyName && (
+                              {meta.branchOrCompanyName && (
                                 <div className="detail-row">
                                   <span className="detail-label">Location</span>
-                                  <span className="detail-value">{msg.metadata.branchOrCompanyName}</span>
+                                  <span className="detail-value">{meta.branchOrCompanyName}</span>
                                 </div>
                               )}
-                              {msg.metadata.dealerName && (
+                              {meta.dealerName && (
                                 <div className="detail-row">
                                   <span className="detail-label">Dealer</span>
-                                  <span className="detail-value">{msg.metadata.dealerName}</span>
+                                  <span className="detail-value">{meta.dealerName}</span>
                                 </div>
                               )}
-                              {msg.metadata.itemSummary && (
+                              {meta.itemSummary && (
                                 <div className="detail-row">
                                   <span className="detail-label">Item</span>
-                                  <span className="detail-value">{msg.metadata.itemSummary}</span>
+                                  <span className="detail-value">{meta.itemSummary}</span>
                                 </div>
                               )}
-                              {msg.metadata.billDate && (
+                              {meta.billDate && (
                                 <div className="detail-row">
                                   <span className="detail-label">Bill Date</span>
                                   <span className="detail-value">
-                                    {dayjs(msg.metadata.billDate).format('DD MMM YYYY')}
+                                    {dayjs(meta.billDate).format('DD MMM YYYY')}
                                   </span>
                                 </div>
                               )}
@@ -1234,18 +1373,20 @@ export default function MessageChat() {
 
                             <div className="rejection-note-box">
                               <div className="rejection-by">
-                                Rejected by{' '}
-                                <strong>
-                                  {msg.metadata.rejectedByRole || 'Verifier'}
-                                  {msg.metadata.rejectedByName ? ` (${msg.metadata.rejectedByName})` : ''}
-                                </strong>
+                                <span>
+                                  Rejected by <strong>{meta.rejectedByRole || 'Verifier'}</strong>
+                                </span>
+                                <span className="rejection-status-pill">
+                                  {meta.rejectedByRole || 'Verifier'}: {stepStatusLabel}
+                                </span>
                               </div>
                               <div className="rejection-note-text">
-                                {msg.metadata.rejectionNotes || 'No remarks provided.'}
+                                {meta.rejectionNotes || 'No remarks provided.'}
                               </div>
                             </div>
                           </div>
-                        ) : (
+                          )
+                        })() : (
                           /* Message Text */
                           msg.text && <div className="message-body">{msg.text}</div>
                         )}

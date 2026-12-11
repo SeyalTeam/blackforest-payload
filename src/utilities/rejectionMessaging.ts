@@ -250,11 +250,6 @@ export async function sendReportRejectionMessage(params: {
     const assistantName = resolveAssistantNameForUserRole(creatorUser.role)
     const reportLabel = REPORT_LABELS[reportType]
     const rejectedByRole = STEP_LABELS[step]
-    const rejectedByName =
-      (typeof verifier?.name === 'string' && verifier.name.trim()) ||
-      (typeof verifier?.username === 'string' && verifier.username.trim()) ||
-      (typeof verifier?.email === 'string' && verifier.email.trim()) ||
-      rejectedByRole
     const rejectionNotes =
       typeof notes === 'string' && notes.trim().length > 0
         ? notes.trim()
@@ -333,7 +328,7 @@ export async function sendReportRejectionMessage(params: {
       .join(' ')
 
     const fallbackLines = [
-      `⚠️ ${assistantName}: ${summaryHeader} was rejected by ${rejectedByRole} (${rejectedByName}).`,
+      `⚠️ ${assistantName}: ${summaryHeader} was rejected by ${rejectedByRole}.`,
       branchOrCompanyName ? `Location: ${branchOrCompanyName}` : null,
       dealerName ? `Dealer: ${dealerName}` : null,
       itemSummary ? `Item: ${itemSummary}` : null,
@@ -352,7 +347,6 @@ export async function sendReportRejectionMessage(params: {
       amountDisplay,
       billDate,
       rejectedByRole,
-      rejectedByName,
       rejectedAt,
       rejectionNotes,
       itemSummary,

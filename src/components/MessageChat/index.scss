@@ -690,9 +690,24 @@
               border-top: 1px dashed rgba(248, 113, 113, 0.35);
 
               .rejection-by {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
                 font-size: 0.72rem;
                 color: #fca5a5;
                 margin-bottom: 3px;
+
+                .rejection-status-pill {
+                  font-size: 0.66rem;
+                  font-weight: 700;
+                  padding: 1px 6px;
+                  border-radius: 999px;
+                  background: rgba(239, 68, 68, 0.2);
+                  border: 1px solid rgba(248, 113, 113, 0.4);
+                  color: #fecaca;
+                  white-space: nowrap;
+                }
               }
 
               .rejection-note-text {
@@ -700,6 +715,102 @@
                 color: #ffffff;
                 line-height: 1.35;
                 white-space: pre-wrap;
+              }
+            }
+
+            &.status-approved {
+              border-color: rgba(16, 185, 129, 0.5);
+
+              .rejection-card-header {
+                background: rgba(16, 185, 129, 0.16);
+                border-bottom-color: rgba(16, 185, 129, 0.25);
+
+                .rejection-badge {
+                  background: #059669;
+                }
+
+                .rejection-report-type {
+                  color: #a7f3d0;
+                }
+              }
+
+              .rejection-note-box {
+                background: rgba(16, 185, 129, 0.08);
+                border-top-color: rgba(52, 211, 153, 0.35);
+
+                .rejection-by {
+                  color: #6ee7b7;
+
+                  .rejection-status-pill {
+                    background: rgba(16, 185, 129, 0.2);
+                    border-color: rgba(52, 211, 153, 0.4);
+                    color: #a7f3d0;
+                  }
+                }
+              }
+            }
+
+            &.status-pending {
+              border-color: rgba(245, 158, 11, 0.5);
+
+              .rejection-card-header {
+                background: rgba(245, 158, 11, 0.16);
+                border-bottom-color: rgba(245, 158, 11, 0.25);
+
+                .rejection-badge {
+                  background: #d97706;
+                }
+
+                .rejection-report-type {
+                  color: #fde68a;
+                }
+              }
+
+              .rejection-note-box {
+                background: rgba(245, 158, 11, 0.08);
+                border-top-color: rgba(251, 191, 36, 0.35);
+
+                .rejection-by {
+                  color: #fcd34d;
+
+                  .rejection-status-pill {
+                    background: rgba(245, 158, 11, 0.2);
+                    border-color: rgba(251, 191, 36, 0.4);
+                    color: #fde68a;
+                  }
+                }
+              }
+            }
+
+            &.status-skipped {
+              border-color: rgba(148, 163, 184, 0.45);
+
+              .rejection-card-header {
+                background: rgba(148, 163, 184, 0.16);
+                border-bottom-color: rgba(148, 163, 184, 0.25);
+
+                .rejection-badge {
+                  background: #475569;
+                }
+
+                .rejection-report-type {
+                  color: #e2e8f0;
+                }
+              }
+
+              .rejection-note-box {
+                background: rgba(148, 163, 184, 0.08);
+                border-top-color: rgba(148, 163, 184, 0.35);
+
+                .rejection-by {
+                  color: #cbd5e1;
+
+                  .rejection-status-pill {
+                    background: rgba(148, 163, 184, 0.2);
+                    border-color: rgba(148, 163, 184, 0.4);
+                    color: #e2e8f0;
+                  }
+                }
               }
             }
           }
