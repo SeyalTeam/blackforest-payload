@@ -44,6 +44,25 @@ const enforceOneCategoryOneChef = async (
   originalAssignments: any[],
   payload?: any,
 ): Promise<any[]> => {
+  // Build map of kitchens assigned to each chef so kitchen category exclusivity is scoped per kitchen
+  const chefKitchenMap = new Map<string, Set<string>>()
+  for (const entry of currentAssignments) {
+    const chefId = getRelationshipID(entry.chef)
+    if (chefId) {
+      chefKitchenMap.set(chefId, new Set(getRelationshipIDs(entry.kitchen)))
+    }
+  }
+
+  const sharesKitchen = (chefA: string, chefB: string): boolean => {
+    const kA = chefKitchenMap.get(chefA)
+    const kB = chefKitchenMap.get(chefB)
+    if (!kA || !kB || kA.size === 0 || kB.size === 0) return false
+    for (const kId of kA) {
+      if (kB.has(kId)) return true
+    }
+    return false
+  }
+
   // 1. Build map of previous kitchen categories for each chef
   const prevKitchenMap = new Map<string, Set<string>>()
 
@@ -68,11 +87,11 @@ const enforceOneCategoryOneChef = async (
     if (addedK.length > 0) newlyAddedKitchen.set(chefId, addedK)
   }
 
-  // 3. For any newly added kitchen category on a chef, remove it from all other chefs in the list
+  // 3. For any newly added kitchen category on a chef, remove it from other chefs in the SAME kitchen(s)
   newlyAddedKitchen.forEach((addedCategories, ownerChefId) => {
     for (const entry of currentAssignments) {
       const otherChefId = getRelationshipID(entry.chef)
-      if (otherChefId && otherChefId !== ownerChefId) {
+      if (otherChefId && otherChefId !== ownerChefId && sharesKitchen(ownerChefId, otherChefId)) {
         const existing = getRelationshipIDs(entry.kitchenCategories)
         const updated = existing.filter((catId) => !addedCategories.includes(catId))
         if (updated.length !== existing.length) {
@@ -82,8 +101,8 @@ const enforceOneCategoryOneChef = async (
     }
   })
 
-  // 4. Check users collection to see which chef actually holds it in DB if conflicts remain
-  const userCatOwner = new Map<string, string>() // categoryId -> chefId
+  // 4. Check users collection to see which chef actually holds each (kitchen, category) in DB if conflicts remain
+  const userCatOwner = new Map<string, string>() // `${kitchenId}:${categoryId}` -> chefId
   if (payload) {
     try {
       const allChefs = await payload.find({
@@ -96,26 +115,34 @@ const enforceOneCategoryOneChef = async (
       })
       for (const c of allChefs.docs) {
         const cId = String(c.id)
-        getRelationshipIDs(c.categories).forEach((catId) => {
-          userCatOwner.set(catId, cId)
-        })
+        const cKitchens = getRelationshipIDs(c.kitchen)
+        const cCats = getRelationshipIDs(c.categories)
+        for (const kId of cKitchens) {
+          for (const catId of cCats) {
+            userCatOwner.set(`${kId}:${catId}`, cId)
+          }
+        }
       }
     } catch (_) {}
   }
 
-  // 5. Strict deduplication pass for kitchen categories only:
-  // Ensure absolutely no kitchen category appears in more than one chef row
-  const claimedKitchenChef = new Map<string, string>() // categoryId -> chefId
+  // 5. Strict deduplication pass for kitchen categories per kitchen:
+  // Ensure no kitchen category appears in more than one chef row within the same kitchen
+  const claimedKitchenChef = new Map<string, string>() // `${kitchenId}:${categoryId}` -> chefId
 
   // Prioritize chefs who newly added categories
   newlyAddedKitchen.forEach((cats, chefId) => {
-    cats.forEach((c) => claimedKitchenChef.set(c, chefId))
+    const kIds = chefKitchenMap.get(chefId)
+    if (!kIds) return
+    kIds.forEach((kId) => {
+      cats.forEach((c) => claimedKitchenChef.set(`${kId}:${c}`, chefId))
+    })
   })
 
   // Next prioritize the actual owner in users collection
-  userCatOwner.forEach((chefId, catId) => {
-    if (!claimedKitchenChef.has(catId)) {
-      claimedKitchenChef.set(catId, chefId)
+  userCatOwner.forEach((chefId, key) => {
+    if (!claimedKitchenChef.has(key)) {
+      claimedKitchenChef.set(key, chefId)
     }
   })
 
@@ -125,12 +152,23 @@ const enforceOneCategoryOneChef = async (
     const chefId = getRelationshipID(entry.chef)
     if (!chefId) continue
 
+    const kIds = Array.from(chefKitchenMap.get(chefId) || [])
     const kCats = getRelationshipIDs(entry.kitchenCategories)
+    if (kIds.length === 0) {
+      entry.kitchenCategories = kCats
+      continue
+    }
+
     const validKCats: string[] = []
     for (const catId of kCats) {
-      const existingOwner = claimedKitchenChef.get(catId)
-      if (!existingOwner || existingOwner === chefId) {
-        claimedKitchenChef.set(catId, chefId)
+      const hasConflict = kIds.some((kId) => {
+        const existingOwner = claimedKitchenChef.get(`${kId}:${catId}`)
+        return Boolean(existingOwner && existingOwner !== chefId)
+      })
+      if (!hasConflict) {
+        for (const kId of kIds) {
+          claimedKitchenChef.set(`${kId}:${catId}`, chefId)
+        }
         validKCats.push(catId)
       }
     }
@@ -514,9 +552,9 @@ export const ChefSettingsGlobal: GlobalConfig = {
             console.error(`[ChefSettings afterChange] Error syncing chef ${chefId}:`, err)
           }
 
-          // 2. Enforce exclusive category assignment in users collection:
-          // Remove newly assigned kitchen categories from any other chefs in DB
-          if (kitchenCategories.length > 0) {
+          // 2. Enforce exclusive category assignment in users collection per kitchen:
+          // Remove newly assigned kitchen categories only from other chefs in the same kitchen(s)
+          if (kitchenCategories.length > 0 && kitchen.length > 0) {
             try {
               const conflictingChefs = await req.payload.find({
                 collection: 'users',
@@ -524,6 +562,7 @@ export const ChefSettingsGlobal: GlobalConfig = {
                   and: [
                     { id: { not_equals: chefId } },
                     { role: { equals: 'chef' } },
+                    { kitchen: { in: kitchen } },
                     { categories: { in: kitchenCategories } },
                   ],
                 },

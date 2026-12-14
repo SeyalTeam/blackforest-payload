@@ -1599,13 +1599,14 @@ export const Users: CollectionConfig = {
       async ({ doc, req }) => {
         if (req.context?.skipChefCategorySync) return doc
 
-        // When a chef is updated with categories, enforce "one category one chef only":
-        // Automatically remove those categories from any other chef(s) so it reflects immediately
+        // When a chef is updated with categories, enforce "one category one chef only" per kitchen:
+        // Automatically remove those categories from any other chef(s) in the same kitchen(s)
         if (doc && doc.role === 'chef') {
           const currentChefId = String(doc.id)
           const assignedCategoryIds = getRelationshipIDs(doc.categories)
+          const currentChefKitchenIds = getRelationshipIDs(doc.kitchen)
 
-          if (assignedCategoryIds.length > 0) {
+          if (assignedCategoryIds.length > 0 && currentChefKitchenIds.length > 0) {
             try {
               const conflictingChefsResult = await req.payload.find({
                 collection: 'users',
@@ -1613,6 +1614,7 @@ export const Users: CollectionConfig = {
                   and: [
                     { id: { not_equals: currentChefId } },
                     { role: { equals: 'chef' } },
+                    { kitchen: { in: currentChefKitchenIds } },
                     { categories: { in: assignedCategoryIds } },
                   ],
                 },
@@ -1679,20 +1681,28 @@ export const Users: CollectionConfig = {
                 stockCategories: currentChefStockCats,
               }
 
-              // Enforce "one category one chef only":
-              // Strip current chef's categories from all other chefs in global settings AND users collection,
+              // Enforce "one category one chef only" per kitchen:
+              // Strip current chef's kitchen categories from other chefs in the same kitchen(s),
               // and notify them immediately via WebSocket so the category is removed from their screen!
               for (const other of assignments) {
                 const otherId = getRelationshipID(other.chef)
                 if (otherId && otherId !== currentChefId) {
                   const otherK = getRelationshipIDs(other.kitchenCategories)
                   const otherS = getRelationshipIDs(other.stockCategories)
+                  const otherKitchenIds = getRelationshipIDs(other.kitchen)
+                  const sharesKitchen =
+                    currentChefKitchenIds.length > 0 &&
+                    otherKitchenIds.some((kId) => currentChefKitchenIds.includes(kId))
 
-                  const removedKitchen = otherK.filter((id) => currentChefKitchenCats.includes(id))
+                  const removedKitchen = sharesKitchen
+                    ? otherK.filter((id) => currentChefKitchenCats.includes(id))
+                    : []
                   const removedStock = otherS.filter((id) => currentChefStockCats.includes(id))
 
                   if (removedKitchen.length > 0 || removedStock.length > 0) {
-                    const newOtherK = otherK.filter((id) => !currentChefKitchenCats.includes(id))
+                    const newOtherK = sharesKitchen
+                      ? otherK.filter((id) => !currentChefKitchenCats.includes(id))
+                      : otherK
                     const newOtherS = otherS.filter((id) => !currentChefStockCats.includes(id))
 
                     other.kitchenCategories = newOtherK
