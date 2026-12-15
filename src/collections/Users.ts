@@ -834,6 +834,32 @@ export const Users: CollectionConfig = {
           if (deviceId) updateData.deviceId = deviceId
           if (loginBranchId) updateData.lastLoginBranch = loginBranchId
 
+          const userAdditionalRoles = Array.isArray((user as any).additionalRoles)
+            ? ((user as any).additionalRoles as string[])
+            : []
+          const isChefOrKitchen =
+            user.role === 'chef' ||
+            user.role === 'kitchen' ||
+            userAdditionalRoles.includes('chef') ||
+            userAdditionalRoles.includes('kitchen') ||
+            Boolean((user as any).isKitchen)
+
+          if (isChefOrKitchen && loginBranchId) {
+            const currentBranchId = getRelationshipID((user as any).branch)
+            const currentKitchenBranches = getRelationshipIDs((user as any).kitchenBranches)
+            const needsBranchSync =
+              currentBranchId !== loginBranchId ||
+              currentKitchenBranches.length !== 1 ||
+              currentKitchenBranches[0] !== loginBranchId
+
+            if (needsBranchSync) {
+              updateData.branch = loginBranchId
+              updateData.kitchenBranches = [loginBranchId]
+              updateData.kitchen = []
+              updateData.categories = []
+            }
+          }
+
           if (Object.keys(updateData).length > 0) {
             await req.payload.update({
               collection: 'users',
