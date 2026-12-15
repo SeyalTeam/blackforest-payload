@@ -61,7 +61,7 @@ const isValidTtfOrOtf = (filePath: string): boolean => {
   }
 }
 
-const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promise<Buffer> => {
+export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promise<Buffer> => {
   return new Promise((resolve, reject) => {
     const fontsDir = path.join(process.cwd(), 'src/assets/fonts')
     const regularPath = path.join(fontsDir, 'Inter-Regular.ttf')

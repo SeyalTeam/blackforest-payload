@@ -79,6 +79,7 @@ import { getInventoryReportHandler } from './endpoints/getInventoryReport'
 import { StockOrderReportGlobal } from './globals/StockOrderReport'
 import { getStockOrderReportHandler } from './endpoints/getStockOrderReport'
 import { getStockOrderInvoiceHandler } from './endpoints/getStockOrderInvoice'
+import { getProductTimeInvoiceHandler } from './endpoints/getProductTimeInvoice'
 import { getAfterstockCustomerReportHandler } from './endpoints/getAfterstockCustomerReport'
 import { AfterstockCustomerReportGlobal } from './globals/AfterstockCustomerReport'
 import { getReviewReportHandler } from './endpoints/getReviewReport'
@@ -849,6 +850,11 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       path: '/reports/stock-order/invoice',
       method: 'get',
       handler: withReportSecondDb('stock-order', getStockOrderInvoiceHandler),
+    },
+    {
+      path: '/reports/product-time/invoice',
+      method: 'get',
+      handler: withReportSecondDb('product-time', getProductTimeInvoiceHandler),
     },
     {
       path: '/reports/afterstock-customer',

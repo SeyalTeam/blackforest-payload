@@ -127,6 +127,37 @@ export const Users: CollectionConfig = {
       },
     },
     {
+      name: 'additionalRoles',
+      label: 'Additional Roles',
+      type: 'select',
+      hasMany: true,
+      options: [
+        { label: 'Manager', value: 'manager' },
+        { label: 'Account', value: 'account' },
+        { label: 'Delivery', value: 'delivery' },
+        { label: 'Branch', value: 'branch' },
+        { label: 'Company', value: 'company' },
+        { label: 'Factory', value: 'factory' },
+        { label: 'Kitchen', value: 'kitchen' },
+        { label: 'Chef', value: 'chef' },
+        { label: 'Cashier', value: 'cashier' },
+        { label: 'Waiter', value: 'waiter' },
+        { label: 'Supervisor', value: 'supervisor' },
+        { label: 'Driver', value: 'driver' },
+        { label: 'Store Keeper', value: 'store_keeper' },
+        { label: 'Watcher', value: 'watcher' },
+      ],
+      required: false,
+      admin: {
+        description:
+          'Optional secondary roles for staff who work across multiple apps (e.g. Waiter + Chef, or Cashier + Waiter) under one Employee & Attendance record.',
+      },
+      access: {
+        create: ({ req }) => req.user?.role === 'superadmin',
+        update: ({ req }) => req.user?.role === 'superadmin',
+      },
+    },
+    {
       type: 'row',
       fields: [
         {
@@ -204,8 +235,15 @@ export const Users: CollectionConfig = {
           required: false,
           admin: {
             width: '50%',
-            condition: ({ role, isKitchen }) =>
-              Boolean(isKitchen) || ['kitchen', 'chef'].includes(role),
+            condition: ({ role, additionalRoles, isKitchen }) => {
+              const extra = Array.isArray(additionalRoles) ? additionalRoles : []
+              return (
+                Boolean(isKitchen) ||
+                ['kitchen', 'chef'].includes(role) ||
+                extra.includes('kitchen') ||
+                extra.includes('chef')
+              )
+            },
           },
           filterOptions: ({ data }) => {
             const kitchenBranches = data?.kitchenBranches
@@ -321,8 +359,10 @@ export const Users: CollectionConfig = {
           required: false,
           admin: {
             width: '100%',
-            condition: ({ role, isStock }) =>
-              Boolean(isStock) || (role === 'chef' && Boolean(isStock)),
+            condition: ({ role, additionalRoles, isStock }) => {
+              const extra = Array.isArray(additionalRoles) ? additionalRoles : []
+              return Boolean(isStock) || ((role === 'chef' || extra.includes('chef')) && Boolean(isStock))
+            },
             description:
               'Categories assigned to this chef for stock order production & fulfillment.',
           },
@@ -1599,9 +1639,14 @@ export const Users: CollectionConfig = {
       async ({ doc, req }) => {
         if (req.context?.skipChefCategorySync) return doc
 
-        // When a chef is updated with categories, enforce "one category one chef only" per kitchen:
+        // When a chef (primary or additionalRoles) is updated with categories, enforce "one category one chef only" per kitchen:
         // Automatically remove those categories from any other chef(s) in the same kitchen(s)
-        if (doc && doc.role === 'chef') {
+        const docAdditionalRoles = Array.isArray((doc as any)?.additionalRoles)
+          ? ((doc as any).additionalRoles as string[])
+          : []
+        const isChefUser = Boolean(doc && (doc.role === 'chef' || docAdditionalRoles.includes('chef')))
+
+        if (isChefUser) {
           const currentChefId = String(doc.id)
           const assignedCategoryIds = getRelationshipIDs(doc.categories)
           const currentChefKitchenIds = getRelationshipIDs(doc.kitchen)
@@ -1613,7 +1658,12 @@ export const Users: CollectionConfig = {
                 where: {
                   and: [
                     { id: { not_equals: currentChefId } },
-                    { role: { equals: 'chef' } },
+                    {
+                      or: [
+                        { role: { equals: 'chef' } },
+                        { additionalRoles: { in: ['chef'] } },
+                      ],
+                    },
                     { kitchen: { in: currentChefKitchenIds } },
                     { categories: { in: assignedCategoryIds } },
                   ],

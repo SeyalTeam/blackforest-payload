@@ -107,7 +107,12 @@ const enforceOneCategoryOneChef = async (
     try {
       const allChefs = await payload.find({
         collection: 'users',
-        where: { role: { equals: 'chef' } },
+        where: {
+          or: [
+            { role: { equals: 'chef' } },
+            { additionalRoles: { in: ['chef'] } },
+          ],
+        },
         depth: 0,
         limit: 200,
         pagination: false,
@@ -561,7 +566,12 @@ export const ChefSettingsGlobal: GlobalConfig = {
                 where: {
                   and: [
                     { id: { not_equals: chefId } },
-                    { role: { equals: 'chef' } },
+                    {
+                      or: [
+                        { role: { equals: 'chef' } },
+                        { additionalRoles: { in: ['chef'] } },
+                      ],
+                    },
                     { kitchen: { in: kitchen } },
                     { categories: { in: kitchenCategories } },
                   ],

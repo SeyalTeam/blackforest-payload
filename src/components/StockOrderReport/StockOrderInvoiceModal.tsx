@@ -24,12 +24,18 @@ type StockOrderInvoiceModalProps = {
   initialBranchId?: string
   startDate: string
   endDate: string
+  kitchen?: string
   department?: string
   category?: string
   product?: string
+  chef?: string
   orderType?: string
   branches: BranchOption[]
   invoiceOptions: InvoiceOption[]
+  apiEndpoint?: string
+  modalTitle?: string
+  showQtyBasis?: boolean
+  showInvoiceSelector?: boolean
 }
 
 const formatMoney = (val: number) =>
@@ -59,18 +65,24 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
   initialBranchId = '',
   startDate,
   endDate,
+  kitchen = '',
   department = '',
   category = '',
   product = '',
+  chef = '',
   orderType = '',
   branches,
   invoiceOptions,
+  apiEndpoint = '/api/reports/stock-order/invoice',
+  modalTitle = 'Factory Stock Order Invoice',
+  showQtyBasis = true,
+  showInvoiceSelector = true,
 }) => {
   const [targetInvoice, setTargetInvoice] = useState(initialInvoice)
   const [targetBranchId, setTargetBranchId] = useState(initialBranchId)
   const [qtyBasis, setQtyBasis] = useState<
     'sending' | 'confirmed' | 'picked' | 'received' | 'ordered'
-  >('sending')
+  >('confirmed')
   const [gstMode, setGstMode] = useState<'auto' | 'exclusive' | 'inclusive'>('auto')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -99,11 +111,13 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
       if (startDate) params.set('startDate', startDate)
       if (endDate) params.set('endDate', endDate)
     }
+    if (kitchen) params.set('kitchen', kitchen)
     if (department) params.set('department', department)
     if (category) params.set('category', category)
     if (product) params.set('product', product)
+    if (chef) params.set('chef', chef)
     if (orderType) params.set('orderType', orderType)
-    params.set('qtyBasis', qtyBasis)
+    if (showQtyBasis) params.set('qtyBasis', qtyBasis)
     if (gstMode !== 'auto') params.set('gstMode', gstMode)
     return params.toString()
   }, [
@@ -111,11 +125,14 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
     targetBranchId,
     startDate,
     endDate,
+    kitchen,
     department,
     category,
     product,
+    chef,
     orderType,
     qtyBasis,
+    showQtyBasis,
     gstMode,
   ])
 
@@ -132,7 +149,7 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
       setLoading(true)
       setError('')
       try {
-        const res = await fetch(`/api/reports/stock-order/invoice?${queryParamsString}`)
+        const res = await fetch(`${apiEndpoint}?${queryParamsString}`)
         const json = await res.json()
         if (!res.ok) {
           throw new Error(json?.message || 'Failed to load stock order invoice')
@@ -156,34 +173,36 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
     return () => {
       cancelled = true
     }
-  }, [isOpen, queryParamsString, targetInvoice, targetBranchId])
+  }, [isOpen, queryParamsString, targetInvoice, targetBranchId, apiEndpoint])
 
   if (!isOpen) return null
 
-  const pdfDownloadUrl = `/api/reports/stock-order/invoice?${queryParamsString}&format=pdf`
+  const pdfDownloadUrl = `${apiEndpoint}?${queryParamsString}&format=pdf`
 
   return (
     <div className="stock-invoice-overlay" onClick={onClose}>
       <div className="stock-invoice-modal" onClick={(e) => e.stopPropagation()}>
         <div className="stock-invoice-toolbar">
           <div className="stock-invoice-toolbar-left">
-            <h2>Factory Stock Order Invoice</h2>
+            <h2>{modalTitle}</h2>
             <div className="stock-invoice-controls">
-              <label>
-                <span>Invoice / Mode</span>
-                <select
-                  value={targetInvoice}
-                  onChange={(e) => setTargetInvoice(e.target.value)}
-                >
-                  <option value="">Consolidated (Branch + Date)</option>
-                  {invoiceOptions.map((inv) => (
-                    <option key={inv.invoice} value={inv.invoice}>
-                      {inv.invoice}
-                      {inv.branchName ? ` — ${inv.branchName}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {showInvoiceSelector && (
+                <label>
+                  <span>Invoice / Mode</span>
+                  <select
+                    value={targetInvoice}
+                    onChange={(e) => setTargetInvoice(e.target.value)}
+                  >
+                    <option value="">Consolidated (Branch + Date)</option>
+                    {invoiceOptions.map((inv) => (
+                      <option key={inv.invoice} value={inv.invoice}>
+                        {inv.invoice}
+                        {inv.branchName ? ` — ${inv.branchName}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
 
               {!targetInvoice && (
                 <label>
@@ -205,19 +224,21 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                 </label>
               )}
 
-              <label>
-                <span>Qty Basis</span>
-                <select
-                  value={qtyBasis}
-                  onChange={(e) => setQtyBasis(e.target.value as any)}
-                >
-                  <option value="sending">Chef Approved (Sent)</option>
-                  <option value="confirmed">Supervisor Confirmed</option>
-                  <option value="picked">Driver Picked</option>
-                  <option value="received">Branch Received</option>
-                  <option value="ordered">Branch Ordered</option>
-                </select>
-              </label>
+              {showQtyBasis && (
+                <label>
+                  <span>Qty Basis</span>
+                  <select
+                    value={qtyBasis}
+                    onChange={(e) => setQtyBasis(e.target.value as any)}
+                  >
+                    <option value="sending">Chef Approved (Sent)</option>
+                    <option value="confirmed">Supervisor Confirmed</option>
+                    <option value="picked">Driver Picked</option>
+                    <option value="received">Branch Received</option>
+                    <option value="ordered">Branch Ordered</option>
+                  </select>
+                </label>
+              )}
 
               <label>
                 <span>GST Mode</span>
@@ -318,7 +339,15 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                   </div>
                   {invoiceData.approvedDate && (
                     <div>
-                      <span>Chef Approved:</span>
+                      <span>
+                        {invoiceData.qtyBasis === 'confirmed'
+                          ? 'Supervisor Confirmed:'
+                          : invoiceData.qtyBasis === 'picked'
+                            ? 'Driver Picked:'
+                            : invoiceData.qtyBasis === 'received'
+                              ? 'Branch Received:'
+                              : 'Chef Approved:'}
+                      </span>
                       <span>{formatDateTime(invoiceData.approvedDate)}</span>
                     </div>
                   )}
