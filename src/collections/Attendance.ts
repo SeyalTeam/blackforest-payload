@@ -190,17 +190,58 @@ const Attendance: CollectionConfig = {
           }
 
           // Update the User's lastLoginBranch to match the attendance branch, 
-          // so the user profile stays perfectly in sync with where they just punched in.
+          // and for chefs/kitchen staff, sync branch & kitchenBranches (clearing stale kitchen/categories).
           if (doc.loginBranch) {
             const userId = typeof doc.user === 'string' ? doc.user : doc.user?.id;
             const branchId = typeof doc.loginBranch === 'string' ? doc.loginBranch : doc.loginBranch?.id;
             if (userId && branchId) {
               // We catch errors silently to prevent blocking attendance saves
               try {
+                const targetUser = await req.payload.findByID({
+                  collection: 'users',
+                  id: userId,
+                  depth: 0,
+                  overrideAccess: true,
+                }) as any;
+
+                const updatePayload: Record<string, unknown> = { lastLoginBranch: branchId };
+                const extraRoles = Array.isArray(targetUser?.additionalRoles)
+                  ? targetUser.additionalRoles
+                  : [];
+                const isChefOrKitchen =
+                  targetUser?.role === 'chef' ||
+                  targetUser?.role === 'kitchen' ||
+                  extraRoles.includes('chef') ||
+                  extraRoles.includes('kitchen') ||
+                  Boolean(targetUser?.isKitchen);
+
+                if (isChefOrKitchen) {
+                  const curBranch =
+                    typeof targetUser?.branch === 'string'
+                      ? targetUser.branch
+                      : targetUser?.branch?.id;
+                  const curKitchenBranches = Array.isArray(targetUser?.kitchenBranches)
+                    ? targetUser.kitchenBranches.map((b: any) =>
+                        typeof b === 'string' ? b : b?.id,
+                      )
+                    : [];
+                  const needsSync =
+                    curBranch !== branchId ||
+                    curKitchenBranches.length !== 1 ||
+                    curKitchenBranches[0] !== branchId;
+
+                  if (needsSync) {
+                    updatePayload.branch = branchId;
+                    updatePayload.kitchenBranches = [branchId];
+                    updatePayload.kitchen = [];
+                    updatePayload.categories = [];
+                  }
+                }
+
                 await req.payload.update({
                   collection: 'users',
                   id: userId,
-                  data: { lastLoginBranch: branchId },
+                  data: updatePayload as any,
                   overrideAccess: true,
                 });
               } catch (e) {
