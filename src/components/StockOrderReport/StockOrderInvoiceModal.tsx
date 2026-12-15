@@ -405,7 +405,6 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                         <th style={{ textAlign: 'center', width: '74px' }}>HSN</th>
                         <th style={{ textAlign: 'right', width: '58px' }}>Qty</th>
                         <th style={{ textAlign: 'right', width: '74px' }}>MRP (₹)</th>
-                        <th style={{ textAlign: 'right', width: '58px' }}>Disc %</th>
                         <th style={{ textAlign: 'right', width: '80px' }}>Rate (₹)</th>
                         <th style={{ textAlign: 'right', width: '86px' }}>Taxable (₹)</th>
                         <th style={{ textAlign: 'right', width: '54px' }}>GST %</th>
@@ -423,7 +422,6 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                           <td style={{ textAlign: 'center' }}>{item.hsnCode || '-'}</td>
                           <td style={{ textAlign: 'right', fontWeight: 600 }}>{item.qty}</td>
                           <td style={{ textAlign: 'right' }}>{formatMoney(item.mrpUnitPrice)}</td>
-                          <td style={{ textAlign: 'right' }}>{item.discountPercentage}%</td>
                           <td style={{ textAlign: 'right', fontWeight: 600 }}>
                             {formatMoney(item.discountedUnitPrice)}
                           </td>

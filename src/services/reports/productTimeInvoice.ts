@@ -295,6 +295,8 @@ export const getProductTimeInvoiceData = async (
       }
 
       const preparedById = extractId(item.preparedBy)
+      const isChefPrepared = Boolean(preparedById || item.preparedAt)
+      if (!isChefPrepared) continue
       if (chefFilter && chefFilter !== 'all' && preparedById !== chefFilter) continue
 
       const qty = toFinite(item.quantity)

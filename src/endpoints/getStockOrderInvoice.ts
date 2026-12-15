@@ -190,11 +190,10 @@ export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promi
     // Table columns (sum = 531pt for A4 width 595 - 64)
     const cols = [
       { key: 'sno', label: '#', width: 22, align: 'center' as const },
-      { key: 'name', label: 'Item', width: 138, align: 'left' as const },
+      { key: 'name', label: 'Item', width: 172, align: 'left' as const },
       { key: 'hsn', label: 'HSN', width: 42, align: 'center' as const },
       { key: 'qty', label: 'Qty', width: 34, align: 'right' as const },
       { key: 'mrp', label: 'MRP', width: 42, align: 'right' as const },
-      { key: 'disc', label: 'Disc%', width: 34, align: 'right' as const },
       { key: 'rate', label: 'Rate', width: 46, align: 'right' as const },
       { key: 'taxable', label: 'Taxable', width: 52, align: 'right' as const },
       { key: 'gstPct', label: 'GST%', width: 31, align: 'right' as const },
@@ -259,7 +258,6 @@ export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promi
           item.hsnCode || '-',
           String(item.qty),
           formatMoney(item.mrpUnitPrice),
-          `${item.discountPercentage}%`,
           formatMoney(item.discountedUnitPrice),
           formatMoney(item.taxableAmount),
           `${item.gstRate}%`,
@@ -270,7 +268,7 @@ export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promi
         let x = pageLeft
         cols.forEach((col, colIdx) => {
           doc
-            .font(colIdx === 10 ? fontBold : fontRegular)
+            .font(colIdx === 9 ? fontBold : fontRegular)
             .text(cells[colIdx], x + 2, y + 2, {
               width: col.width - 4,
               align: col.align,

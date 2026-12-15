@@ -2139,7 +2139,12 @@ const ProductTimeReport: React.FC = () => {
             type="button"
             className="export-icon-btn"
             onClick={() => setInvoiceModalOpen(true)}
-            disabled={!selectedBranch || selectedBranch === 'all' || loadingMeta}
+            disabled={
+              !selectedBranch ||
+              selectedBranch === 'all' ||
+              (stationType === 'kitchen' && !selectedKitchen) ||
+              loadingMeta
+            }
             title="Tax Invoice (Factory Percentage Format)"
             aria-label="Tax Invoice"
           >
