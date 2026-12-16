@@ -339,7 +339,10 @@ const GSTReport: React.FC = () => {
       const endStr = toLocalDateStr(endDate)
       const response = await fetch('/api/graphql', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-report-source': 'gst-report',
+        },
         body: JSON.stringify({
           query: queryStr,
           variables: { filter: { startDate: startStr, endDate: endStr, branch: selectedBranch, gstFilter: gstFilter } },
@@ -404,7 +407,10 @@ const GSTReport: React.FC = () => {
 
       const response = await fetch('/api/graphql', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-report-source': 'gst-report',
+        },
         body: JSON.stringify({
           query: GST_REPORT_QUERY,
           variables: { filter: { startDate: startStr, endDate: endStr, branch, gstFilter: mode } },

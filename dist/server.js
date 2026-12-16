@@ -1504,6 +1504,7 @@ var init_wsGateway = __esm({
         senderRole: input.senderRole || null,
         text: input.text,
         messageType: input.messageType || "text",
+        metadata: input.metadata || null,
         createdAt: input.createdAt || nowISO(),
         recipientAudience: input.recipientAudience,
         recipientUserId: input.recipientUserId || null,
@@ -1897,7 +1898,7 @@ var init_appVersionGuard = __esm({
 });
 
 // src/collections/Users.ts
-var getRelationshipID, getRelationshipIDs, canManageChefDetails, canUpdateChefDetails, cachedMenuSettings, cachedMenuSettingsAt, clearMenuSettingsCache, Users;
+var getRelationshipID, getRelationshipIDs, EMPLOYEE_LINKED_ROLES, canManageChefDetails, canUpdateChefDetails, cachedMenuSettings, cachedMenuSettingsAt, clearMenuSettingsCache, Users;
 var init_Users = __esm({
   "src/collections/Users.ts"() {
     "use strict";
@@ -1948,6 +1949,19 @@ var init_Users = __esm({
       }
       return value.map((item) => getRelationshipID(item)).filter((id) => Boolean(id));
     };
+    EMPLOYEE_LINKED_ROLES = [
+      "waiter",
+      "cashier",
+      "supervisor",
+      "delivery",
+      "driver",
+      "chef",
+      "kitchen",
+      "store_keeper",
+      "manager",
+      "account",
+      "watcher"
+    ];
     canManageChefDetails = (role) => role === "superadmin" || role === "admin" || role === "branch";
     canUpdateChefDetails = ({ req, id }) => {
       if (!req?.user) return false;
@@ -2018,6 +2032,36 @@ var init_Users = __esm({
           }
         },
         {
+          name: "additionalRoles",
+          label: "Additional Roles",
+          type: "select",
+          hasMany: true,
+          options: [
+            { label: "Manager", value: "manager" },
+            { label: "Account", value: "account" },
+            { label: "Delivery", value: "delivery" },
+            { label: "Branch", value: "branch" },
+            { label: "Company", value: "company" },
+            { label: "Factory", value: "factory" },
+            { label: "Kitchen", value: "kitchen" },
+            { label: "Chef", value: "chef" },
+            { label: "Cashier", value: "cashier" },
+            { label: "Waiter", value: "waiter" },
+            { label: "Supervisor", value: "supervisor" },
+            { label: "Driver", value: "driver" },
+            { label: "Store Keeper", value: "store_keeper" },
+            { label: "Watcher", value: "watcher" }
+          ],
+          required: false,
+          admin: {
+            description: "Optional secondary roles for staff who work across multiple apps (e.g. Waiter + Chef, or Cashier + Waiter) under one Employee & Attendance record."
+          },
+          access: {
+            create: ({ req }) => req.user?.role === "superadmin",
+            update: ({ req }) => req.user?.role === "superadmin"
+          }
+        },
+        {
           type: "row",
           fields: [
             {
@@ -2048,7 +2092,10 @@ var init_Users = __esm({
           relationTo: "branches",
           required: false,
           admin: {
-            condition: ({ role, isKitchen }) => ["branch", "kitchen", "chef"].includes(role) && !Boolean(isKitchen)
+            condition: ({ role, additionalRoles }) => {
+              const extra = Array.isArray(additionalRoles) ? additionalRoles : [];
+              return ["branch", "kitchen", "chef"].includes(role) || extra.includes("branch") || extra.includes("kitchen") || extra.includes("chef");
+            }
           },
           access: {
             create: ({ req }) => req.user?.role === "superadmin",
@@ -2094,7 +2141,10 @@ var init_Users = __esm({
               required: false,
               admin: {
                 width: "50%",
-                condition: ({ role, isKitchen }) => Boolean(isKitchen) || ["kitchen", "chef"].includes(role)
+                condition: ({ role, additionalRoles, isKitchen }) => {
+                  const extra = Array.isArray(additionalRoles) ? additionalRoles : [];
+                  return Boolean(isKitchen) || ["kitchen", "chef"].includes(role) || extra.includes("kitchen") || extra.includes("chef");
+                }
               },
               filterOptions: ({ data }) => {
                 const kitchenBranches = data?.kitchenBranches;
@@ -2104,10 +2154,12 @@ var init_Users = __esm({
                       in: kitchenBranches.map((b) => typeof b === "object" ? b.id : b)
                     }
                   };
-                } else if (data?.branch) {
+                }
+                const branchId = getRelationshipID(data?.branch);
+                if (branchId) {
                   return {
                     branches: {
-                      contains: typeof data.branch === "object" ? data.branch.id : data.branch
+                      in: [branchId]
                     }
                   };
                 }
@@ -2132,7 +2184,10 @@ var init_Users = __esm({
               required: false,
               admin: {
                 width: "100%",
-                condition: ({ role, isKitchen }) => Boolean(isKitchen) || ["kitchen", "chef"].includes(role),
+                condition: ({ role, additionalRoles, isKitchen }) => {
+                  const extra = Array.isArray(additionalRoles) ? additionalRoles : [];
+                  return Boolean(isKitchen) || ["kitchen", "chef"].includes(role) || extra.includes("kitchen") || extra.includes("chef");
+                },
                 description: "Categories assigned to this chef for food preparation in the kitchen."
               },
               filterOptions: async ({ data, siblingData, id, req }) => {
@@ -2202,7 +2257,10 @@ var init_Users = __esm({
               required: false,
               admin: {
                 width: "100%",
-                condition: ({ role, isStock }) => Boolean(isStock) || role === "chef" && Boolean(isStock),
+                condition: ({ role, additionalRoles, isStock }) => {
+                  const extra = Array.isArray(additionalRoles) ? additionalRoles : [];
+                  return Boolean(isStock) || (role === "chef" || extra.includes("chef")) && Boolean(isStock);
+                },
                 description: "Categories assigned to this chef for stock order production & fulfillment."
               },
               filterOptions: () => {
@@ -2282,21 +2340,12 @@ var init_Users = __esm({
           relationTo: "employees",
           required: false,
           admin: {
-            condition: ({ role }) => ["waiter", "cashier", "supervisor", "delivery", "driver", "chef", "kitchen", "store_keeper", "manager", "watcher"].includes(
-              role
-            )
-          },
-          filterOptions: ({ siblingData, req }) => {
-            if (req?.context?.syncFromEmployee) {
-              return true;
+            condition: ({ role, additionalRoles }) => {
+              const extra = Array.isArray(additionalRoles) ? additionalRoles : [];
+              return [role, ...extra].some(
+                (r) => EMPLOYEE_LINKED_ROLES.includes(r)
+              );
             }
-            const role = siblingData.role;
-            if (!role || !["waiter", "cashier", "supervisor", "delivery", "driver", "chef", "kitchen", "store_keeper", "manager", "watcher"].includes(
-              role
-            )) {
-              return false;
-            }
-            return { team: { equals: role } };
           },
           access: {
             create: ({ req }) => req.user?.role === "superadmin",
@@ -2618,6 +2667,19 @@ var init_Users = __esm({
               const updateData = {};
               if (deviceId) updateData.deviceId = deviceId;
               if (loginBranchId) updateData.lastLoginBranch = loginBranchId;
+              const userAdditionalRoles = Array.isArray(user.additionalRoles) ? user.additionalRoles : [];
+              const isChefOrKitchen = user.role === "chef" || user.role === "kitchen" || userAdditionalRoles.includes("chef") || userAdditionalRoles.includes("kitchen") || Boolean(user.isKitchen);
+              if (isChefOrKitchen && loginBranchId) {
+                const currentBranchId = getRelationshipID(user.branch);
+                const currentKitchenBranches = getRelationshipIDs(user.kitchenBranches);
+                const needsBranchSync = currentBranchId !== loginBranchId || currentKitchenBranches.length !== 1 || currentKitchenBranches[0] !== loginBranchId;
+                if (needsBranchSync) {
+                  updateData.branch = loginBranchId;
+                  updateData.kitchenBranches = [loginBranchId];
+                  updateData.kitchen = [];
+                  updateData.categories = [];
+                }
+              }
               if (Object.keys(updateData).length > 0) {
                 await req.payload.update({
                   collection: "users",
@@ -3155,7 +3217,11 @@ var init_Users = __esm({
                 if (!Array.isArray(resolvedKitchenBranches) || resolvedKitchenBranches.length === 0) {
                   throw new Error("At least one Kitchen Branch is required when Kitchen checkbox is enabled");
                 }
-                nextData.branch = null;
+                const resolvedBranchValue = nextData.branch ?? (operation === "update" ? originalDoc?.branch : void 0);
+                if (!resolvedBranchValue) {
+                  const firstKbId = getRelationshipID(resolvedKitchenBranches[0]);
+                  if (firstKbId) nextData.branch = firstKbId;
+                }
               }
               const resolvedCompany = nextData.company ?? (operation === "update" ? originalDoc?.company : void 0);
               if (resolvedRole === "company" && !resolvedCompany) {
@@ -3184,17 +3250,26 @@ var init_Users = __esm({
         afterChange: [
           async ({ doc, req }) => {
             if (req.context?.skipChefCategorySync) return doc;
-            if (doc && doc.role === "chef") {
+            const docAdditionalRoles = Array.isArray(doc?.additionalRoles) ? doc.additionalRoles : [];
+            const isChefUser = Boolean(doc && (doc.role === "chef" || docAdditionalRoles.includes("chef")));
+            if (isChefUser) {
               const currentChefId = String(doc.id);
               const assignedCategoryIds = getRelationshipIDs(doc.categories);
-              if (assignedCategoryIds.length > 0) {
+              const currentChefKitchenIds = getRelationshipIDs(doc.kitchen);
+              if (assignedCategoryIds.length > 0 && currentChefKitchenIds.length > 0) {
                 try {
                   const conflictingChefsResult = await req.payload.find({
                     collection: "users",
                     where: {
                       and: [
                         { id: { not_equals: currentChefId } },
-                        { role: { equals: "chef" } },
+                        {
+                          or: [
+                            { role: { equals: "chef" } },
+                            { additionalRoles: { in: ["chef"] } }
+                          ]
+                        },
+                        { kitchen: { in: currentChefKitchenIds } },
                         { categories: { in: assignedCategoryIds } }
                       ]
                     },
@@ -3255,10 +3330,12 @@ var init_Users = __esm({
                     if (otherId && otherId !== currentChefId) {
                       const otherK = getRelationshipIDs(other.kitchenCategories);
                       const otherS = getRelationshipIDs(other.stockCategories);
-                      const removedKitchen = otherK.filter((id) => currentChefKitchenCats.includes(id));
+                      const otherKitchenIds = getRelationshipIDs(other.kitchen);
+                      const sharesKitchen = currentChefKitchenIds.length > 0 && otherKitchenIds.some((kId) => currentChefKitchenIds.includes(kId));
+                      const removedKitchen = sharesKitchen ? otherK.filter((id) => currentChefKitchenCats.includes(id)) : [];
                       const removedStock = otherS.filter((id) => currentChefStockCats.includes(id));
                       if (removedKitchen.length > 0 || removedStock.length > 0) {
-                        const newOtherK = otherK.filter((id) => !currentChefKitchenCats.includes(id));
+                        const newOtherK = sharesKitchen ? otherK.filter((id) => !currentChefKitchenCats.includes(id)) : otherK;
                         const newOtherS = otherS.filter((id) => !currentChefStockCats.includes(id));
                         other.kitchenCategories = newOtherK;
                         other.stockCategories = newOtherS;
@@ -8955,9 +9032,9 @@ var init_customerRewards = __esm({
       }
       return Math.min(100, Math.max(0, value));
     };
-    isValidTimezone = (timezone34) => {
+    isValidTimezone = (timezone36) => {
       try {
-        new Intl.DateTimeFormat("en-US", { timeZone: timezone34 });
+        new Intl.DateTimeFormat("en-US", { timeZone: timezone36 });
         return true;
       } catch {
         return false;
@@ -8984,12 +9061,12 @@ var init_customerRewards = __esm({
       if (!match) return null;
       return `${match[1].padStart(2, "0")}:${match[2]}`;
     };
-    toDateKeyInTimezone = (value, timezone34) => {
+    toDateKeyInTimezone = (value, timezone36) => {
       const normalizedDate = normalizeDateString(value);
       if (!normalizedDate) return null;
       const dateValue = new Date(normalizedDate);
       const formatter = new Intl.DateTimeFormat("en-CA", {
-        timeZone: timezone34,
+        timeZone: timezone36,
         year: "numeric",
         month: "2-digit",
         day: "2-digit"
@@ -9001,9 +9078,9 @@ var init_customerRewards = __esm({
       if (!year || !month || !day) return null;
       return `${year}-${month}-${day}`;
     };
-    toCurrentDateAndMinutesInTimezone = (timezone34, now) => {
+    toCurrentDateAndMinutesInTimezone = (timezone36, now) => {
       const formatter = new Intl.DateTimeFormat("en-CA", {
-        timeZone: timezone34,
+        timeZone: timezone36,
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
@@ -9346,10 +9423,10 @@ var init_customerRewards = __esm({
         return DEFAULT_CUSTOMER_REWARD_SETTINGS;
       }
     };
-    isRandomOfferProductAvailableNow = (row, timezone34, now = /* @__PURE__ */ new Date()) => {
+    isRandomOfferProductAvailableNow = (row, timezone36, now = /* @__PURE__ */ new Date()) => {
       if (!row.enabled) return false;
       const effectiveTimezone = normalizeTimezone(
-        timezone34,
+        timezone36,
         DEFAULT_CUSTOMER_REWARD_SETTINGS.randomCustomerOfferTimezone
       );
       const nowInfo = toCurrentDateAndMinutesInTimezone(effectiveTimezone, now);
@@ -13339,7 +13416,9 @@ var init_messaging = __esm({
       return hasDashboardChatAccess(user);
     };
     isStaffMessagingUser = (user) => {
-      return Boolean(user?.id && !isAdminMessagingUser(user) && normalizeRelationshipID(user.employee));
+      return Boolean(
+        user?.id && !isAdminMessagingUser(user) && (normalizeRelationshipID(user.employee) || user.role === "branch")
+      );
     };
     canAccessMessaging = (user) => {
       return isAdminMessagingUser(user) || isStaffMessagingUser(user);
@@ -13380,7 +13459,7 @@ var init_MessageThreads = __esm({
         overrideAccess: true
       });
       const employeeID = normalizeRelationshipID(staffUser?.employee);
-      if (!employeeID) {
+      if (!employeeID && staffUser?.role !== "branch") {
         throw new Error("Selected user must be linked to an employee before messaging can be used.");
       }
       if (operation === "create") {
@@ -13400,7 +13479,7 @@ var init_MessageThreads = __esm({
         }
       }
       data.staffUser = staffUserID;
-      data.employee = employeeID;
+      data.employee = employeeID || null;
       data.participantName = typeof staffUser?.name === "string" && staffUser.name.trim().length > 0 ? staffUser.name.trim() : typeof staffUser?.email === "string" && staffUser.email.trim().length > 0 ? staffUser.email.trim() : staffUserID;
       return data;
     };
@@ -13440,7 +13519,7 @@ var init_MessageThreads = __esm({
           name: "employee",
           type: "relationship",
           relationTo: "employees",
-          required: true,
+          required: false,
           index: true,
           admin: {
             readOnly: true
@@ -13541,6 +13620,9 @@ var init_Messages = __esm({
       if (doc?.messageType === "video") {
         return "Video";
       }
+      if (doc?.messageType === "report_rejection") {
+        return "Report Rejected";
+      }
       return "Message";
     };
     prepareMessageForCreate = async ({ data, req }) => {
@@ -13566,15 +13648,15 @@ var init_Messages = __esm({
       }
       const staffUserID = normalizeRelationshipID(thread.staffUser);
       const employeeID = normalizeRelationshipID(thread.employee);
-      if (!staffUserID || !employeeID) {
-        throw new Error("Message thread is missing participant links.");
+      if (!staffUserID) {
+        throw new Error("Message thread is missing participant user link.");
       }
       if (!canAccessMessaging(user)) {
         throw new Error("You do not have access to messaging.");
       }
       const trimmedText = typeof data?.text === "string" ? data.text.trim() : "";
       const attachmentID = normalizeRelationshipID(data?.attachment);
-      let messageType = "text";
+      let messageType = data?.messageType === "report_rejection" ? "report_rejection" : "text";
       if (attachmentID) {
         const attachment = await req.payload.findByID({
           collection: "message-attachments",
@@ -13588,7 +13670,7 @@ var init_Messages = __esm({
         if (normalizeRelationshipID(attachment.thread) !== threadID) {
           throw new Error("Attachment does not belong to this conversation.");
         }
-        if (normalizeRelationshipID(attachment.staffUser) !== staffUserID || normalizeRelationshipID(attachment.employee) !== employeeID) {
+        if (normalizeRelationshipID(attachment.staffUser) !== staffUserID || employeeID && normalizeRelationshipID(attachment.employee) !== employeeID) {
           throw new Error("Attachment participant mismatch.");
         }
         const attachmentType = resolveAttachmentMessageType(attachment);
@@ -13597,7 +13679,7 @@ var init_Messages = __esm({
         }
         messageType = attachmentType;
       }
-      if (!trimmedText && !attachmentID) {
+      if (!trimmedText && !attachmentID && messageType !== "report_rejection") {
         throw new Error("Message must include text, an image, or a video.");
       }
       const latestMessage = await req.payload.find({
@@ -13612,10 +13694,10 @@ var init_Messages = __esm({
         depth: 0,
         overrideAccess: true
       });
-      const isDashboardAdminSend = isAdminMessagingUser(user) && (isCoreAdminMessagingRole(user?.role) || user.id !== staffUserID || data?.recipientAudience === "staff");
+      const isDashboardAdminSend = isAdminMessagingUser(user) && (isCoreAdminMessagingRole(user?.role) || user.id !== staffUserID || data?.recipientAudience === "staff") || messageType === "report_rejection" && data?.recipientAudience === "staff";
       data.thread = threadID;
       data.staffUser = staffUserID;
-      data.employee = employeeID;
+      data.employee = employeeID || null;
       data.seq = latestMessage.docs.length > 0 ? Number(latestMessage.docs[0]?.seq || 0) + 1 : 1;
       data.senderUser = user.id;
       data.senderRole = user.role;
@@ -13623,6 +13705,9 @@ var init_Messages = __esm({
       data.messageType = messageType;
       data.attachment = attachmentID || null;
       data.text = trimmedText;
+      if (messageType !== "report_rejection") {
+        data.metadata = null;
+      }
       return data;
     };
     createInitialReceiptAndUpdateThread = async ({ doc, operation, req }) => {
@@ -13666,6 +13751,7 @@ var init_Messages = __esm({
           senderRole: doc.senderRole,
           text: doc.text || "",
           messageType: doc.messageType || "text",
+          metadata: doc.metadata || null,
           createdAt,
           recipientUserId: doc.recipientAudience === "staff" ? staffUserID : null,
           recipientAudience: doc.recipientAudience
@@ -13721,7 +13807,7 @@ var init_Messages = __esm({
           name: "employee",
           type: "relationship",
           relationTo: "employees",
-          required: true,
+          required: false,
           index: true,
           admin: {
             readOnly: true
@@ -13774,7 +13860,8 @@ var init_Messages = __esm({
           options: [
             { label: "Text", value: "text" },
             { label: "Image", value: "image" },
-            { label: "Video", value: "video" }
+            { label: "Video", value: "video" },
+            { label: "Report Rejection", value: "report_rejection" }
           ],
           required: true,
           index: true,
@@ -13797,6 +13884,15 @@ var init_Messages = __esm({
           required: false,
           admin: {
             description: "Optional text or caption. Required when no attachment is provided."
+          }
+        },
+        {
+          name: "metadata",
+          type: "json",
+          required: false,
+          admin: {
+            readOnly: true,
+            description: "Structured metadata for rich system/rejection cards."
           }
         }
       ],
@@ -15189,6 +15285,34 @@ var init_ClosingEntries = __esm({
               doc.totalBills = 0;
               doc.systemSales = 0;
             }
+            if ((operation === "create" || req.context?.recalculateExpenses) && doc.branch) {
+              try {
+                const windowEnd = operation === "update" && originalDoc?.createdAt ? new Date(originalDoc.createdAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+                const branchIdStr = typeof doc.branch === "object" && doc.branch !== null ? doc.branch.id || doc.branch._id || doc.branch : doc.branch;
+                const expensesRes = await req.payload.find({
+                  collection: "expenses",
+                  where: {
+                    and: [
+                      { branch: { equals: branchIdStr } },
+                      { createdAt: { greater_than: lastClosingTime } },
+                      { createdAt: { less_than_equal: windowEnd } }
+                    ]
+                  },
+                  limit: 1e3,
+                  pagination: false,
+                  depth: 0,
+                  overrideAccess: true
+                });
+                const incrementalExpenses = expensesRes.docs.reduce(
+                  (sum, exp) => sum + (Number(exp?.total) || 0),
+                  0
+                );
+                data.expenses = incrementalExpenses;
+                doc.expenses = incrementalExpenses;
+              } catch (err) {
+                req.payload.logger.error("Error calculating incremental expenses:", err);
+              }
+            }
             const d = doc.denominations || {};
             data.cash = (d.count2000 || 0) * 2e3 + (d.count500 || 0) * 500 + (d.count200 || 0) * 200 + (d.count100 || 0) * 100 + (d.count50 || 0) * 50 + (d.count20 || 0) * 20 + (d.count10 || 0) * 10 + (d.count5 || 0) * 5;
             doc.cash = data.cash;
@@ -15339,6 +15463,16 @@ var init_Expenses = __esm({
           }
         },
         {
+          name: "createdBy",
+          type: "relationship",
+          relationTo: "users",
+          index: true,
+          admin: {
+            readOnly: true,
+            description: "User who created/submitted this expense."
+          }
+        },
+        {
           name: "notes",
           type: "textarea",
           required: false,
@@ -15436,6 +15570,9 @@ var init_Expenses = __esm({
       hooks: {
         beforeChange: [
           async ({ req, operation, data }) => {
+            if (operation === "create" && req.user && !data.createdBy) {
+              data.createdBy = req.user.id;
+            }
             if (!data.cashierId && req.user) {
               const emp = req.user?.employee;
               const empId = typeof emp === "object" && emp !== null ? emp.id || emp._id : emp;
@@ -15522,12 +15659,166 @@ var init_Expenses = __esm({
 import dayjs4 from "dayjs";
 import utc4 from "dayjs/plugin/utc.js";
 import timezone4 from "dayjs/plugin/timezone.js";
-var getRelationshipID5, StockOrders, StockOrders_default;
+var createVerificationField2, getRelationshipID5, StockOrders, StockOrders_default;
 var init_StockOrders = __esm({
   "src/collections/StockOrders.ts"() {
     "use strict";
     dayjs4.extend(utc4);
     dayjs4.extend(timezone4);
+    createVerificationField2 = () => ({
+      name: "verification",
+      type: "group",
+      label: "Three-Step Verification",
+      fields: [
+        {
+          name: "overallStatus",
+          type: "select",
+          label: "Overall Verification Status",
+          defaultValue: "pending",
+          options: [
+            { label: "Pending", value: "pending" },
+            { label: "Partially Verified", value: "partially_verified" },
+            { label: "Fully Verified", value: "verified" },
+            { label: "Rejected", value: "rejected" }
+          ],
+          admin: {
+            readOnly: true
+          }
+        },
+        {
+          name: "accountant",
+          type: "group",
+          label: "Accountant / Office Admin Verification (Step 1)",
+          fields: [
+            {
+              name: "status",
+              type: "select",
+              defaultValue: "pending",
+              options: [
+                { label: "Pending", value: "pending" },
+                { label: "Verified", value: "verified" },
+                { label: "Rejected", value: "rejected" },
+                { label: "Skipped", value: "skipped" }
+              ]
+            },
+            {
+              name: "notes",
+              type: "textarea",
+              label: "Accountant Notes"
+            },
+            {
+              name: "verifiedBy",
+              type: "relationship",
+              relationTo: "users",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByName",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByRole",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedAt",
+              type: "date",
+              admin: { readOnly: true }
+            }
+          ]
+        },
+        {
+          name: "watcher",
+          type: "group",
+          label: "Watcher Verification (Step 2)",
+          fields: [
+            {
+              name: "status",
+              type: "select",
+              defaultValue: "pending",
+              options: [
+                { label: "Pending", value: "pending" },
+                { label: "Verified", value: "verified" },
+                { label: "Rejected", value: "rejected" },
+                { label: "Skipped", value: "skipped" }
+              ]
+            },
+            {
+              name: "notes",
+              type: "textarea",
+              label: "Watcher Notes"
+            },
+            {
+              name: "verifiedBy",
+              type: "relationship",
+              relationTo: "users",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByName",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByRole",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedAt",
+              type: "date",
+              admin: { readOnly: true }
+            }
+          ]
+        },
+        {
+          name: "manager",
+          type: "group",
+          label: "Manager Verification (Step 3)",
+          fields: [
+            {
+              name: "status",
+              type: "select",
+              defaultValue: "pending",
+              options: [
+                { label: "Pending", value: "pending" },
+                { label: "Verified", value: "verified" },
+                { label: "Rejected", value: "rejected" },
+                { label: "Skipped", value: "skipped" }
+              ]
+            },
+            {
+              name: "notes",
+              type: "textarea",
+              label: "Manager Notes"
+            },
+            {
+              name: "verifiedBy",
+              type: "relationship",
+              relationTo: "users",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByName",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedByRole",
+              type: "text",
+              admin: { readOnly: true }
+            },
+            {
+              name: "verifiedAt",
+              type: "date",
+              admin: { readOnly: true }
+            }
+          ]
+        }
+      ]
+    });
     getRelationshipID5 = (value) => {
       if (!value) return null;
       if (typeof value === "string") return value.trim();
@@ -16001,7 +16292,8 @@ var init_StockOrders = __esm({
                 { label: "picked", value: "picked" },
                 { label: "Received", value: "received" }
               ]
-            }
+            },
+            createVerificationField2()
           ]
         },
         // REMOVED ALL total* fields — you said you calculate them in your script
@@ -16046,7 +16338,8 @@ var init_StockOrders = __esm({
           type: "text",
           index: true,
           admin: { description: "Name of the cashier who created/submitted the stock order." }
-        }
+        },
+        createVerificationField2()
       ],
       timestamps: true
     };
@@ -16410,11 +16703,24 @@ var init_DealerBillings = __esm({
               ]
             }
           ]
+        },
+        {
+          name: "createdBy",
+          type: "relationship",
+          relationTo: "users",
+          index: true,
+          admin: {
+            readOnly: true,
+            description: "User who created/submitted this dealer bill."
+          }
         }
       ],
       hooks: {
         beforeChange: [
           async ({ req, operation, data, originalDoc }) => {
+            if (operation === "create" && req.user && !data.createdBy) {
+              data.createdBy = req.user.id;
+            }
             if (!data.cashierId && req.user) {
               const emp = req.user?.employee;
               const empId = typeof emp === "object" && emp !== null ? emp.id || emp._id : emp;
@@ -22341,11 +22647,12 @@ var init_closingEntry = __esm({
           const billingBranchId = toExpenseBranchId(billing.branch);
           return billingBranchId === branchId;
         });
+        const istStartOfDayMs = new Date(startOfDay).getTime() - (5 * 60 + 30) * 60 * 1e3;
         const entriesWithMetrics = sortedEntries.map((entry, entryIndex) => {
           const entryTime = new Date(entry.createdAt).getTime();
-          const prevTime = entryIndex === 0 ? new Date(startOfDay).getTime() : new Date(sortedEntries[entryIndex - 1]?.createdAt || startOfDay).getTime();
+          const prevTime = entryIndex === 0 ? istStartOfDayMs : new Date(sortedEntries[entryIndex - 1]?.createdAt || startOfDay).getTime();
           const relevantExpenses = branchExpenses.filter((expense) => {
-            const expenseTime = new Date(toDateString(expense.date)).getTime();
+            const expenseTime = new Date(toDateString(expense.createdAt || expense.date)).getTime();
             return expenseTime > prevTime && expenseTime <= entryTime;
           });
           const prevIso = new Date(prevTime).toISOString();
@@ -24545,7 +24852,7 @@ var init_stockOrder = __esm({
           stat.totalOrders++;
         }
         if (order.items && Array.isArray(order.items)) {
-          order.items.forEach((item) => {
+          order.items.forEach((item, itemIdx) => {
             const prodId = typeof item.product === "object" ? item.product?.id : item.product;
             const productData = productMap.get(prodId);
             if (!productData) return;
@@ -24662,7 +24969,11 @@ var init_stockOrder = __esm({
                 sntUpdatedByName: sntUpdaterName,
                 conUpdatedByName: conUpdaterName,
                 picUpdatedByName: picUpdaterName,
-                recUpdatedByName: ""
+                recUpdatedByName: "",
+                orderId: order.id ? String(order.id) : void 0,
+                itemId: item?.id ? String(item.id) : item?._id ? String(item._id) : void 0,
+                itemIndex: itemIdx,
+                verificationJson: item?.verification ? JSON.stringify(item.verification) : null
               });
             }
           });
@@ -24826,7 +25137,7 @@ var init_stockOrderInvoice = __esm({
         case "ordered":
           return raw;
         default:
-          return "sending";
+          return "confirmed";
       }
     };
     getItemQtyForBasis = (item, basis) => {
@@ -25058,10 +25369,12 @@ var init_stockOrderInvoice = __esm({
           if (chefFilterIds.length > 0 && !chefFilterIds.includes(sendingUserId)) continue;
           const qty = getItemQtyForBasis(item, qtyBasis);
           if (qty <= 0) continue;
-          if (item.sendingDate && (!latestApprovedDate || item.sendingDate > latestApprovedDate)) {
-            latestApprovedDate = item.sendingDate;
+          const stageDate = qtyBasis === "confirmed" ? item.confirmedDate || item.sendingDate : qtyBasis === "picked" ? item.pickedDate || item.confirmedDate : qtyBasis === "received" ? item.receivedDate || item.pickedDate : item.sendingDate;
+          if (stageDate && (!latestApprovedDate || stageDate > latestApprovedDate)) {
+            latestApprovedDate = stageDate;
           }
-          const chefName = sendingUserId ? userMap.get(sendingUserId) || "" : "";
+          const stageUserId = qtyBasis === "confirmed" ? extractId(item.confirmedUpdatedBy) || sendingUserId : qtyBasis === "picked" ? extractId(item.pickedUpdatedBy) || extractId(item.confirmedUpdatedBy) : sendingUserId;
+          const chefName = stageUserId ? userMap.get(stageUserId) || "" : "";
           if (chefName) allChefNames.add(chefName);
           let mrpUnitPrice = toFinite(product?.defaultPriceDetails?.price);
           if (mrpUnitPrice <= 0) {
@@ -25389,11 +25702,10 @@ var init_getStockOrderInvoice = __esm({
         y += 8;
         const cols = [
           { key: "sno", label: "#", width: 22, align: "center" },
-          { key: "name", label: "Item", width: 138, align: "left" },
+          { key: "name", label: "Item", width: 172, align: "left" },
           { key: "hsn", label: "HSN", width: 42, align: "center" },
           { key: "qty", label: "Qty", width: 34, align: "right" },
           { key: "mrp", label: "MRP", width: 42, align: "right" },
-          { key: "disc", label: "Disc%", width: 34, align: "right" },
           { key: "rate", label: "Rate", width: 46, align: "right" },
           { key: "taxable", label: "Taxable", width: 52, align: "right" },
           { key: "gstPct", label: "GST%", width: 31, align: "right" },
@@ -25440,7 +25752,6 @@ var init_getStockOrderInvoice = __esm({
               item.hsnCode || "-",
               String(item.qty),
               formatMoney(item.mrpUnitPrice),
-              `${item.discountPercentage}%`,
               formatMoney(item.discountedUnitPrice),
               formatMoney(item.taxableAmount),
               `${item.gstRate}%`,
@@ -25449,7 +25760,7 @@ var init_getStockOrderInvoice = __esm({
             ];
             let x = pageLeft;
             cols.forEach((col, colIdx) => {
-              doc.font(colIdx === 10 ? fontBold : fontRegular).text(cells[colIdx], x + 2, y + 2, {
+              doc.font(colIdx === 9 ? fontBold : fontRegular).text(cells[colIdx], x + 2, y + 2, {
                 width: col.width - 4,
                 align: col.align
               });
@@ -25618,19 +25929,470 @@ var init_getStockOrderInvoice = __esm({
   }
 });
 
-// src/endpoints/getAfterstockCustomerReport.ts
-import mongoose5 from "mongoose";
+// src/services/reports/productTimeInvoice.ts
 import dayjs17 from "dayjs";
 import utc17 from "dayjs/plugin/utc.js";
 import timezone17 from "dayjs/plugin/timezone.js";
-var getAfterstockCustomerReportHandler;
-var init_getAfterstockCustomerReport = __esm({
-  "src/endpoints/getAfterstockCustomerReport.ts"() {
+var roundMoney2, toFinite2, clampPercent2, toPaise2, fromPaise2, extractId2, getProductGstRate2, getProductTimeInvoiceData;
+var init_productTimeInvoice = __esm({
+  "src/services/reports/productTimeInvoice.ts"() {
     "use strict";
     init_reportScope();
     dayjs17.extend(utc17);
     dayjs17.extend(timezone17);
     dayjs17.tz.setDefault("Asia/Kolkata");
+    roundMoney2 = (value) => Number(value.toFixed(2));
+    toFinite2 = (value) => {
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+      if (typeof value === "string") {
+        const parsed = Number.parseFloat(value);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      return 0;
+    };
+    clampPercent2 = (value) => Math.min(100, Math.max(0, toFinite2(value)));
+    toPaise2 = (value) => Math.max(0, Math.round(toFinite2(value) * 100));
+    fromPaise2 = (paise) => roundMoney2(Math.max(0, paise) / 100);
+    extractId2 = (raw) => {
+      if (!raw) return "";
+      if (typeof raw === "string") return raw.trim();
+      if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
+      if (typeof raw === "object" && raw !== null) {
+        const obj = raw;
+        if (obj.id != null) return extractId2(obj.id);
+        if (obj._id != null) return extractId2(obj._id);
+        if (obj.value != null) return extractId2(obj.value);
+        if (typeof obj.toHexString === "function") {
+          return obj.toHexString();
+        }
+      }
+      return "";
+    };
+    getProductGstRate2 = (product, branchId) => {
+      if (!product) return 0;
+      if (branchId && Array.isArray(product.branchOverrides)) {
+        const override = product.branchOverrides.find((ov) => extractId2(ov?.branch) === branchId);
+        if (override && typeof override.gst === "number" && Number.isFinite(override.gst)) {
+          return override.gst;
+        }
+      }
+      const gst = product?.defaultPriceDetails?.gst;
+      return typeof gst === "number" && Number.isFinite(gst) ? gst : 0;
+    };
+    getProductTimeInvoiceData = async (req, args) => {
+      const { payload } = req;
+      const branchParam = typeof args.branch === "string" ? args.branch.trim() : "";
+      const kitchenFilter = typeof args.kitchen === "string" ? args.kitchen.trim() : "";
+      const departmentFilter = typeof args.department === "string" ? args.department.trim() : "";
+      const categoryFilter = typeof args.category === "string" ? args.category.trim() : "";
+      const productFilter = typeof args.product === "string" ? args.product.trim() : "";
+      const chefFilter = typeof args.chef === "string" ? args.chef.trim() : "";
+      if (!branchParam || branchParam === "all") {
+        throw new Error("Please select a specific branch to generate the Tax Invoice.");
+      }
+      const { branchIds } = await resolveReportBranchScope(req, branchParam);
+      const targetBranchId = branchIds && branchIds.length === 1 ? branchIds[0] : branchParam;
+      const start = args.startDate ? dayjs17.tz(args.startDate, "YYYY-MM-DD", "Asia/Kolkata").startOf("day") : dayjs17().tz("Asia/Kolkata").startOf("day");
+      const end = args.endDate ? dayjs17.tz(args.endDate, "YYYY-MM-DD", "Asia/Kolkata").endOf("day") : dayjs17().tz("Asia/Kolkata").endOf("day");
+      const { docs: rawBillings } = await payload.find({
+        collection: "billings",
+        where: {
+          and: [
+            { createdAt: { greater_than_equal: start.toISOString() } },
+            { createdAt: { less_than_equal: end.toISOString() } },
+            { branch: { equals: targetBranchId } },
+            { status: { not_equals: "cancelled" } }
+          ]
+        },
+        depth: 0,
+        limit: 5e3,
+        pagination: false,
+        sort: "createdAt"
+      });
+      if (rawBillings.length === 0) {
+        throw new Error("No billings found for the selected branch and date range.");
+      }
+      const [branchDoc, factorySettings] = await Promise.all([
+        payload.findByID({
+          collection: "branches",
+          id: targetBranchId,
+          depth: 1,
+          overrideAccess: true
+        }).catch(() => null),
+        typeof payload.findGlobal === "function" ? payload.findGlobal({
+          slug: "factory-settings",
+          depth: 0,
+          overrideAccess: true
+        }).catch(() => null) : Promise.resolve(null)
+      ]);
+      let companyDoc = typeof branchDoc?.company === "object" && branchDoc?.company !== null ? branchDoc.company : null;
+      if (!companyDoc) {
+        const companyId = extractId2(branchDoc?.company) || extractId2(rawBillings[0]?.company);
+        if (companyId) {
+          companyDoc = await payload.findByID({
+            collection: "companies",
+            id: companyId,
+            depth: 0,
+            overrideAccess: true
+          }).catch(() => null);
+        }
+      }
+      let kitchenCategoryIDSet = null;
+      let kitchenName = "";
+      if (kitchenFilter && kitchenFilter !== "all") {
+        const kitchen = await payload.findByID({
+          collection: "kitchens",
+          id: kitchenFilter,
+          depth: 0
+        }).catch(() => null);
+        if (kitchen) {
+          kitchenName = typeof kitchen.name === "string" ? kitchen.name.trim() : "";
+          if (Array.isArray(kitchen.categories)) {
+            kitchenCategoryIDSet = new Set(
+              kitchen.categories.map((c) => extractId2(c)).filter(Boolean)
+            );
+          }
+        }
+      }
+      const [deptRes, catRes] = await Promise.all([
+        payload.find({ collection: "departments", limit: 1e3, pagination: false, depth: 0 }),
+        payload.find({ collection: "categories", limit: 1e3, pagination: false, depth: 0 })
+      ]);
+      const deptMap = /* @__PURE__ */ new Map();
+      deptRes.docs.forEach((d) => {
+        deptMap.set(String(d.id), d.name || "");
+      });
+      const catMap = /* @__PURE__ */ new Map();
+      catRes.docs.forEach((c) => {
+        const deptId = extractId2(c.department);
+        catMap.set(String(c.id), {
+          name: c.name || "",
+          departmentId: deptId,
+          departmentName: deptId ? deptMap.get(deptId) || "No Department" : "No Department"
+        });
+      });
+      const productIds = /* @__PURE__ */ new Set();
+      const userIds = /* @__PURE__ */ new Set();
+      rawBillings.forEach((bill) => {
+        if (!Array.isArray(bill.items)) return;
+        bill.items.forEach((item) => {
+          const pid = extractId2(item.product);
+          if (pid) productIds.add(pid);
+          const prepBy = extractId2(item.preparedBy);
+          if (prepBy) userIds.add(prepBy);
+        });
+      });
+      const [productsRes, usersRes] = await Promise.all([
+        productIds.size > 0 ? payload.find({
+          collection: "products",
+          where: { id: { in: Array.from(productIds) } },
+          limit: productIds.size,
+          pagination: false,
+          depth: 0
+        }) : Promise.resolve({ docs: [] }),
+        userIds.size > 0 ? payload.find({
+          collection: "users",
+          where: { id: { in: Array.from(userIds) } },
+          limit: userIds.size,
+          pagination: false,
+          depth: 0
+        }) : Promise.resolve({ docs: [] })
+      ]);
+      const productMap = /* @__PURE__ */ new Map();
+      productsRes.docs.forEach((p) => {
+        productMap.set(String(p.id), p);
+      });
+      const userMap = /* @__PURE__ */ new Map();
+      usersRes.docs.forEach((u) => {
+        userMap.set(
+          String(u.id),
+          typeof u.name === "string" && u.name.trim() ? u.name.trim() : u.email || ""
+        );
+      });
+      const discountPercentage = clampPercent2(branchDoc?.factoryDiscountPercentage ?? 0);
+      const branchDefaultGstMode = factorySettings?.gstMode === "exclusive" || branchDoc?.gstMode === "exclusive" ? "exclusive" : "inclusive";
+      const effectiveGstMode = args.gstMode === "inclusive" || args.gstMode === "exclusive" ? args.gstMode : branchDefaultGstMode;
+      const aggregatedLines = /* @__PURE__ */ new Map();
+      const allChefNames = /* @__PURE__ */ new Set();
+      const includedOrderNumbers = [];
+      let earliestOrderDate = "";
+      let latestOrderDate = "";
+      for (const bill of rawBillings) {
+        if (!Array.isArray(bill.items)) continue;
+        let billHasMatchingItem = false;
+        for (const item of bill.items) {
+          const itemStatus = typeof item?.status === "string" ? item.status.toLowerCase() : "";
+          if (itemStatus === "cancelled") continue;
+          const pid = extractId2(item.product);
+          if (!pid) continue;
+          if (productFilter && productFilter !== "all" && pid !== productFilter) continue;
+          const product = productMap.get(pid);
+          const catId = extractId2(product?.category);
+          const catData = catId ? catMap.get(catId) : null;
+          if (kitchenCategoryIDSet && !kitchenCategoryIDSet.has(catId)) continue;
+          if (categoryFilter && categoryFilter !== "all" && catId !== categoryFilter) continue;
+          if (departmentFilter && departmentFilter !== "all" && catData?.departmentId !== departmentFilter) {
+            continue;
+          }
+          const preparedById = extractId2(item.preparedBy);
+          const isChefPrepared = Boolean(preparedById || item.preparedAt);
+          if (!isChefPrepared) continue;
+          if (chefFilter && chefFilter !== "all" && preparedById !== chefFilter) continue;
+          const qty = toFinite2(item.quantity);
+          if (qty <= 0) continue;
+          billHasMatchingItem = true;
+          const chefName = preparedById ? userMap.get(preparedById) || "" : "";
+          if (chefName) allChefNames.add(chefName);
+          let mrpUnitPrice = toFinite2(product?.defaultPriceDetails?.price);
+          if (mrpUnitPrice <= 0) {
+            mrpUnitPrice = toFinite2(item.unitPrice);
+          }
+          if (mrpUnitPrice <= 0) {
+            const subtotal = toFinite2(item.subtotal);
+            if (subtotal > 0) mrpUnitPrice = roundMoney2(subtotal / qty);
+          }
+          const gstRate = getProductGstRate2(product, targetBranchId);
+          const hsnCode = typeof product?.hsnCode === "string" ? product.hsnCode.trim() : "";
+          const unit = typeof product?.defaultPriceDetails?.unit === "string" ? product.defaultPriceDetails.unit : "pcs";
+          const existing = aggregatedLines.get(pid);
+          if (existing) {
+            existing.qty += qty;
+            if (chefName) existing.chefNames.add(chefName);
+          } else {
+            const chefs = /* @__PURE__ */ new Set();
+            if (chefName) chefs.add(chefName);
+            aggregatedLines.set(pid, {
+              productId: pid,
+              productName: product?.name || item.name || "Product",
+              categoryName: catData?.name || "Uncategorized",
+              departmentName: catData?.departmentName || "No Department",
+              hsnCode,
+              unit,
+              qty,
+              mrpUnitPrice,
+              gstRate,
+              chefNames: chefs
+            });
+          }
+        }
+        if (billHasMatchingItem) {
+          if (bill.invoiceNumber) includedOrderNumbers.push(String(bill.invoiceNumber));
+          if (bill.createdAt && (!earliestOrderDate || bill.createdAt < earliestOrderDate)) {
+            earliestOrderDate = bill.createdAt;
+          }
+          if (bill.createdAt && (!latestOrderDate || bill.createdAt > latestOrderDate)) {
+            latestOrderDate = bill.createdAt;
+          }
+        }
+      }
+      if (aggregatedLines.size === 0) {
+        throw new Error("No matching kitchen items found for the selected filters.");
+      }
+      let totalQty = 0;
+      let totalMrpInPaise = 0;
+      let totalDiscountInPaise = 0;
+      let totalTaxableInPaise = 0;
+      let totalCgstInPaise = 0;
+      let totalSgstInPaise = 0;
+      let totalGstInPaise = 0;
+      let totalLineInPaise = 0;
+      const gstSlabMap = /* @__PURE__ */ new Map();
+      const items = Array.from(aggregatedLines.values()).sort((a, b) => {
+        const deptCmp = a.departmentName.localeCompare(b.departmentName);
+        if (deptCmp !== 0) return deptCmp;
+        const catCmp = a.categoryName.localeCompare(b.categoryName);
+        if (catCmp !== 0) return catCmp;
+        return a.productName.localeCompare(b.productName);
+      }).map((line) => {
+        const discountedUnitPrice = roundMoney2(line.mrpUnitPrice * (1 - discountPercentage / 100));
+        const mrpLineInPaise = toPaise2(line.mrpUnitPrice * line.qty);
+        const discountedLineInPaise = toPaise2(discountedUnitPrice * line.qty);
+        const discountLineInPaise = Math.max(0, mrpLineInPaise - discountedLineInPaise);
+        let taxableInPaise = 0;
+        let gstInPaise = 0;
+        let lineTotalInPaise = 0;
+        if (effectiveGstMode === "exclusive") {
+          taxableInPaise = discountedLineInPaise;
+          gstInPaise = line.gstRate > 0 ? Math.max(0, Math.round(taxableInPaise * line.gstRate / 100)) : 0;
+          lineTotalInPaise = taxableInPaise + gstInPaise;
+        } else {
+          lineTotalInPaise = discountedLineInPaise;
+          taxableInPaise = line.gstRate > 0 ? Math.min(
+            lineTotalInPaise,
+            Math.max(0, Math.round(lineTotalInPaise * 100 / (100 + line.gstRate)))
+          ) : lineTotalInPaise;
+          gstInPaise = lineTotalInPaise - taxableInPaise;
+        }
+        const cgstInPaise = Math.floor(gstInPaise / 2);
+        const sgstInPaise = gstInPaise - cgstInPaise;
+        totalQty += line.qty;
+        totalMrpInPaise += mrpLineInPaise;
+        totalDiscountInPaise += discountLineInPaise;
+        totalTaxableInPaise += taxableInPaise;
+        totalCgstInPaise += cgstInPaise;
+        totalSgstInPaise += sgstInPaise;
+        totalGstInPaise += gstInPaise;
+        totalLineInPaise += lineTotalInPaise;
+        const slab = gstSlabMap.get(line.gstRate) || {
+          taxableInPaise: 0,
+          cgstInPaise: 0,
+          sgstInPaise: 0,
+          gstInPaise: 0
+        };
+        slab.taxableInPaise += taxableInPaise;
+        slab.cgstInPaise += cgstInPaise;
+        slab.sgstInPaise += sgstInPaise;
+        slab.gstInPaise += gstInPaise;
+        gstSlabMap.set(line.gstRate, slab);
+        return {
+          productId: line.productId,
+          productName: line.productName,
+          categoryName: line.categoryName,
+          departmentName: line.departmentName,
+          hsnCode: line.hsnCode,
+          unit: line.unit,
+          qty: roundMoney2(line.qty),
+          mrpUnitPrice: roundMoney2(line.mrpUnitPrice),
+          discountPercentage,
+          discountedUnitPrice,
+          mrpLineTotal: fromPaise2(mrpLineInPaise),
+          discountAmount: fromPaise2(discountLineInPaise),
+          gstRate: line.gstRate,
+          taxableAmount: fromPaise2(taxableInPaise),
+          gstAmount: fromPaise2(gstInPaise),
+          cgstAmount: fromPaise2(cgstInPaise),
+          sgstAmount: fromPaise2(sgstInPaise),
+          lineTotal: fromPaise2(lineTotalInPaise),
+          chefNames: Array.from(line.chefNames).sort()
+        };
+      });
+      const gstSummary = Array.from(gstSlabMap.entries()).sort((a, b) => a[0] - b[0]).map(([gstRate, slab]) => ({
+        gstRate,
+        taxableAmount: fromPaise2(slab.taxableInPaise),
+        cgstAmount: fromPaise2(slab.cgstInPaise),
+        sgstAmount: fromPaise2(slab.sgstInPaise),
+        gstAmount: fromPaise2(slab.gstInPaise)
+      }));
+      const totalBeforeRoundOff = fromPaise2(totalLineInPaise);
+      const grandTotal = Math.round(totalBeforeRoundOff);
+      const roundOffAmount = roundMoney2(grandTotal - totalBeforeRoundOff);
+      const branchAbbr = (branchDoc?.name || "BRN").substring(0, 3).toUpperCase();
+      const kitAbbr = kitchenName ? `-${kitchenName.substring(0, 3).toUpperCase()}` : "";
+      const dateTag = dayjs17(latestOrderDate || earliestOrderDate || void 0).tz("Asia/Kolkata").format("YYMMDD");
+      return {
+        invoiceNumber: `KIT-${branchAbbr}${kitAbbr}-${dateTag}`,
+        isConsolidated: true,
+        orderCount: includedOrderNumbers.length,
+        includedOrderNumbers,
+        orderDate: earliestOrderDate,
+        deliveryDate: latestOrderDate,
+        approvedDate: "",
+        qtyBasis: "ordered",
+        gstMode: effectiveGstMode,
+        branchDefaultGstMode,
+        discountPercentage,
+        chefNames: Array.from(allChefNames).sort(),
+        seller: {
+          name: typeof factorySettings?.name === "string" && factorySettings.name.trim() || companyDoc?.name || "THE BLACK FOREST",
+          address: typeof factorySettings?.address === "string" && factorySettings.address.trim() || companyDoc?.hqAddress || "",
+          gstin: typeof factorySettings?.gst === "string" && factorySettings.gst.trim() || companyDoc?.gst || "",
+          phone: typeof factorySettings?.phone === "string" ? factorySettings.phone.trim() : "",
+          email: typeof factorySettings?.email === "string" ? factorySettings.email.trim() : "",
+          fssaiNumber: typeof factorySettings?.fssaiNumber === "string" ? factorySettings.fssaiNumber.trim() : "",
+          bankName: typeof factorySettings?.bankName === "string" ? factorySettings.bankName.trim() : "",
+          accountNumber: typeof factorySettings?.accountNumber === "string" ? factorySettings.accountNumber.trim() : "",
+          ifscCode: typeof factorySettings?.ifscCode === "string" ? factorySettings.ifscCode.trim() : "",
+          upiId: typeof factorySettings?.upiId === "string" ? factorySettings.upiId.trim() : ""
+        },
+        buyer: {
+          branchId: targetBranchId,
+          name: kitchenName ? `${branchDoc?.name || "Branch"} (${kitchenName})` : branchDoc?.name || "Branch",
+          address: branchDoc?.address || "",
+          phone: branchDoc?.phone || "",
+          email: branchDoc?.email || "",
+          gstin: branchDoc?.gst || ""
+        },
+        items,
+        gstSummary,
+        totals: {
+          totalLines: items.length,
+          totalQty: roundMoney2(totalQty),
+          totalMrpAmount: fromPaise2(totalMrpInPaise),
+          totalDiscountAmount: fromPaise2(totalDiscountInPaise),
+          totalTaxableAmount: fromPaise2(totalTaxableInPaise),
+          totalCgstAmount: fromPaise2(totalCgstInPaise),
+          totalSgstAmount: fromPaise2(totalSgstInPaise),
+          totalGstAmount: fromPaise2(totalGstInPaise),
+          totalBeforeRoundOff,
+          roundOffAmount,
+          grandTotal
+        }
+      };
+    };
+  }
+});
+
+// src/endpoints/getProductTimeInvoice.ts
+var getProductTimeInvoiceHandler;
+var init_getProductTimeInvoice = __esm({
+  "src/endpoints/getProductTimeInvoice.ts"() {
+    "use strict";
+    init_productTimeInvoice();
+    init_getStockOrderInvoice();
+    getProductTimeInvoiceHandler = async (req) => {
+      if (!req.user) {
+        return Response.json({ message: "Unauthorized" }, { status: 401 });
+      }
+      if (!req.url) {
+        return Response.json({ message: "Invalid URL" }, { status: 400 });
+      }
+      const url = new URL(req.url);
+      const format = url.searchParams.get("format") || "json";
+      try {
+        const data = await getProductTimeInvoiceData(req, {
+          branch: url.searchParams.get("branch"),
+          startDate: url.searchParams.get("startDate"),
+          endDate: url.searchParams.get("endDate"),
+          kitchen: url.searchParams.get("kitchen"),
+          department: url.searchParams.get("department"),
+          category: url.searchParams.get("category"),
+          product: url.searchParams.get("product"),
+          chef: url.searchParams.get("chef"),
+          gstMode: url.searchParams.get("gstMode")
+        });
+        if (format === "pdf") {
+          const pdfBuffer = await buildStockOrderInvoicePDF(data);
+          const safeFileName = data.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, "_");
+          return new Response(new Uint8Array(pdfBuffer), {
+            headers: {
+              "Content-Type": "application/pdf",
+              "Content-Disposition": `attachment; filename="${safeFileName}_kitchen_invoice.pdf"`
+            }
+          });
+        }
+        return Response.json(data);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Error generating product time invoice";
+        req.payload.logger.error(error);
+        return Response.json({ message }, { status: 400 });
+      }
+    };
+  }
+});
+
+// src/endpoints/getAfterstockCustomerReport.ts
+import mongoose5 from "mongoose";
+import dayjs18 from "dayjs";
+import utc18 from "dayjs/plugin/utc.js";
+import timezone18 from "dayjs/plugin/timezone.js";
+var getAfterstockCustomerReportHandler;
+var init_getAfterstockCustomerReport = __esm({
+  "src/endpoints/getAfterstockCustomerReport.ts"() {
+    "use strict";
+    init_reportScope();
+    dayjs18.extend(utc18);
+    dayjs18.extend(timezone18);
+    dayjs18.tz.setDefault("Asia/Kolkata");
     getAfterstockCustomerReportHandler = async (req) => {
       const { payload } = req;
       const startDateParam = typeof req.query.startDate === "string" ? req.query.startDate : (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
@@ -25641,11 +26403,11 @@ var init_getAfterstockCustomerReport = __esm({
       const startAndYear = parseInt(startDateParam.split("-")[0]);
       const startAndMonth = parseInt(startDateParam.split("-")[1]);
       const startAndDay = parseInt(startDateParam.split("-")[2]);
-      const startOfDay = dayjs17.tz(`${startAndYear}-${startAndMonth}-${startAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
+      const startOfDay = dayjs18.tz(`${startAndYear}-${startAndMonth}-${startAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
       const endAndYear = parseInt(endDateParam.split("-")[0]);
       const endAndMonth = parseInt(endDateParam.split("-")[1]);
       const endAndDay = parseInt(endDateParam.split("-")[2]);
-      const endOfDay = dayjs17.tz(`${endAndYear}-${endAndMonth}-${endAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
+      const endOfDay = dayjs18.tz(`${endAndYear}-${endAndMonth}-${endAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
       try {
         const { branchIds, errorResponse } = await resolveReportBranchScope(req, branchParam);
         if (errorResponse) return errorResponse;
@@ -25956,17 +26718,17 @@ var init_AfterstockCustomerReport = __esm({
 });
 
 // src/endpoints/getReviewReport.ts
-import dayjs18 from "dayjs";
-import utc18 from "dayjs/plugin/utc.js";
-import timezone18 from "dayjs/plugin/timezone.js";
+import dayjs19 from "dayjs";
+import utc19 from "dayjs/plugin/utc.js";
+import timezone19 from "dayjs/plugin/timezone.js";
 var getReviewReportHandler;
 var init_getReviewReport = __esm({
   "src/endpoints/getReviewReport.ts"() {
     "use strict";
     init_reportScope();
-    dayjs18.extend(utc18);
-    dayjs18.extend(timezone18);
-    dayjs18.tz.setDefault("Asia/Kolkata");
+    dayjs19.extend(utc19);
+    dayjs19.extend(timezone19);
+    dayjs19.tz.setDefault("Asia/Kolkata");
     getReviewReportHandler = async (req) => {
       const { payload } = req;
       const startDateParam = typeof req.query.startDate === "string" ? req.query.startDate : (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
@@ -25975,11 +26737,11 @@ var init_getReviewReport = __esm({
       const startAndYear = parseInt(startDateParam.split("-")[0]);
       const startAndMonth = parseInt(startDateParam.split("-")[1]);
       const startAndDay = parseInt(startDateParam.split("-")[2]);
-      const startOfDay = dayjs18.tz(`${startAndYear}-${startAndMonth}-${startAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
+      const startOfDay = dayjs19.tz(`${startAndYear}-${startAndMonth}-${startAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
       const endAndYear = parseInt(endDateParam.split("-")[0]);
       const endAndMonth = parseInt(endDateParam.split("-")[1]);
       const endAndDay = parseInt(endDateParam.split("-")[2]);
-      const endOfDay = dayjs18.tz(`${endAndYear}-${endAndMonth}-${endAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
+      const endOfDay = dayjs19.tz(`${endAndYear}-${endAndMonth}-${endAndDay}`, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
       try {
         const { branchIds, errorResponse } = await resolveReportBranchScope(req, branchParam);
         if (errorResponse) return errorResponse;
@@ -26670,15 +27432,15 @@ var init_BillingCustomers = __esm({
 });
 
 // src/collections/InstockEntries.ts
-import dayjs19 from "dayjs";
-import utc19 from "dayjs/plugin/utc.js";
-import timezone19 from "dayjs/plugin/timezone.js";
+import dayjs20 from "dayjs";
+import utc20 from "dayjs/plugin/utc.js";
+import timezone20 from "dayjs/plugin/timezone.js";
 var getRelationshipID6, InstockEntries, InstockEntries_default;
 var init_InstockEntries = __esm({
   "src/collections/InstockEntries.ts"() {
     "use strict";
-    dayjs19.extend(utc19);
-    dayjs19.extend(timezone19);
+    dayjs20.extend(utc20);
+    dayjs20.extend(timezone20);
     getRelationshipID6 = (value) => {
       if (!value) return null;
       if (typeof value === "string") return value.trim();
@@ -26754,7 +27516,7 @@ var init_InstockEntries = __esm({
                 throw new Error("Branch is required");
               }
               data.branch = branchId2;
-              const date = dayjs19().tz("Asia/Kolkata");
+              const date = dayjs20().tz("Asia/Kolkata");
               const dateStr = date.format("YYMMDD");
               let branchDoc = null;
               try {
@@ -26984,17 +27746,17 @@ var init_InstockEntries = __esm({
 });
 
 // src/endpoints/getInstockEntryReport.ts
-import dayjs20 from "dayjs";
-import utc20 from "dayjs/plugin/utc.js";
-import timezone20 from "dayjs/plugin/timezone.js";
+import dayjs21 from "dayjs";
+import utc21 from "dayjs/plugin/utc.js";
+import timezone21 from "dayjs/plugin/timezone.js";
 var getInstockEntryReportHandler;
 var init_getInstockEntryReport = __esm({
   "src/endpoints/getInstockEntryReport.ts"() {
     "use strict";
     init_reportScope();
-    dayjs20.extend(utc20);
-    dayjs20.extend(timezone20);
-    dayjs20.tz.setDefault("Asia/Kolkata");
+    dayjs21.extend(utc21);
+    dayjs21.extend(timezone21);
+    dayjs21.tz.setDefault("Asia/Kolkata");
     getInstockEntryReportHandler = async (req) => {
       if (!req.user) {
         return Response.json({ message: "Unauthorized" }, { status: 401 });
@@ -27008,8 +27770,8 @@ var init_getInstockEntryReport = __esm({
       const productFilter = url.searchParams.get("product");
       const dealerFilter = url.searchParams.get("dealer");
       const statusFilter = url.searchParams.get("status");
-      const start = startDateStr ? dayjs20.tz(startDateStr, "Asia/Kolkata").startOf("day") : dayjs20().tz("Asia/Kolkata").startOf("day");
-      const end = endDateStr ? dayjs20.tz(endDateStr, "Asia/Kolkata").endOf("day") : dayjs20().tz("Asia/Kolkata").endOf("day");
+      const start = startDateStr ? dayjs21.tz(startDateStr, "Asia/Kolkata").startOf("day") : dayjs21().tz("Asia/Kolkata").startOf("day");
+      const end = endDateStr ? dayjs21.tz(endDateStr, "Asia/Kolkata").endOf("day") : dayjs21().tz("Asia/Kolkata").endOf("day");
       try {
         const { branchIds, errorResponse } = await resolveReportBranchScope(req, branchFilter);
         if (errorResponse) return errorResponse;
@@ -27291,17 +28053,17 @@ var init_InstockEntryReport = __esm({
 });
 
 // src/endpoints/getDashboardStats.ts
-import dayjs21 from "dayjs";
-import utc21 from "dayjs/plugin/utc.js";
-import timezone21 from "dayjs/plugin/timezone.js";
+import dayjs22 from "dayjs";
+import utc22 from "dayjs/plugin/utc.js";
+import timezone22 from "dayjs/plugin/timezone.js";
 var getDashboardStatsHandler;
 var init_getDashboardStats = __esm({
   "src/endpoints/getDashboardStats.ts"() {
     "use strict";
     init_reportScope();
-    dayjs21.extend(utc21);
-    dayjs21.extend(timezone21);
-    dayjs21.tz.setDefault("Asia/Kolkata");
+    dayjs22.extend(utc22);
+    dayjs22.extend(timezone22);
+    dayjs22.tz.setDefault("Asia/Kolkata");
     getDashboardStatsHandler = async (req) => {
       const { payload } = req;
       const { startDate, endDate, branch, source, department, category, product } = req.query;
@@ -27312,8 +28074,8 @@ var init_getDashboardStats = __esm({
         if (Array.isArray(branchIds) && branchIds.length === 0) {
           return Response.json([]);
         }
-        const start = startDate ? dayjs21(startDate).tz("Asia/Kolkata").startOf("day") : dayjs21().tz("Asia/Kolkata").startOf("day");
-        const end = endDate ? dayjs21(endDate).tz("Asia/Kolkata").endOf("day") : dayjs21().tz("Asia/Kolkata").endOf("day");
+        const start = startDate ? dayjs22(startDate).tz("Asia/Kolkata").startOf("day") : dayjs22().tz("Asia/Kolkata").startOf("day");
+        const end = endDate ? dayjs22(endDate).tz("Asia/Kolkata").endOf("day") : dayjs22().tz("Asia/Kolkata").endOf("day");
         const startISO = start.toDate();
         const endISO = end.toDate();
         const productQuery = {
@@ -27957,17 +28719,17 @@ var init_getDashboardStats = __esm({
 });
 
 // src/services/reports/expense.ts
-import dayjs22 from "dayjs";
-import utc22 from "dayjs/plugin/utc.js";
-import timezone22 from "dayjs/plugin/timezone.js";
+import dayjs23 from "dayjs";
+import utc23 from "dayjs/plugin/utc.js";
+import timezone23 from "dayjs/plugin/timezone.js";
 var ALL_CATEGORIES, toNumber6, toInteger3, toDateString2, toNonEmptyString3, getExpenseReportData;
 var init_expense = __esm({
   "src/services/reports/expense.ts"() {
     "use strict";
     init_reportScope();
-    dayjs22.extend(utc22);
-    dayjs22.extend(timezone22);
-    dayjs22.tz.setDefault("Asia/Kolkata");
+    dayjs23.extend(utc23);
+    dayjs23.extend(timezone23);
+    dayjs23.tz.setDefault("Asia/Kolkata");
     ALL_CATEGORIES = [
       "MAINTENANCE",
       "TRANSPORT",
@@ -28032,12 +28794,12 @@ var init_expense = __esm({
     };
     getExpenseReportData = async (req, args = {}) => {
       const { payload } = req;
-      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs22().format("YYYY-MM-DD");
-      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs22().format("YYYY-MM-DD");
+      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs23().format("YYYY-MM-DD");
+      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs23().format("YYYY-MM-DD");
       const branchParam = typeof args.branch === "string" ? args.branch : "";
       const categoryParam = typeof args.category === "string" ? args.category : "";
-      const startOfDay = dayjs22.utc(startDateParam).startOf("day").toDate();
-      const endOfDay = dayjs22.utc(endDateParam).endOf("day").toDate();
+      const startOfDay = dayjs23.utc(startDateParam).startOf("day").toDate();
+      const endOfDay = dayjs23.utc(endDateParam).endOf("day").toDate();
       const { branchIds } = await resolveReportBranchScope(req, branchParam);
       const ExpenseModel = payload.db.collections["expenses"];
       if (!ExpenseModel) {
@@ -28374,9 +29136,9 @@ var init_ExpenseReport = __esm({
 
 // src/services/reports/dealer.ts
 import mongoose7 from "mongoose";
-import dayjs23 from "dayjs";
-import utc23 from "dayjs/plugin/utc.js";
-import timezone23 from "dayjs/plugin/timezone.js";
+import dayjs24 from "dayjs";
+import utc24 from "dayjs/plugin/utc.js";
+import timezone24 from "dayjs/plugin/timezone.js";
 function resolveMediaUrl(filename2, prefix) {
   if (!filename2) return void 0;
   const publicURL = process.env.NEXT_PUBLIC_S3_PUBLIC_URL || process.env.S3_PUBLIC_URL;
@@ -28397,9 +29159,9 @@ var init_dealer = __esm({
   "src/services/reports/dealer.ts"() {
     "use strict";
     init_reportScope();
-    dayjs23.extend(utc23);
-    dayjs23.extend(timezone23);
-    dayjs23.tz.setDefault("Asia/Kolkata");
+    dayjs24.extend(utc24);
+    dayjs24.extend(timezone24);
+    dayjs24.tz.setDefault("Asia/Kolkata");
     toNumber7 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
@@ -28470,12 +29232,12 @@ var init_dealer = __esm({
     };
     getDealerReportData = async (req, args = {}) => {
       const { payload } = req;
-      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs23().format("YYYY-MM-DD");
-      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs23().format("YYYY-MM-DD");
+      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs24().format("YYYY-MM-DD");
+      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs24().format("YYYY-MM-DD");
       const branchParam = typeof args.branch === "string" ? args.branch : "";
       const dealerParam = typeof args.dealer === "string" ? args.dealer : "";
-      const startOfDay = dayjs23.utc(startDateParam).startOf("day").toDate();
-      const endOfDay = dayjs23.utc(endDateParam).endOf("day").toDate();
+      const startOfDay = dayjs24.utc(startDateParam).startOf("day").toDate();
+      const endOfDay = dayjs24.utc(endDateParam).endOf("day").toDate();
       const { branchIds } = await resolveReportBranchScope(req, branchParam);
       const DealerBillingModel = payload.db.collections["dealer-billings"];
       if (!DealerBillingModel) {
@@ -28491,8 +29253,8 @@ var init_dealer = __esm({
       const viewModeParam = (args.viewMode || "single").toLowerCase();
       const matchQuery = {};
       if (plannedStartDateParam && plannedEndDateParam) {
-        const startPlanned = dayjs23.utc(plannedStartDateParam).startOf("day").toDate();
-        const endPlanned = dayjs23.utc(plannedEndDateParam).endOf("day").toDate();
+        const startPlanned = dayjs24.utc(plannedStartDateParam).startOf("day").toDate();
+        const endPlanned = dayjs24.utc(plannedEndDateParam).endOf("day").toDate();
         matchQuery.plannedPaymentDate = {
           $gte: startPlanned,
           $lte: endPlanned
@@ -28893,7 +29655,7 @@ var init_dealer = __esm({
       const plannedDatesSet = /* @__PURE__ */ new Set();
       distinctPlannedDates.forEach((dateObj) => {
         if (dateObj) {
-          const dateStr = dayjs23.utc(dateObj).format("YYYY-MM-DD");
+          const dateStr = dayjs24.utc(dateObj).format("YYYY-MM-DD");
           if (dateStr) plannedDatesSet.add(dateStr);
         }
       });
@@ -28967,17 +29729,17 @@ var init_DealerReport = __esm({
 });
 
 // src/services/reports/otherProductsInventory.ts
-import dayjs24 from "dayjs";
-import utc24 from "dayjs/plugin/utc.js";
-import timezone24 from "dayjs/plugin/timezone.js";
+import dayjs25 from "dayjs";
+import utc25 from "dayjs/plugin/utc.js";
+import timezone25 from "dayjs/plugin/timezone.js";
 var toNumber8, toDateString4, toNonEmptyString5, getOtherProductsInventoryReportData;
 var init_otherProductsInventory = __esm({
   "src/services/reports/otherProductsInventory.ts"() {
     "use strict";
     init_reportScope();
-    dayjs24.extend(utc24);
-    dayjs24.extend(timezone24);
-    dayjs24.tz.setDefault("Asia/Kolkata");
+    dayjs25.extend(utc25);
+    dayjs25.extend(timezone25);
+    dayjs25.tz.setDefault("Asia/Kolkata");
     toNumber8 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
@@ -29788,17 +30550,17 @@ var init_RawMaterialInventoryReport = __esm({
 });
 
 // src/services/reports/rawMaterialBilling.ts
-import dayjs25 from "dayjs";
-import utc25 from "dayjs/plugin/utc.js";
-import timezone25 from "dayjs/plugin/timezone.js";
+import dayjs26 from "dayjs";
+import utc26 from "dayjs/plugin/utc.js";
+import timezone26 from "dayjs/plugin/timezone.js";
 var toNumber10, toInteger5, toDateString5, toNonEmptyString7, getRawMaterialBillingReportData;
 var init_rawMaterialBilling = __esm({
   "src/services/reports/rawMaterialBilling.ts"() {
     "use strict";
     init_reportScope();
-    dayjs25.extend(utc25);
-    dayjs25.extend(timezone25);
-    dayjs25.tz.setDefault("Asia/Kolkata");
+    dayjs26.extend(utc26);
+    dayjs26.extend(timezone26);
+    dayjs26.tz.setDefault("Asia/Kolkata");
     toNumber10 = (value) => {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value === "string") {
@@ -29844,15 +30606,15 @@ var init_rawMaterialBilling = __esm({
     };
     getRawMaterialBillingReportData = async (req, args = {}) => {
       const { payload } = req;
-      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs25().format("YYYY-MM-DD");
-      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs25().format("YYYY-MM-DD");
+      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs26().format("YYYY-MM-DD");
+      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs26().format("YYYY-MM-DD");
       const companyParam = typeof args.company === "string" ? args.company : "";
       const dealerParam = typeof args.dealer === "string" ? args.dealer : "";
       const categoryParam = typeof args.category === "string" ? args.category : "";
-      const tzStart = dayjs25.tz(startDateParam, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
-      const utcStart = dayjs25.utc(startDateParam).startOf("day").toDate();
-      const tzEnd = dayjs25.tz(endDateParam, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
-      const utcEnd = dayjs25.utc(endDateParam).endOf("day").toDate();
+      const tzStart = dayjs26.tz(startDateParam, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
+      const utcStart = dayjs26.utc(startDateParam).startOf("day").toDate();
+      const tzEnd = dayjs26.tz(endDateParam, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
+      const utcEnd = dayjs26.utc(endDateParam).endOf("day").toDate();
       const startOfDay = tzStart < utcStart ? tzStart : utcStart;
       const endOfDay = tzEnd > utcEnd ? tzEnd : utcEnd;
       const { companyIds } = await resolveReportCompanyScope(req, companyParam);
@@ -29874,10 +30636,10 @@ var init_rawMaterialBilling = __esm({
       const viewModeParam = (args.viewMode || "single").toLowerCase();
       const matchQuery = {};
       if (plannedStartDateParam && plannedEndDateParam) {
-        const plannedTzStart = dayjs25.tz(plannedStartDateParam, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
-        const plannedUtcStart = dayjs25.utc(plannedStartDateParam).startOf("day").toDate();
-        const plannedTzEnd = dayjs25.tz(plannedEndDateParam, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
-        const plannedUtcEnd = dayjs25.utc(plannedEndDateParam).endOf("day").toDate();
+        const plannedTzStart = dayjs26.tz(plannedStartDateParam, "YYYY-MM-DD", "Asia/Kolkata").startOf("day").toDate();
+        const plannedUtcStart = dayjs26.utc(plannedStartDateParam).startOf("day").toDate();
+        const plannedTzEnd = dayjs26.tz(plannedEndDateParam, "YYYY-MM-DD", "Asia/Kolkata").endOf("day").toDate();
+        const plannedUtcEnd = dayjs26.utc(plannedEndDateParam).endOf("day").toDate();
         const startPlanned = plannedTzStart < plannedUtcStart ? plannedTzStart : plannedUtcStart;
         const endPlanned = plannedTzEnd > plannedUtcEnd ? plannedTzEnd : plannedUtcEnd;
         matchQuery.plannedPaymentDate = {
@@ -30287,7 +31049,7 @@ var init_rawMaterialBilling = __esm({
       const plannedDatesSet = /* @__PURE__ */ new Set();
       plannedDocs.forEach((doc) => {
         if (doc.plannedPaymentDate) {
-          const dateStr = dayjs25.utc(doc.plannedPaymentDate).format("YYYY-MM-DD");
+          const dateStr = dayjs26.utc(doc.plannedPaymentDate).format("YYYY-MM-DD");
           if (dateStr) plannedDatesSet.add(dateStr);
         }
       });
@@ -30363,17 +31125,17 @@ var init_RawMaterialBillingReport = __esm({
 });
 
 // src/services/reports/returnOrder.ts
-import dayjs26 from "dayjs";
-import utc26 from "dayjs/plugin/utc.js";
-import timezone26 from "dayjs/plugin/timezone.js";
+import dayjs27 from "dayjs";
+import utc27 from "dayjs/plugin/utc.js";
+import timezone27 from "dayjs/plugin/timezone.js";
 var resolveMediaUrl2, toNumber11, toInteger6, toDateString6, toNonEmptyString8, getReturnOrderReportData;
 var init_returnOrder = __esm({
   "src/services/reports/returnOrder.ts"() {
     "use strict";
     init_reportScope();
-    dayjs26.extend(utc26);
-    dayjs26.extend(timezone26);
-    dayjs26.tz.setDefault("Asia/Kolkata");
+    dayjs27.extend(utc27);
+    dayjs27.extend(timezone27);
+    dayjs27.tz.setDefault("Asia/Kolkata");
     resolveMediaUrl2 = (url, filename2, prefix) => {
       if (url && typeof url === "string") {
         const trimmed = url.trim();
@@ -30446,14 +31208,14 @@ var init_returnOrder = __esm({
     };
     getReturnOrderReportData = async (req, args = {}) => {
       const { payload } = req;
-      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs26().format("YYYY-MM-DD");
-      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs26().format("YYYY-MM-DD");
+      const startDateParam = typeof args.startDate === "string" && args.startDate.trim().length > 0 ? args.startDate : dayjs27().format("YYYY-MM-DD");
+      const endDateParam = typeof args.endDate === "string" && args.endDate.trim().length > 0 ? args.endDate : dayjs27().format("YYYY-MM-DD");
       const branchParam = typeof args.branch === "string" ? args.branch : null;
       const allowedStatuses = ["pending", "accepted", "returned", "cancelled"];
       const requestedStatus = typeof args.status === "string" && args.status.trim().length > 0 ? args.status.toLowerCase() : "all";
       const selectedStatus = allowedStatuses.includes(requestedStatus) ? requestedStatus : "all";
-      const startOfDay = dayjs26.utc(startDateParam).startOf("day").toDate();
-      const endOfDay = dayjs26.utc(endDateParam).endOf("day").toDate();
+      const startOfDay = dayjs27.utc(startDateParam).startOf("day").toDate();
+      const endOfDay = dayjs27.utc(endDateParam).endOf("day").toDate();
       const { branchIds } = await resolveReportBranchScope(req, branchParam);
       const selectedBranches = branchIds ?? [];
       const ReturnOrderModel = payload.db.collections["return-orders"];
@@ -32221,10 +32983,32 @@ var init_Attendance = __esm({
                 const branchId = typeof doc.loginBranch === "string" ? doc.loginBranch : doc.loginBranch?.id;
                 if (userId && branchId) {
                   try {
+                    const targetUser = await req.payload.findByID({
+                      collection: "users",
+                      id: userId,
+                      depth: 0,
+                      overrideAccess: true
+                    });
+                    const updatePayload = { lastLoginBranch: branchId };
+                    const extraRoles = Array.isArray(targetUser?.additionalRoles) ? targetUser.additionalRoles : [];
+                    const isChefOrKitchen = targetUser?.role === "chef" || targetUser?.role === "kitchen" || extraRoles.includes("chef") || extraRoles.includes("kitchen") || Boolean(targetUser?.isKitchen);
+                    if (isChefOrKitchen) {
+                      const curBranch = typeof targetUser?.branch === "string" ? targetUser.branch : targetUser?.branch?.id;
+                      const curKitchenBranches = Array.isArray(targetUser?.kitchenBranches) ? targetUser.kitchenBranches.map(
+                        (b) => typeof b === "string" ? b : b?.id
+                      ) : [];
+                      const needsSync = curBranch !== branchId || curKitchenBranches.length !== 1 || curKitchenBranches[0] !== branchId;
+                      if (needsSync) {
+                        updatePayload.branch = branchId;
+                        updatePayload.kitchenBranches = [branchId];
+                        updatePayload.kitchen = [];
+                        updatePayload.categories = [];
+                      }
+                    }
                     await req.payload.update({
                       collection: "users",
                       id: userId,
-                      data: { lastLoginBranch: branchId },
+                      data: updatePayload,
                       overrideAccess: true
                     });
                   } catch (e) {
@@ -33957,16 +34741,16 @@ var init_WorkGPS = __esm({
 });
 
 // src/endpoints/createWidgetOrder.ts
-import dayjs27 from "dayjs";
-import utc27 from "dayjs/plugin/utc.js";
-import timezone27 from "dayjs/plugin/timezone.js";
+import dayjs28 from "dayjs";
+import utc28 from "dayjs/plugin/utc.js";
+import timezone28 from "dayjs/plugin/timezone.js";
 var createWidgetOrderHandler;
 var init_createWidgetOrder = __esm({
   "src/endpoints/createWidgetOrder.ts"() {
     "use strict";
     init_menuCache();
-    dayjs27.extend(utc27);
-    dayjs27.extend(timezone27);
+    dayjs28.extend(utc28);
+    dayjs28.extend(timezone28);
     createWidgetOrderHandler = async (req) => {
       if (!req.user) {
         return Response.json({ message: "Unauthorized" }, { status: 401 });
@@ -34120,7 +34904,7 @@ var init_createWidgetOrder = __esm({
         if (!branch) {
           return Response.json({ message: "Branch not found" }, { status: 404 });
         }
-        const finalDeliveryDate = orderType === "live" ? dayjs27().tz("Asia/Kolkata").toISOString() : dayjs27(deliveryDate).toISOString();
+        const finalDeliveryDate = orderType === "live" ? dayjs28().tz("Asia/Kolkata").toISOString() : dayjs28(deliveryDate).toISOString();
         const order = await req.payload.create({
           collection: "stock-orders",
           user: req.user,
@@ -34286,15 +35070,15 @@ var init_getAppKeyGatekeeperSettings = __esm({
 });
 
 // src/endpoints/getLiveTableStatus.ts
-import dayjs28 from "dayjs";
-import utc28 from "dayjs/plugin/utc.js";
-import timezone28 from "dayjs/plugin/timezone.js";
+import dayjs29 from "dayjs";
+import utc29 from "dayjs/plugin/utc.js";
+import timezone29 from "dayjs/plugin/timezone.js";
 var ACTIVE_BILLING_STATUSES, LIVE_TABLE_TIMEZONE, BRANCH_SCOPED_ROLES2, getRelationshipID8, normalizeSectionName, parseSimpleTableNumber, extractNumericTableIndex, normalizeTableIdentifier, toTableLabel, parseConfiguredTableRange2, resolveConfiguredTables, parseOfflineTablesToArrayOfStrings2, toKotLabel, toElapsedSeconds, toMoneyNumber, getBillingTotalAmount, getBranchNameFromRelation, buildBranchWhere, resolveBranchScope, ensureBranch, ensureSection, ensureTable, compareTables, areAllItemsCancelled, normalizeItemStatus, getNonCancelledStatuses, deriveLiveTableState, getActiveTimerStart, responseCache, CACHE_TTL_MS, getLiveTableStatusHandler;
 var init_getLiveTableStatus = __esm({
   "src/endpoints/getLiveTableStatus.ts"() {
     "use strict";
-    dayjs28.extend(utc28);
-    dayjs28.extend(timezone28);
+    dayjs29.extend(utc29);
+    dayjs29.extend(timezone29);
     ACTIVE_BILLING_STATUSES = /* @__PURE__ */ new Set(["ordered", "prepared", "confirmed", "delivered"]);
     LIVE_TABLE_TIMEZONE = "Asia/Kolkata";
     BRANCH_SCOPED_ROLES2 = /* @__PURE__ */ new Set([
@@ -34669,7 +35453,7 @@ var init_getLiveTableStatus = __esm({
           });
         }
         const branchWhere = buildBranchWhere(scope.branchIds);
-        const startOfToday = dayjs28().tz(LIVE_TABLE_TIMEZONE).startOf("day");
+        const startOfToday = dayjs29().tz(LIVE_TABLE_TIMEZONE).startOf("day");
         const endOfToday = startOfToday.add(1, "day");
         const startOfTodayISO = startOfToday.toISOString();
         const endOfTodayISO = endOfToday.toISOString();
@@ -35833,16 +36617,16 @@ var init_getBillingMenu = __esm({
 });
 
 // src/endpoints/aiAssistant.ts
-import dayjs29 from "dayjs";
-import utc29 from "dayjs/plugin/utc.js";
-import timezone29 from "dayjs/plugin/timezone.js";
+import dayjs30 from "dayjs";
+import utc30 from "dayjs/plugin/utc.js";
+import timezone30 from "dayjs/plugin/timezone.js";
 import axios2 from "axios";
 var aiAssistantHandler;
 var init_aiAssistant = __esm({
   "src/endpoints/aiAssistant.ts"() {
     "use strict";
-    dayjs29.extend(utc29);
-    dayjs29.extend(timezone29);
+    dayjs30.extend(utc30);
+    dayjs30.extend(timezone30);
     aiAssistantHandler = async (req) => {
       const { payload } = req;
       if (!req.user) {
@@ -35869,12 +36653,12 @@ var init_aiAssistant = __esm({
         let retrievedContext = "";
         const hasSalesTerms = /sale|revenue|income|earn|sold|bill|order|stat|popular/i.test(message);
         if (hasSalesTerms) {
-          let startDate = dayjs29().tz("Asia/Kolkata").startOf("day");
-          let endDate = dayjs29().tz("Asia/Kolkata").endOf("day");
+          let startDate = dayjs30().tz("Asia/Kolkata").startOf("day");
+          let endDate = dayjs30().tz("Asia/Kolkata").endOf("day");
           let dateLabel = "today";
           if (/yesterday/i.test(message)) {
-            startDate = dayjs29().tz("Asia/Kolkata").subtract(1, "day").startOf("day");
-            endDate = dayjs29().tz("Asia/Kolkata").subtract(1, "day").endOf("day");
+            startDate = dayjs30().tz("Asia/Kolkata").subtract(1, "day").startOf("day");
+            endDate = dayjs30().tz("Asia/Kolkata").subtract(1, "day").endOf("day");
             dateLabel = "yesterday";
           }
           const billsResult = await payload.find({
@@ -38923,16 +39707,16 @@ var init_tableRedirect = __esm({
 });
 
 // src/endpoints/callWaiter.ts
-import dayjs30 from "dayjs";
-import utc30 from "dayjs/plugin/utc.js";
-import timezone30 from "dayjs/plugin/timezone.js";
+import dayjs31 from "dayjs";
+import utc31 from "dayjs/plugin/utc.js";
+import timezone31 from "dayjs/plugin/timezone.js";
 var ACTIVE_BILL_STATUSES, CLOSED_BILL_STATUSES, BILLING_TIMEZONE4, toText5, getRelationshipId, extractNumericTableIndex2, normalizeSectionName2, normalizeTableNumber, isActiveStatus, isClosedStatus, parseBody, getLatestActiveBillByTable, callWaiterHandler;
 var init_callWaiter = __esm({
   "src/endpoints/callWaiter.ts"() {
     "use strict";
     init_wsGateway();
-    dayjs30.extend(utc30);
-    dayjs30.extend(timezone30);
+    dayjs31.extend(utc31);
+    dayjs31.extend(timezone31);
     ACTIVE_BILL_STATUSES = ["ordered", "prepared", "confirmed", "delivered"];
     CLOSED_BILL_STATUSES = /* @__PURE__ */ new Set(["completed", "settled", "cancelled"]);
     BILLING_TIMEZONE4 = "Asia/Kolkata";
@@ -39124,7 +39908,7 @@ var init_callWaiter = __esm({
         }
         const resolvedTableNumber = toText5(matchedBill.tableDetails?.tableNumber) || requestedTableNumber || "UNKNOWN";
         const resolvedSection = toText5(matchedBill.tableDetails?.section) || requestedSection || "UNKNOWN";
-        const timestampIST = dayjs30().tz(BILLING_TIMEZONE4).format("YYYY-MM-DDTHH:mm:ss.SSSZ");
+        const timestampIST = dayjs31().tz(BILLING_TIMEZONE4).format("YYYY-MM-DDTHH:mm:ss.SSSZ");
         const signalLine = `WAITER_CALL_SOS ${timestampIST} TABLE-${resolvedTableNumber} SECTION-${resolvedSection}`;
         const existingNotes = toText5(matchedBill.notes);
         const notes = existingNotes ? `${existingNotes}
@@ -39198,15 +39982,15 @@ ${signalLine}` : signalLine;
 });
 
 // src/endpoints/ackWaiterCall.ts
-import dayjs31 from "dayjs";
-import utc31 from "dayjs/plugin/utc.js";
-import timezone31 from "dayjs/plugin/timezone.js";
+import dayjs32 from "dayjs";
+import utc32 from "dayjs/plugin/utc.js";
+import timezone32 from "dayjs/plugin/timezone.js";
 var ACTIVE_BILL_STATUSES2, CLOSED_BILL_STATUSES2, BRANCH_SCOPED_ROLES4, BILLING_TIMEZONE5, SOS_PREFIX, ACK_PREFIX, SOS_NOTE_REGEX, toText6, getRelationshipId2, toNoteToken, parseBody2, getHeaderValue, getActorFromUser, getSignalLines, parseSignalLine, ackWaiterCallHandler;
 var init_ackWaiterCall = __esm({
   "src/endpoints/ackWaiterCall.ts"() {
     "use strict";
-    dayjs31.extend(utc31);
-    dayjs31.extend(timezone31);
+    dayjs32.extend(utc32);
+    dayjs32.extend(timezone32);
     ACTIVE_BILL_STATUSES2 = /* @__PURE__ */ new Set(["ordered", "prepared", "confirmed", "delivered"]);
     CLOSED_BILL_STATUSES2 = /* @__PURE__ */ new Set(["completed", "settled", "cancelled"]);
     BRANCH_SCOPED_ROLES4 = /* @__PURE__ */ new Set([
@@ -39403,7 +40187,7 @@ var init_ackWaiterCall = __esm({
             message: "Waiter call was already acknowledged by this user"
           });
         }
-        const ackTimestamp = dayjs31().tz(BILLING_TIMEZONE5).format("YYYY-MM-DDTHH:mm:ss.SSSZ");
+        const ackTimestamp = dayjs32().tz(BILLING_TIMEZONE5).format("YYYY-MM-DDTHH:mm:ss.SSSZ");
         const ackLine = [
           "WAITER_CALL_ACK",
           ackTimestamp,
@@ -40099,23 +40883,23 @@ var init_StockAlerts = __esm({
 });
 
 // src/services/reports/timeWise.ts
-import dayjs32 from "dayjs";
-import utc32 from "dayjs/plugin/utc.js";
-import timezone32 from "dayjs/plugin/timezone.js";
+import dayjs33 from "dayjs";
+import utc33 from "dayjs/plugin/utc.js";
+import timezone33 from "dayjs/plugin/timezone.js";
 var toDayBoundary8, getTimeWiseReportData;
 var init_timeWise = __esm({
   "src/services/reports/timeWise.ts"() {
     "use strict";
     init_reportScope();
-    dayjs32.extend(utc32);
-    dayjs32.extend(timezone32);
-    dayjs32.tz.setDefault("Asia/Kolkata");
+    dayjs33.extend(utc33);
+    dayjs33.extend(timezone33);
+    dayjs33.tz.setDefault("Asia/Kolkata");
     toDayBoundary8 = (dateParam, mode) => {
       const [yearRaw, monthRaw, dayRaw] = dateParam.split("-");
       const year = parseInt(yearRaw, 10);
       const month = parseInt(monthRaw, 10);
       const day = parseInt(dayRaw, 10);
-      const parsedDate = dayjs32.tz(`${year}-${month}-${day}`, "YYYY-MM-DD", "Asia/Kolkata");
+      const parsedDate = dayjs33.tz(`${year}-${month}-${day}`, "YYYY-MM-DD", "Asia/Kolkata");
       return (mode === "start" ? parsedDate.startOf("day") : parsedDate.endOf("day")).toDate();
     };
     getTimeWiseReportData = async (req, args = {}) => {
@@ -40260,7 +41044,10 @@ var init_timeWise = __esm({
 import { mongooseAdapter } from "@payloadcms/db-mongodb";
 import { MongoClient } from "mongodb";
 import mongoose8 from "mongoose";
-import { defaultBeginTransaction } from "payload";
+import {
+  APIError as APIError2,
+  defaultBeginTransaction
+} from "payload";
 function invalidateReportDatabaseSettingsCache() {
   settingsCache = null;
 }
@@ -40277,34 +41064,75 @@ async function getReportDatabaseSettings(payload) {
     const doc = await payload.findGlobal({
       slug: "report-database-settings",
       depth: 0,
-      overrideAccess: true
+      overrideAccess: true,
+      context: { skipSecondDb: true }
     });
     const enabled = Boolean(doc?.enabled);
+    const allowEdit = Boolean(doc?.allowEdit);
     const secondDbUri = typeof doc?.secondDbUri === "string" ? doc.secondDbUri.trim() : "";
+    const selectAllReports = Boolean(doc?.selectAllReports);
     const rawReports = Array.isArray(doc?.selectedReports) ? doc.selectedReports : [];
     const selectedReports = new Set(
       rawReports.filter((item) => typeof item === "string" && item.length > 0)
     );
+    const selectAllCollections = Boolean(doc?.selectAllCollections);
+    const rawCollections = Array.isArray(doc?.selectedCollections) ? doc.selectedCollections : [];
+    const selectedCollections = new Set(
+      rawCollections.filter((item) => typeof item === "string" && item.length > 0)
+    );
     settingsCache = {
       enabled,
+      allowEdit,
       secondDbUri,
+      selectAllReports,
       selectedReports,
+      selectAllCollections,
+      selectedCollections,
       fetchedAt: now
     };
   } catch {
     settingsCache = {
       enabled: false,
+      allowEdit: false,
       secondDbUri: "",
+      selectAllReports: false,
       selectedReports: /* @__PURE__ */ new Set(),
+      selectAllCollections: false,
+      selectedCollections: /* @__PURE__ */ new Set(),
       fetchedAt: now
     };
   }
   return settingsCache;
 }
-function createReadOnlyError(operation) {
-  return new Error(`Second DB is read-only for reports; "${operation}" is not allowed.`);
+function isReportRoutedToSecondDb(settings, reportKey) {
+  if (!settings.enabled || !settings.secondDbUri) return false;
+  return settings.selectAllReports || settings.selectedReports.has("all") || settings.selectedReports.has(reportKey);
 }
-async function buildSecondaryPayload(primaryPayload, secondDbUri) {
+function isCollectionRoutedToSecondDb(settings, collectionSlug, headerReportSource) {
+  if (!settings.enabled || !settings.secondDbUri) return false;
+  if (EXCLUDED_COLLECTION_SLUGS.has(collectionSlug)) return false;
+  if (settings.selectAllCollections || settings.selectedCollections.has("all") || settings.selectedCollections.has(collectionSlug)) {
+    return true;
+  }
+  if (headerReportSource && isReportRoutedToSecondDb(settings, headerReportSource)) {
+    return true;
+  }
+  const mappedReports = COLLECTION_TO_REPORT_MAP[collectionSlug];
+  if (mappedReports) {
+    for (const reportKey of mappedReports) {
+      if (isReportRoutedToSecondDb(settings, reportKey)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+function createReadOnlyError(operation) {
+  return new Error(
+    `Second DB is read-only for reports and collections; "${operation}" is not allowed. Enable "Allow Read & Edit" in Report Database Settings to edit.`
+  );
+}
+async function buildSecondaryInstance(primaryPayload, secondDbUri) {
   if (!isValidMongoUri(secondDbUri)) {
     throw new Error("Invalid Second DB MongoDB URI. Must start with mongodb:// or mongodb+srv://");
   }
@@ -40318,7 +41146,7 @@ async function buildSecondaryPayload(primaryPayload, secondDbUri) {
     socketTimeoutMS: 45e3,
     retryReads: true
   }).asPromise();
-  const secondaryPayload = Object.assign(
+  const basePayload = Object.assign(
     Object.create(Object.getPrototypeOf(primaryPayload)),
     primaryPayload
   );
@@ -40326,7 +41154,7 @@ async function buildSecondaryPayload(primaryPayload, secondDbUri) {
     url: secondDbUri,
     ensureIndexes: false
   });
-  const adapter = adapterFactory.init({ payload: secondaryPayload });
+  const adapter = adapterFactory.init({ payload: basePayload });
   adapter.connection = connection;
   adapter.init();
   try {
@@ -40339,64 +41167,104 @@ async function buildSecondaryPayload(primaryPayload, secondDbUri) {
     adapter.transactionOptions = false;
     adapter.beginTransaction = defaultBeginTransaction();
   }
-  secondaryPayload.db = adapter;
-  secondaryPayload.create = async () => {
+  basePayload.db = adapter;
+  basePayload.__isSecondaryPayload = true;
+  const readOnlyPayload = Object.assign(
+    Object.create(Object.getPrototypeOf(basePayload)),
+    basePayload
+  );
+  readOnlyPayload.__isSecondaryPayload = true;
+  readOnlyPayload.create = async () => {
     throw createReadOnlyError("create");
   };
-  secondaryPayload.update = async () => {
+  readOnlyPayload.update = async () => {
     throw createReadOnlyError("update");
   };
-  secondaryPayload.delete = async () => {
+  readOnlyPayload.delete = async () => {
     throw createReadOnlyError("delete");
   };
-  secondaryPayload.updateGlobal = async () => {
+  readOnlyPayload.updateGlobal = async () => {
     throw createReadOnlyError("updateGlobal");
   };
-  return secondaryPayload;
+  return {
+    uri: secondDbUri,
+    connection,
+    basePayload,
+    readOnlyPayload
+  };
 }
-async function getSecondaryPayload(primaryPayload, secondDbUri) {
+async function getSecondaryPayload(primaryPayload, secondDbUri, allowEdit = false) {
   const normalizedUri = secondDbUri.trim();
   if (secondaryCache && secondaryCache.uri === normalizedUri && secondaryCache.connection.readyState === 1) {
-    return secondaryCache.payload;
+    return allowEdit ? secondaryCache.basePayload : secondaryCache.readOnlyPayload;
   }
   if (pendingSecondaryConnect && pendingSecondaryConnect.uri === normalizedUri) {
-    return pendingSecondaryConnect.promise;
+    const instance = await pendingSecondaryConnect.promise;
+    return allowEdit ? instance.basePayload : instance.readOnlyPayload;
   }
   const previousCache = secondaryCache;
   const connectPromise = (async () => {
-    const payload = await buildSecondaryPayload(primaryPayload, normalizedUri);
-    const connection = payload.db.connection;
-    if (previousCache && previousCache.connection !== connection) {
+    const instance = await buildSecondaryInstance(primaryPayload, normalizedUri);
+    if (previousCache && previousCache.connection !== instance.connection) {
       previousCache.connection.close().catch(() => {
       });
     }
-    secondaryCache = {
-      uri: normalizedUri,
-      connection,
-      payload
-    };
-    return payload;
+    secondaryCache = instance;
+    return instance;
   })();
   pendingSecondaryConnect = { uri: normalizedUri, promise: connectPromise };
   try {
-    return await connectPromise;
+    const instance = await connectPromise;
+    return allowEdit ? instance.basePayload : instance.readOnlyPayload;
   } finally {
     if (pendingSecondaryConnect?.promise === connectPromise) {
       pendingSecondaryConnect = null;
     }
   }
 }
+function getHeaderReportSource(req) {
+  try {
+    const headerVal = typeof req.headers?.get === "function" ? req.headers.get("x-report-source") : null;
+    const trimmed = typeof headerVal === "string" ? headerVal.trim() : "";
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+function createSecondaryRequest(req, secondaryPayload) {
+  const nextContext = {
+    ...req.context || {},
+    skipSecondDb: true
+  };
+  const cloned = Object.assign(Object.create(Object.getPrototypeOf(req)), req, {
+    payload: secondaryPayload,
+    context: nextContext
+  });
+  delete cloned.transactionID;
+  return cloned;
+}
 async function getReportRequest(req, reportKey) {
-  const settings = await getReportDatabaseSettings(req.payload);
-  if (!settings.enabled || !settings.secondDbUri || !settings.selectedReports.has(reportKey)) {
+  if (req.payload?.__isSecondaryPayload) {
     return req;
   }
-  const secondaryPayload = await getSecondaryPayload(req.payload, settings.secondDbUri);
-  return Object.assign(Object.create(Object.getPrototypeOf(req)), req, {
-    payload: secondaryPayload
-  });
+  const settings = await getReportDatabaseSettings(req.payload);
+  if (!settings.enabled || !settings.secondDbUri) {
+    return req;
+  }
+  const headerSource = getHeaderReportSource(req);
+  const keys = Array.isArray(reportKey) ? reportKey : [reportKey];
+  const shouldUseSecondDb = headerSource ? isReportRoutedToSecondDb(settings, headerSource) || headerSource === "bill-summary" && isReportRoutedToSecondDb(settings, "accounts-bills") : keys.some((key) => isReportRoutedToSecondDb(settings, key));
+  if (!shouldUseSecondDb) {
+    return req;
+  }
+  const secondaryPayload = await getSecondaryPayload(
+    req.payload,
+    settings.secondDbUri,
+    settings.allowEdit
+  );
+  return createSecondaryRequest(req, secondaryPayload);
 }
-function withReportSecondDb(reportKey, handler) {
+function withReportSecondDb(reportKey, handler, options) {
   return async (req) => {
     let effectiveReq;
     try {
@@ -40404,17 +41272,70 @@ function withReportSecondDb(reportKey, handler) {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       req.payload.logger.error({
-        msg: `[ReportSecondDb] Failed to connect to Second DB for report "${reportKey}"`,
+        msg: `[ReportSecondDb] Failed to connect to Second DB for report "${String(reportKey)}"`,
         error: message
       });
       return Response.json(
         {
-          error: `Failed to connect to Second DB for "${reportKey}": ${message}`
+          error: `Failed to connect to Second DB for "${String(reportKey)}": ${message}`
         },
         { status: 503 }
       );
     }
+    if (options?.requireEdit && effectiveReq.payload?.__isSecondaryPayload) {
+      const settings = await getReportDatabaseSettings(req.payload);
+      if (!settings.allowEdit) {
+        return Response.json(
+          {
+            error: createReadOnlyError("edit").message,
+            message: createReadOnlyError("edit").message
+          },
+          { status: 403 }
+        );
+      }
+    }
     return handler(effectiveReq);
+  };
+}
+function createCollectionSecondDbHook(collectionSlug) {
+  return async ({ args, operation, req }) => {
+    if (!req?.payload) return args;
+    if (req.context?.skipSecondDb || req.payload.__isSecondaryPayload) {
+      return args;
+    }
+    if (!["read", "count", "create", "update", "delete"].includes(operation)) {
+      return args;
+    }
+    if (collectionSlug === "users" && !req.user && operation === "read") {
+      return args;
+    }
+    const settings = await getReportDatabaseSettings(req.payload);
+    const headerReportSource = getHeaderReportSource(req);
+    if (!isCollectionRoutedToSecondDb(settings, collectionSlug, headerReportSource)) {
+      return args;
+    }
+    if (!settings.allowEdit && ["create", "update", "delete"].includes(operation)) {
+      throw new APIError2(createReadOnlyError(operation).message, 403);
+    }
+    const primaryTxId = req.transactionID;
+    if (primaryTxId && !(primaryTxId instanceof Promise)) {
+      try {
+        await req.payload.db.rollbackTransaction(primaryTxId);
+      } catch {
+      }
+      delete req.transactionID;
+    }
+    const secondaryPayload = await getSecondaryPayload(
+      req.payload,
+      settings.secondDbUri,
+      settings.allowEdit
+    );
+    const secondaryReq = createSecondaryRequest(req, secondaryPayload);
+    return {
+      ...args,
+      req: secondaryReq,
+      disableTransaction: true
+    };
   };
 }
 async function testSecondDbConnection(secondDbUri) {
@@ -40441,8 +41362,10 @@ async function testSecondDbConnection(secondDbUri) {
     const keyCollections = [
       "attendance",
       "attendances",
+      "bank-statements",
       "billings",
       "branches",
+      "cctv-reports",
       "employees",
       "users",
       "expenses",
@@ -40453,7 +41376,11 @@ async function testSecondDbConnection(secondDbUri) {
       "categories",
       "dealers",
       "dealer-billings",
-      "reviews"
+      "messages",
+      "message-threads",
+      "message-receipts",
+      "reviews",
+      "tasks"
     ];
     const targetList = collectionNames.filter((name) => keyCollections.includes(name));
     const listToCount = targetList.length > 0 ? targetList : collectionNames.slice(0, 15);
@@ -40484,17 +41411,20 @@ async function testSecondDbConnection(secondDbUri) {
     }
   }
 }
-var REPORT_DATA_SOURCE_OPTIONS, SETTINGS_CACHE_TTL_MS, settingsCache, secondaryCache, pendingSecondaryConnect;
+var REPORT_DATA_SOURCE_OPTIONS, REPORT_SELECT_OPTIONS, REPORT_TO_COLLECTIONS_MAP, COLLECTION_TO_REPORT_MAP, EXCLUDED_COLLECTION_SLUGS, SETTINGS_CACHE_TTL_MS, settingsCache, secondaryCache, pendingSecondaryConnect;
 var init_reportSecondDb = __esm({
   "src/utilities/reportSecondDb.ts"() {
     "use strict";
     REPORT_DATA_SOURCE_OPTIONS = [
+      { label: "All Report", value: "all-report" },
       { label: "Attendance Report", value: "attendance" },
       { label: "Branch Billing Report", value: "branch-billing" },
+      { label: "GST Report", value: "gst-report" },
       { label: "Time Wise Report", value: "time-wise" },
       { label: "Category Wise Report", value: "category-wise" },
       { label: "Product Wise Report", value: "product-wise" },
       { label: "Product Time / Preparation Report", value: "product-time" },
+      { label: "Chef Report", value: "chef-report" },
       { label: "Closing Entry Report", value: "closing-entry" },
       { label: "Waiter Wise Billing Report", value: "waiter-wise" },
       { label: "Inventory Report", value: "inventory" },
@@ -40502,6 +41432,8 @@ var init_reportSecondDb = __esm({
       { label: "Afterstock Customer Report", value: "afterstock-customer" },
       { label: "Instock Entry Report", value: "instock-entry" },
       { label: "Accounts Bills Report", value: "accounts-bills" },
+      { label: "Bill Summary", value: "bill-summary" },
+      { label: "Bank Statement Upload", value: "bank-statement-upload" },
       { label: "Other Products Inventory Report", value: "other-products-inventory" },
       { label: "Raw Material Inventory Report", value: "raw-material-inventory" },
       { label: "Raw Material Billing Report", value: "raw-material-billing" },
@@ -40510,10 +41442,38 @@ var init_reportSecondDb = __esm({
       { label: "Dealer Report", value: "dealer" },
       { label: "Return Order Report", value: "return-order" },
       { label: "Report Card", value: "report-card" },
+      { label: "Report Graph", value: "report-graph" },
       { label: "Tally Export", value: "tally-export" },
       { label: "Dashboard Stats", value: "dashboard" },
-      { label: "Checking Report (Live Staff)", value: "checking" }
+      { label: "Checking Report (Live Staff)", value: "checking" },
+      { label: "Message Chat", value: "messages-chat" },
+      { label: "Work Board / Tasks", value: "work-tasks" },
+      { label: "Work GPS", value: "work-gps" },
+      { label: "CCTV Reports", value: "cctv-reports" }
     ];
+    REPORT_SELECT_OPTIONS = [
+      { label: "All Reports (Select All)", value: "all" },
+      ...REPORT_DATA_SOURCE_OPTIONS.map((opt) => ({
+        label: opt.label,
+        value: opt.value
+      }))
+    ];
+    REPORT_TO_COLLECTIONS_MAP = {
+      "messages-chat": ["messages", "message-threads", "message-receipts", "message-attachments"],
+      "bank-statement-upload": ["bank-statements"],
+      "work-tasks": ["tasks", "task-columns", "task-completions", "task-photo-audits"],
+      "cctv-reports": ["cctv-reports"]
+    };
+    COLLECTION_TO_REPORT_MAP = {};
+    for (const [reportKey, slugs] of Object.entries(REPORT_TO_COLLECTIONS_MAP)) {
+      for (const slug of slugs || []) {
+        if (!COLLECTION_TO_REPORT_MAP[slug]) {
+          COLLECTION_TO_REPORT_MAP[slug] = [];
+        }
+        COLLECTION_TO_REPORT_MAP[slug].push(reportKey);
+      }
+    }
+    EXCLUDED_COLLECTION_SLUGS = /* @__PURE__ */ new Set(["idempotency-keys"]);
     SETTINGS_CACHE_TTL_MS = 5e3;
     settingsCache = null;
     secondaryCache = null;
@@ -41494,7 +42454,11 @@ var init_reportQueries = __esm({
           recUpdatedByName: { type: graphQL.GraphQLString },
           branchId: { type: graphQL.GraphQLString },
           branchName: { type: graphQL.GraphQLString },
-          branchDisplay: { type: graphQL.GraphQLString }
+          branchDisplay: { type: graphQL.GraphQLString },
+          orderId: { type: graphQL.GraphQLString },
+          itemId: { type: graphQL.GraphQLString },
+          itemIndex: { type: graphQL.GraphQLInt },
+          verificationJson: { type: graphQL.GraphQLString }
         }
       });
       const StockOrderReportChefSummaryType = new graphQL.GraphQLObjectType({
@@ -42705,6 +43669,24 @@ var init_DatabaseSyncSettings = __esm({
 });
 
 // src/globals/ReportDatabaseSettings.ts
+function syncReportDatabaseCollectionOptions(collections) {
+  const collectionsField = ReportDatabaseSettings.fields?.find(
+    (f) => "name" in f && f.name === "selectedCollections"
+  );
+  if (!collectionsField) return;
+  const toLabel = (slug) => slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  const map = /* @__PURE__ */ new Map();
+  for (const col of collections) {
+    if (!col?.slug || col.slug === "idempotency-keys") continue;
+    const label = typeof col.labels?.plural === "string" && col.labels.plural || typeof col.labels?.singular === "string" && col.labels.singular || toLabel(col.slug);
+    map.set(col.slug, `${label} (${col.slug})`);
+  }
+  const sortedOptions = Array.from(map.entries()).map(([value, label]) => ({ label, value })).sort((a, b) => a.label.localeCompare(b.label));
+  collectionsField.options = [
+    { label: "All Collections (Select All)", value: "all" },
+    ...sortedOptions
+  ];
+}
 var ReportDatabaseSettings;
 var init_ReportDatabaseSettings = __esm({
   "src/globals/ReportDatabaseSettings.ts"() {
@@ -42715,7 +43697,7 @@ var init_ReportDatabaseSettings = __esm({
       label: "Report Database Settings",
       admin: {
         group: "Settings",
-        description: "Read-only Second DB routing for reports: enter a Second DB MongoDB connection string and choose which reports should load their data from it."
+        description: "Second DB routing for reports, Message Chat, and collections: enter a Second DB MongoDB connection string, choose individual or all reports/collections, and toggle Read-Only vs Read & Edit mode."
       },
       access: {
         read: () => true,
@@ -42740,13 +43722,29 @@ var init_ReportDatabaseSettings = __esm({
           }
         },
         {
-          name: "enabled",
-          type: "checkbox",
-          label: "Enable Second DB for Selected Reports (Read-Only)",
-          defaultValue: false,
-          admin: {
-            description: "When enabled, only the reports selected below will read data from the Second DB. Unselected reports continue using the primary DB."
-          }
+          type: "row",
+          fields: [
+            {
+              name: "enabled",
+              type: "checkbox",
+              label: "Enable Second DB Routing",
+              defaultValue: false,
+              admin: {
+                width: "50%",
+                description: "When enabled, selected reports and collections load data from the Second DB. Unselected items continue using the primary DB."
+              }
+            },
+            {
+              name: "allowEdit",
+              type: "checkbox",
+              label: "Allow Read & Edit (Edit Mode)",
+              defaultValue: false,
+              admin: {
+                width: "50%",
+                description: "Unchecked = Read-Only (edits blocked). Checked = Allows Read & Edit (create, update, delete) on the Second DB for selected reports and collections."
+              }
+            }
+          ]
         },
         {
           name: "secondDbUri",
@@ -42755,8 +43753,23 @@ var init_ReportDatabaseSettings = __esm({
           required: false,
           admin: {
             placeholder: "mongodb+srv://user:pass@cluster.mongodb.net/second_db",
-            description: "MongoDB URI of the second database used strictly for reading selected reports."
+            description: "MongoDB URI of the second database used for selected reports and collections."
           }
+        },
+        {
+          type: "row",
+          fields: [
+            {
+              name: "selectAllReports",
+              type: "checkbox",
+              label: "Select All Reports (Includes Message Chat & All Reports)",
+              defaultValue: false,
+              admin: {
+                width: "100%",
+                description: "When checked, every report (including All Report, GST, Chef, Message Chat, Bill Summary, etc.) routes to the Second DB."
+              }
+            }
+          ]
         },
         {
           name: "selectedReports",
@@ -42764,12 +43777,35 @@ var init_ReportDatabaseSettings = __esm({
           hasMany: true,
           label: "Select Reports to Show Data From Second DB",
           required: false,
-          options: REPORT_DATA_SOURCE_OPTIONS.map((opt) => ({
-            label: opt.label,
-            value: opt.value
-          })),
+          options: REPORT_SELECT_OPTIONS,
           admin: {
-            description: "Choose which reports should query the Second DB instead of the primary DB."
+            description: 'Choose "All Reports (Select All)" or specific reports (including Message Chat, GST Report, Chef Report, All Report, etc.).'
+          }
+        },
+        {
+          type: "row",
+          fields: [
+            {
+              name: "selectAllCollections",
+              type: "checkbox",
+              label: "Select All Collections",
+              defaultValue: false,
+              admin: {
+                width: "100%",
+                description: "When checked, all collections route to the Second DB (read-only unless Allow Read & Edit is enabled)."
+              }
+            }
+          ]
+        },
+        {
+          name: "selectedCollections",
+          type: "select",
+          hasMany: true,
+          label: "Select Collections (Individual or All)",
+          required: false,
+          options: [{ label: "All Collections (Select All)", value: "all" }],
+          admin: {
+            description: 'Choose "All Collections (Select All)" or individual collections. Selected collections route to and display the Second DB URL.'
           }
         }
       ]
@@ -46961,6 +47997,22 @@ var init_ChefSettings = __esm({
       return value.map((item) => getRelationshipID14(item)).filter((id) => Boolean(id));
     };
     enforceOneCategoryOneChef = async (currentAssignments, originalAssignments, payload) => {
+      const chefKitchenMap = /* @__PURE__ */ new Map();
+      for (const entry of currentAssignments) {
+        const chefId = getRelationshipID14(entry.chef);
+        if (chefId) {
+          chefKitchenMap.set(chefId, new Set(getRelationshipIDs2(entry.kitchen)));
+        }
+      }
+      const sharesKitchen = (chefA, chefB) => {
+        const kA = chefKitchenMap.get(chefA);
+        const kB = chefKitchenMap.get(chefB);
+        if (!kA || !kB || kA.size === 0 || kB.size === 0) return false;
+        for (const kId of kA) {
+          if (kB.has(kId)) return true;
+        }
+        return false;
+      };
       const prevKitchenMap = /* @__PURE__ */ new Map();
       for (const orig of originalAssignments) {
         const chefId = getRelationshipID14(orig.chef);
@@ -46980,7 +48032,7 @@ var init_ChefSettings = __esm({
       newlyAddedKitchen.forEach((addedCategories, ownerChefId) => {
         for (const entry of currentAssignments) {
           const otherChefId = getRelationshipID14(entry.chef);
-          if (otherChefId && otherChefId !== ownerChefId) {
+          if (otherChefId && otherChefId !== ownerChefId && sharesKitchen(ownerChefId, otherChefId)) {
             const existing = getRelationshipIDs2(entry.kitchenCategories);
             const updated = existing.filter((catId) => !addedCategories.includes(catId));
             if (updated.length !== existing.length) {
@@ -46994,7 +48046,12 @@ var init_ChefSettings = __esm({
         try {
           const allChefs = await payload.find({
             collection: "users",
-            where: { role: { equals: "chef" } },
+            where: {
+              or: [
+                { role: { equals: "chef" } },
+                { additionalRoles: { in: ["chef"] } }
+              ]
+            },
             depth: 0,
             limit: 200,
             pagination: false,
@@ -47002,32 +48059,50 @@ var init_ChefSettings = __esm({
           });
           for (const c of allChefs.docs) {
             const cId = String(c.id);
-            getRelationshipIDs2(c.categories).forEach((catId) => {
-              userCatOwner.set(catId, cId);
-            });
+            const cKitchens = getRelationshipIDs2(c.kitchen);
+            const cCats = getRelationshipIDs2(c.categories);
+            for (const kId of cKitchens) {
+              for (const catId of cCats) {
+                userCatOwner.set(`${kId}:${catId}`, cId);
+              }
+            }
           }
         } catch (_) {
         }
       }
       const claimedKitchenChef = /* @__PURE__ */ new Map();
       newlyAddedKitchen.forEach((cats, chefId) => {
-        cats.forEach((c) => claimedKitchenChef.set(c, chefId));
+        const kIds = chefKitchenMap.get(chefId);
+        if (!kIds) return;
+        kIds.forEach((kId) => {
+          cats.forEach((c) => claimedKitchenChef.set(`${kId}:${c}`, chefId));
+        });
       });
-      userCatOwner.forEach((chefId, catId) => {
-        if (!claimedKitchenChef.has(catId)) {
-          claimedKitchenChef.set(catId, chefId);
+      userCatOwner.forEach((chefId, key) => {
+        if (!claimedKitchenChef.has(key)) {
+          claimedKitchenChef.set(key, chefId);
         }
       });
       for (let i = currentAssignments.length - 1; i >= 0; i--) {
         const entry = currentAssignments[i];
         const chefId = getRelationshipID14(entry.chef);
         if (!chefId) continue;
+        const kIds = Array.from(chefKitchenMap.get(chefId) || []);
         const kCats = getRelationshipIDs2(entry.kitchenCategories);
+        if (kIds.length === 0) {
+          entry.kitchenCategories = kCats;
+          continue;
+        }
         const validKCats = [];
         for (const catId of kCats) {
-          const existingOwner = claimedKitchenChef.get(catId);
-          if (!existingOwner || existingOwner === chefId) {
-            claimedKitchenChef.set(catId, chefId);
+          const hasConflict = kIds.some((kId) => {
+            const existingOwner = claimedKitchenChef.get(`${kId}:${catId}`);
+            return Boolean(existingOwner && existingOwner !== chefId);
+          });
+          if (!hasConflict) {
+            for (const kId of kIds) {
+              claimedKitchenChef.set(`${kId}:${catId}`, chefId);
+            }
             validKCats.push(catId);
           }
         }
@@ -47316,14 +48391,20 @@ var init_ChefSettings = __esm({
               } catch (err) {
                 console.error(`[ChefSettings afterChange] Error syncing chef ${chefId}:`, err);
               }
-              if (kitchenCategories.length > 0) {
+              if (kitchenCategories.length > 0 && kitchen.length > 0) {
                 try {
                   const conflictingChefs = await req.payload.find({
                     collection: "users",
                     where: {
                       and: [
                         { id: { not_equals: chefId } },
-                        { role: { equals: "chef" } },
+                        {
+                          or: [
+                            { role: { equals: "chef" } },
+                            { additionalRoles: { in: ["chef"] } }
+                          ]
+                        },
+                        { kitchen: { in: kitchen } },
                         { categories: { in: kitchenCategories } }
                       ]
                     },
@@ -50189,6 +51270,7 @@ var init_payload_config = __esm({
     init_StockOrderReport();
     init_getStockOrderReport();
     init_getStockOrderInvoice();
+    init_getProductTimeInvoice();
     init_getAfterstockCustomerReport();
     init_AfterstockCustomerReport();
     init_getReviewReport();
@@ -50305,10 +51387,29 @@ var init_payload_config = __esm({
     filename = fileURLToPath(import.meta.url);
     dirname = path5.dirname(filename);
     wrapCollection = (collection) => {
+      const existingBeforeList = Array.isArray(collection.admin?.components?.beforeList) ? collection.admin.components.beforeList : collection.admin?.components?.beforeList ? [collection.admin.components.beforeList] : [];
+      const existingBeforeOperation = Array.isArray(collection.hooks?.beforeOperation) ? collection.hooks.beforeOperation : [];
       return {
         ...collection,
+        hooks: {
+          ...collection.hooks || {},
+          beforeOperation: [
+            createCollectionSecondDbHook(collection.slug),
+            ...existingBeforeOperation
+          ]
+        },
         admin: {
           ...collection.admin || {},
+          components: {
+            ...collection.admin?.components || {},
+            beforeList: [
+              {
+                path: "/components/SecondDbCollectionBanner/index.tsx#default",
+                clientProps: { collectionSlug: collection.slug }
+              },
+              ...existingBeforeList
+            ]
+          },
           hidden: (args) => {
             const { user } = args;
             if (!user) return true;
@@ -50732,6 +51833,7 @@ var init_payload_config = __esm({
       ReportCardRules_default
     ];
     syncMenuSettingsOptions(allCollections, allGlobals);
+    syncReportDatabaseCollectionOptions(allCollections);
     payload_config_default = buildConfig({
       admin: {
         user: Users.slug,
@@ -50868,6 +51970,11 @@ var init_payload_config = __esm({
           handler: withReportSecondDb("stock-order", getStockOrderInvoiceHandler)
         },
         {
+          path: "/reports/product-time/invoice",
+          method: "get",
+          handler: withReportSecondDb("product-time", getProductTimeInvoiceHandler)
+        },
+        {
           path: "/reports/afterstock-customer",
           method: "get",
           handler: withReportSecondDb("afterstock-customer", getAfterstockCustomerReportHandler)
@@ -50885,12 +51992,16 @@ var init_payload_config = __esm({
         {
           path: "/reports/accounts-bills/update-verification",
           method: "post",
-          handler: updateBillVerificationStatusHandler
+          handler: withReportSecondDb("accounts-bills", updateBillVerificationStatusHandler, {
+            requireEdit: true
+          })
         },
         {
           path: "/reports/accounts-bills/update-transaction-id",
           method: "post",
-          handler: updateBillTransactionIdHandler
+          handler: withReportSecondDb("accounts-bills", updateBillTransactionIdHandler, {
+            requireEdit: true
+          })
         },
         {
           path: "/reports/other-products-inventory",
@@ -50900,7 +52011,9 @@ var init_payload_config = __esm({
         {
           path: "/reports/other-products-inventory/reset",
           method: "post",
-          handler: resetOtherProductStockHandler
+          handler: withReportSecondDb("other-products-inventory", resetOtherProductStockHandler, {
+            requireEdit: true
+          })
         },
         {
           path: "/reports/raw-material-inventory",
@@ -50921,7 +52034,7 @@ var init_payload_config = __esm({
         {
           path: "/inventory/reset",
           method: "post",
-          handler: resetInventoryHandler
+          handler: withReportSecondDb("inventory", resetInventoryHandler, { requireEdit: true })
         },
         {
           path: "/dashboard-stats",
@@ -50936,7 +52049,7 @@ var init_payload_config = __esm({
         {
           path: "/reports/expense/update-employee",
           method: "post",
-          handler: updateExpenseEmployeeHandler
+          handler: withReportSecondDb("expense", updateExpenseEmployeeHandler, { requireEdit: true })
         },
         {
           path: "/reports/dealer",
@@ -50956,7 +52069,17 @@ var init_payload_config = __esm({
         {
           path: "/reports/branches",
           method: "get",
-          handler: getReportBranchesHandler
+          handler: withReportSecondDb(
+            [
+              "branch-billing",
+              "all-report",
+              "gst-report",
+              "chef-report",
+              "bill-summary",
+              "bank-statement-upload"
+            ],
+            getReportBranchesHandler
+          )
         },
         {
           path: "/network-status",
@@ -51126,7 +52249,7 @@ var init_payload_config = __esm({
         {
           path: "/call-signal",
           method: "post",
-          handler: callSignalHandler
+          handler: withReportSecondDb("messages-chat", callSignalHandler, { requireEdit: true })
         },
         {
           path: "/branches/toggle-closing-access",
@@ -51171,12 +52294,12 @@ var init_payload_config = __esm({
         {
           path: "/checking/trigger",
           method: "post",
-          handler: triggerCheckingAuditHandler
+          handler: withReportSecondDb("checking", triggerCheckingAuditHandler, { requireEdit: true })
         },
         {
           path: "/checking/pending-audit",
           method: "get",
-          handler: getPendingAuditForAppHandler
+          handler: withReportSecondDb("checking", getPendingAuditForAppHandler)
         },
         {
           path: "/attendance/start-work",
@@ -51304,6 +52427,885 @@ var init_payload_config = __esm({
   }
 });
 
+// src/utilities/reportVerification.ts
+async function getVerificationRules(payload, settingsKey) {
+  let settings = null;
+  try {
+    settings = await payload.findGlobal({
+      slug: "report-verification-settings"
+    });
+  } catch {
+  }
+  const section = settings?.[settingsKey] || {};
+  return {
+    flowType: section.flowType || "sequential",
+    requireManager: section.requireManager ?? true,
+    requireAccountant: section.requireAccountant ?? true,
+    requireWatcher: section.requireWatcher ?? true
+  };
+}
+function buildUpdatedVerification(params) {
+  const { user, step, status, notes, skipReason, currentVerification, rules } = params;
+  let finalNotes = typeof notes === "string" ? notes.trim() : currentVerification[step]?.notes || "";
+  if (status === "skipped" && typeof skipReason === "string" && skipReason.trim()) {
+    finalNotes = finalNotes ? `${finalNotes} (Skipped: ${skipReason.trim()})` : `Skipped: ${skipReason.trim()}`;
+  }
+  const updatedStepData = {
+    status,
+    notes: finalNotes,
+    verifiedBy: user.id,
+    verifiedByName: user.name || user.username || user.email || "Admin",
+    verifiedByRole: user.role || "admin",
+    verifiedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  const newVerification = {
+    ...currentVerification,
+    [step]: updatedStepData
+  };
+  const accSt = newVerification.accountant?.status || "pending";
+  const watSt = newVerification.watcher?.status || "pending";
+  const mgrSt = newVerification.manager?.status || "pending";
+  const isAccOk = !rules.requireAccountant || accSt === "verified" || accSt === "skipped";
+  const isWatOk = !rules.requireWatcher || watSt === "verified" || watSt === "skipped";
+  const isMgrOk = !rules.requireManager || mgrSt === "verified" || mgrSt === "skipped";
+  let overallStatus = "pending";
+  if (accSt === "rejected" || watSt === "rejected" || mgrSt === "rejected") {
+    overallStatus = "rejected";
+  } else if (isAccOk && isWatOk && isMgrOk) {
+    overallStatus = "verified";
+  } else if (rules.requireAccountant && (accSt === "verified" || accSt === "skipped") || rules.requireWatcher && (watSt === "verified" || watSt === "skipped") || rules.requireManager && (mgrSt === "verified" || mgrSt === "skipped")) {
+    overallStatus = "partially_verified";
+  }
+  newVerification.overallStatus = overallStatus;
+  const combinedNotes = [
+    newVerification.accountant?.notes ? `[Accountant: ${newVerification.accountant.notes}]` : null,
+    newVerification.watcher?.notes ? `[Watcher: ${newVerification.watcher.notes}]` : null,
+    newVerification.manager?.notes ? `[Manager: ${newVerification.manager.notes}]` : null
+  ].filter(Boolean).join(" ");
+  return { newVerification, combinedNotes };
+}
+var DEFAULT_VERIFICATION;
+var init_reportVerification = __esm({
+  "src/utilities/reportVerification.ts"() {
+    "use strict";
+    DEFAULT_VERIFICATION = {
+      overallStatus: "pending",
+      accountant: { status: "pending", notes: "" },
+      watcher: { status: "pending", notes: "" },
+      manager: { status: "pending", notes: "" }
+    };
+  }
+});
+
+// src/utilities/rejectionMessaging.ts
+function resolveAssistantNameForUserRole(role) {
+  const normalized = (role || "").trim().toLowerCase().replace(/[\s_]+/g, "");
+  if (normalized === "chef" || normalized === "kitchen") {
+    return "Maya";
+  }
+  return "Sarah";
+}
+function toNumberOrNull(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+function formatAmount(amount) {
+  if (amount === null) return "";
+  return `\u20B9${amount.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+}
+async function resolveDisplayName(payload, collection, ref, fieldCandidates) {
+  if (!ref) return null;
+  if (typeof ref === "object" && ref !== null) {
+    for (const key of fieldCandidates) {
+      const val = ref[key];
+      if (typeof val === "string" && val.trim().length > 0) {
+        return val.trim();
+      }
+    }
+  }
+  const id = normalizeRelationshipID(ref);
+  if (!id) return null;
+  try {
+    const doc = await payload.findByID({
+      collection,
+      id,
+      depth: 0,
+      overrideAccess: true
+    });
+    if (doc) {
+      for (const key of fieldCandidates) {
+        const val = doc[key];
+        if (typeof val === "string" && val.trim().length > 0) {
+          return val.trim();
+        }
+      }
+    }
+  } catch {
+  }
+  return null;
+}
+async function resolveCreatorUser(payload, doc) {
+  const candidateUserIds = [];
+  const directCreatedBy = normalizeRelationshipID(doc?.createdBy);
+  if (directCreatedBy) {
+    candidateUserIds.push(directCreatedBy);
+  }
+  for (const uid of candidateUserIds) {
+    try {
+      const found = await payload.findByID({
+        collection: "users",
+        id: uid,
+        depth: 0,
+        overrideAccess: true
+      });
+      if (found) return found;
+    } catch {
+    }
+  }
+  const cashierId = typeof doc?.cashierId === "string" ? doc.cashierId.trim() : "";
+  if (cashierId) {
+    try {
+      const byEmployee = await payload.find({
+        collection: "users",
+        where: { employee: { equals: cashierId } },
+        limit: 1,
+        depth: 0,
+        overrideAccess: true
+      });
+      if (byEmployee?.docs?.length > 0) return byEmployee.docs[0];
+      const byUserId = await payload.findByID({
+        collection: "users",
+        id: cashierId,
+        depth: 0,
+        overrideAccess: true
+      });
+      if (byUserId) return byUserId;
+    } catch {
+    }
+  }
+  if (Array.isArray(doc?.details)) {
+    for (const item of doc.details) {
+      const empId = normalizeRelationshipID(item?.employee);
+      if (!empId) continue;
+      try {
+        const res = await payload.find({
+          collection: "users",
+          where: { employee: { equals: empId } },
+          limit: 1,
+          depth: 0,
+          overrideAccess: true
+        });
+        if (res?.docs?.length > 0) return res.docs[0];
+      } catch {
+      }
+    }
+  }
+  const branchId = normalizeRelationshipID(doc?.branch);
+  if (branchId) {
+    try {
+      const branchUsers = await payload.find({
+        collection: "users",
+        where: {
+          and: [{ role: { equals: "branch" } }, { branch: { equals: branchId } }]
+        },
+        limit: 1,
+        depth: 0,
+        overrideAccess: true
+      });
+      if (branchUsers?.docs?.length > 0) return branchUsers.docs[0];
+    } catch {
+    }
+  }
+  const companyId = normalizeRelationshipID(doc?.company);
+  if (companyId) {
+    try {
+      const storeKeepers = await payload.find({
+        collection: "users",
+        where: {
+          or: [
+            { storekeeper_companies: { equals: companyId } },
+            { company: { equals: companyId } }
+          ]
+        },
+        limit: 1,
+        depth: 0,
+        overrideAccess: true
+      });
+      if (storeKeepers?.docs?.length > 0) return storeKeepers.docs[0];
+    } catch {
+    }
+  }
+  return null;
+}
+async function ensureOpenThreadForUser(payload, staffUserId) {
+  const existing = await payload.find({
+    collection: "message-threads",
+    where: { staffUser: { equals: staffUserId } },
+    limit: 1,
+    depth: 0,
+    overrideAccess: true
+  });
+  if (existing?.docs?.length > 0) {
+    const thread = existing.docs[0];
+    if (thread.status !== "open") {
+      return await payload.update({
+        collection: "message-threads",
+        id: thread.id,
+        data: { status: "open" },
+        overrideAccess: true
+      });
+    }
+    return thread;
+  }
+  return await payload.create({
+    collection: "message-threads",
+    data: {
+      staffUser: staffUserId,
+      status: "open"
+    },
+    overrideAccess: true
+  });
+}
+async function sendReportRejectionMessage(params) {
+  const { payload, reportType, doc, step, status, notes, verifier, itemContext } = params;
+  if (status !== "rejected" || !doc || !verifier?.id) return;
+  try {
+    const creatorUser = await resolveCreatorUser(payload, doc);
+    if (!creatorUser?.id) return;
+    const thread = await ensureOpenThreadForUser(payload, String(creatorUser.id));
+    if (!thread?.id) return;
+    const assistantName = resolveAssistantNameForUserRole(creatorUser.role);
+    const reportLabel = REPORT_LABELS[reportType];
+    const rejectedByRole = STEP_LABELS[step];
+    const rejectionNotes = typeof notes === "string" && notes.trim().length > 0 ? notes.trim() : "Rejected without additional remarks.";
+    const rejectedAt = (/* @__PURE__ */ new Date()).toISOString();
+    let billNumber = String(doc.id || doc._id || "");
+    let totalAmount = null;
+    let billDate = typeof doc.date === "string" ? doc.date : typeof doc.createdAt === "string" ? doc.createdAt : null;
+    let branchOrCompanyName = null;
+    let dealerName = null;
+    if (reportType === "raw_material") {
+      const billNums = Array.isArray(doc.bills) ? doc.bills.map((b) => b?.invoiceNumber).filter((v) => typeof v === "string" && v.trim()) : [];
+      if (billNums.length > 0) billNumber = billNums.join(", ");
+      totalAmount = toNumberOrNull(doc.total);
+      branchOrCompanyName = await resolveDisplayName(payload, "companies", doc.company, ["name"]);
+      dealerName = await resolveDisplayName(payload, "raw-material-dealers", doc.dealer, [
+        "companyName",
+        "name"
+      ]);
+    } else if (reportType === "dealer_billing") {
+      const billNums = Array.isArray(doc.bills) ? doc.bills.map((b) => b?.invoiceNumber).filter((v) => typeof v === "string" && v.trim()) : [];
+      if (billNums.length > 0) billNumber = billNums.join(", ");
+      totalAmount = toNumberOrNull(doc.total);
+      branchOrCompanyName = await resolveDisplayName(payload, "branches", doc.branch, ["name"]);
+      dealerName = await resolveDisplayName(payload, "dealers", doc.dealer, ["companyName", "name"]);
+    } else if (reportType === "expense") {
+      if (typeof doc.invoiceNumber === "string" && doc.invoiceNumber.trim()) {
+        billNumber = doc.invoiceNumber.trim();
+      }
+      totalAmount = toNumberOrNull(doc.total);
+      branchOrCompanyName = await resolveDisplayName(payload, "branches", doc.branch, ["name"]);
+    } else if (reportType === "closing_entry") {
+      if (typeof doc.closingNumber === "string" && doc.closingNumber.trim()) {
+        billNumber = doc.closingNumber.trim();
+      }
+      totalAmount = toNumberOrNull(doc.totalSales) ?? toNumberOrNull(doc.net) ?? toNumberOrNull(doc.total);
+      branchOrCompanyName = await resolveDisplayName(payload, "branches", doc.branch, ["name"]);
+    } else if (reportType === "return_order") {
+      if (typeof doc.returnNumber === "string" && doc.returnNumber.trim()) {
+        billNumber = doc.returnNumber.trim();
+      } else if (typeof doc.orderNumber === "string" && doc.orderNumber.trim()) {
+        billNumber = doc.orderNumber.trim();
+      }
+      totalAmount = toNumberOrNull(itemContext?.itemAmount) ?? toNumberOrNull(doc.totalAmount) ?? toNumberOrNull(doc.total);
+      branchOrCompanyName = await resolveDisplayName(payload, "branches", doc.branch, ["name"]);
+    } else if (reportType === "stock_order") {
+      if (typeof doc.invoiceNumber === "string" && doc.invoiceNumber.trim()) {
+        billNumber = doc.invoiceNumber.trim();
+      }
+      totalAmount = toNumberOrNull(itemContext?.itemAmount) ?? toNumberOrNull(doc.totalAmount) ?? toNumberOrNull(doc.total);
+      branchOrCompanyName = await resolveDisplayName(payload, "branches", doc.branch, ["name"]);
+    }
+    const amountDisplay = formatAmount(totalAmount);
+    const itemSummary = itemContext?.itemName && itemContext.itemName.trim().length > 0 ? itemContext.itemQuantity != null ? `${itemContext.itemName.trim()} (Qty: ${itemContext.itemQuantity})` : itemContext.itemName.trim() : null;
+    const summaryHeader = [
+      `${reportLabel}${billNumber ? ` #${billNumber}` : ""}`,
+      amountDisplay ? `(${amountDisplay})` : ""
+    ].filter(Boolean).join(" ");
+    const fallbackLines = [
+      `\u26A0\uFE0F ${assistantName}: ${summaryHeader} was rejected by ${rejectedByRole}.`,
+      branchOrCompanyName ? `Location: ${branchOrCompanyName}` : null,
+      dealerName ? `Dealer: ${dealerName}` : null,
+      itemSummary ? `Item: ${itemSummary}` : null,
+      `Note: ${rejectionNotes}`
+    ].filter(Boolean);
+    const metadata = {
+      assistantName,
+      reportType,
+      reportLabel,
+      recordId: String(doc.id || doc._id || ""),
+      billNumber,
+      branchOrCompanyName,
+      dealerName,
+      totalAmount,
+      amountDisplay,
+      billDate,
+      rejectedByRole,
+      rejectedAt,
+      rejectionNotes,
+      itemSummary
+    };
+    await payload.create({
+      collection: "messages",
+      data: {
+        thread: String(thread.id),
+        recipientAudience: "staff",
+        messageType: "report_rejection",
+        text: fallbackLines.join("\n"),
+        metadata
+      },
+      req: {
+        payload,
+        user: verifier
+      },
+      overrideAccess: true
+    });
+  } catch (err) {
+    console.error("[RejectionMessaging] Failed to send rejection chat message:", err);
+  }
+}
+var REPORT_LABELS, STEP_LABELS;
+var init_rejectionMessaging = __esm({
+  "src/utilities/rejectionMessaging.ts"() {
+    "use strict";
+    init_messaging();
+    REPORT_LABELS = {
+      raw_material: "Raw Material Bill",
+      dealer_billing: "Other Products / Dealer Bill",
+      expense: "Expense Entry",
+      closing_entry: "Closing Entry",
+      return_order: "Return Order",
+      stock_order: "Stock Order"
+    };
+    STEP_LABELS = {
+      manager: "Manager",
+      watcher: "Watcher",
+      accountant: "Accountant"
+    };
+  }
+});
+
+// src/utilities/aaraWatcherAgent.ts
+var aaraWatcherAgent_exports = {};
+__export(aaraWatcherAgent_exports, {
+  runAaraWatcherAgent: () => runAaraWatcherAgent
+});
+import axios3 from "axios";
+import dayjs34 from "dayjs";
+import utc34 from "dayjs/plugin/utc.js";
+import timezone34 from "dayjs/plugin/timezone.js";
+function randomInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function pickRandomApprovalNote(aiNote) {
+  const roll = Math.random();
+  if (roll < 0.15) return "";
+  if (aiNote && aiNote.trim().length > 0 && aiNote.trim().length <= 45 && roll < 0.55) {
+    return aiNote.trim().toLowerCase();
+  }
+  return APPROVAL_NOTES_POOL[randomInt(0, APPROVAL_NOTES_POOL.length - 1)];
+}
+function resolveMediaUrl3(mediaDoc) {
+  if (!mediaDoc) return null;
+  const rawUrl = typeof mediaDoc === "object" ? mediaDoc.url : null;
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+    return rawUrl;
+  }
+  const base = (process.env.PAYLOAD_PUBLIC_SERVER_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
+  return `${base}${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`;
+}
+async function fetchImageAsInlinePart(url) {
+  try {
+    const res = await axios3.get(url, {
+      responseType: "arraybuffer",
+      timeout: 15e3
+    });
+    const contentType = String(res.headers["content-type"] || "image/jpeg").split(";")[0].trim();
+    if (!contentType.startsWith("image/")) return null;
+    return {
+      inlineData: {
+        mimeType: contentType,
+        data: Buffer.from(res.data).toString("base64")
+      }
+    };
+  } catch (err) {
+    console.warn(`[Aara] Failed to fetch image ${url}:`, err?.message || err);
+    return null;
+  }
+}
+async function callGeminiVision(parts) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return { decision: "uncertain", notes: "", errorReason: "GEMINI_API_KEY not configured" };
+  }
+  const model = process.env.WATCHER_AGENT_GEMINI_MODEL || "gemini-2.5-flash";
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  try {
+    const response = await axios3.post(
+      endpoint,
+      {
+        contents: [{ role: "user", parts }],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: "application/json"
+        }
+      },
+      { timeout: 3e4 }
+    );
+    const rawText = response.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "{}";
+    let parsed = {};
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      const match = rawText.match(/\{[\s\S]*\}/);
+      if (match) parsed = JSON.parse(match[0]);
+    }
+    const decision = parsed.decision === "verified" || parsed.decision === "rejected" ? parsed.decision : "uncertain";
+    const notes = decision === "verified" ? pickRandomApprovalNote(parsed.tnNote) : String(parsed.tnNote || "photo or bill not clear, please check").trim().toLowerCase();
+    return { decision, notes };
+  } catch (err) {
+    const status = err?.response?.status;
+    const msg = err?.response?.data?.error?.message || err?.message || "Gemini request failed";
+    return {
+      decision: "uncertain",
+      notes: "",
+      errorReason: status ? `Gemini HTTP ${status}: ${msg}` : msg
+    };
+  }
+}
+async function inspectBillingDoc(doc, kind) {
+  const billCopyUrl = resolveMediaUrl3(doc.billCopyPhoto);
+  const deliveryPersonUrl = resolveMediaUrl3(doc.deliveryPersonPhoto);
+  const productUrls = Array.isArray(doc.productsPhoto) ? doc.productsPhoto.map(resolveMediaUrl3).filter((u) => Boolean(u)) : [];
+  const itemList = kind === "raw_material" ? doc.rawMaterialsList : doc.productsList;
+  const itemPhotoUrls = Array.isArray(itemList) ? itemList.map((r) => resolveMediaUrl3(r?.photo)).filter((u) => Boolean(u)) : [];
+  if (!billCopyUrl || !deliveryPersonUrl || productUrls.length === 0) {
+    const missing = [];
+    if (!billCopyUrl) missing.push("bill copy");
+    if (productUrls.length === 0) missing.push("product photo");
+    if (!deliveryPersonUrl) missing.push("delivery person photo");
+    return {
+      decision: "rejected",
+      notes: `${missing.join(", ")} missing, please upload`
+    };
+  }
+  const parts = [];
+  const billPart = await fetchImageAsInlinePart(billCopyUrl);
+  if (billPart) parts.push({ text: "BILL COPY PHOTO:" }, billPart);
+  const deliveryPart = await fetchImageAsInlinePart(deliveryPersonUrl);
+  if (deliveryPart) parts.push({ text: "DELIVERY PERSON PHOTO:" }, deliveryPart);
+  let loadedProducts = 0;
+  for (let i = 0; i < Math.min(productUrls.length, 3); i++) {
+    const p = await fetchImageAsInlinePart(productUrls[i]);
+    if (p) {
+      parts.push({ text: `PRODUCT PHOTO #${i + 1}:` }, p);
+      loadedProducts++;
+    }
+  }
+  for (let i = 0; i < Math.min(itemPhotoUrls.length, 3); i++) {
+    const p = await fetchImageAsInlinePart(itemPhotoUrls[i]);
+    if (p) parts.push({ text: `ITEM PHOTO #${i + 1}:` }, p);
+  }
+  if (!billPart || !deliveryPart || loadedProducts === 0) {
+    return { decision: "uncertain", notes: "", errorReason: "Could not load required images" };
+  }
+  const billsSummary = Array.isArray(doc.bills) ? doc.bills.map((b) => `Invoice #${b.invoiceNumber || "?"} = \u20B9${b.amount ?? "?"}`).join(", ") : "";
+  const dealerName = typeof doc.dealer === "object" ? doc.dealer?.name || doc.dealer?.companyName || "" : "";
+  parts.push({
+    text: [
+      `You are Aara, a human store watcher in Tamil Nadu, India checking a ${kind === "raw_material" ? "raw material" : "dealer"} bill.`,
+      `Dealer: ${dealerName || "Unknown"} | Total: \u20B9${doc.total ?? "?"} | Bills: ${billsSummary || "N/A"}`,
+      "Verify: (1) Bill copy is readable and matches total/invoice, (2) Delivery person photo shows a person, (3) Product photos show delivered goods.",
+      'Return ONLY JSON: { "decision": "verified" | "rejected" | "uncertain", "tnNote": "<short casual Tamil Nadu English note, max 8 words, lowercase>" }'
+    ].join("\n")
+  });
+  return callGeminiVision(parts);
+}
+async function inspectExpenseDoc(doc) {
+  const details = Array.isArray(doc.details) ? doc.details : [];
+  if (details.length === 0) {
+    return { decision: "rejected", notes: "expense details missing, please check" };
+  }
+  const detailsSum = details.reduce((sum, d) => sum + Number(d?.amount || 0), 0);
+  const total = Number(doc.total || 0);
+  if (Math.abs(detailsSum - total) > 1) {
+    return {
+      decision: "rejected",
+      notes: `expense total mismatch (${detailsSum} vs ${total})`
+    };
+  }
+  const imageUrls = details.map((d) => resolveMediaUrl3(d?.image)).filter((u) => Boolean(u));
+  if (imageUrls.length === 0) {
+    return { decision: "rejected", notes: "expense bill photo missing, please upload" };
+  }
+  const parts = [];
+  let loaded = 0;
+  for (let i = 0; i < Math.min(imageUrls.length, 4); i++) {
+    const p = await fetchImageAsInlinePart(imageUrls[i]);
+    if (p) {
+      parts.push({ text: `EXPENSE RECEIPT #${i + 1}:` }, p);
+      loaded++;
+    }
+  }
+  if (loaded === 0) {
+    return { decision: "uncertain", notes: "", errorReason: "Could not load expense photos" };
+  }
+  const summary = details.map((d) => `${d.source || "item"}: \u20B9${d.amount ?? "?"} (${d.reason || "no reason"})`).join("; ");
+  parts.push({
+    text: [
+      "You are Aara, a human store watcher in Tamil Nadu, India checking an expense entry.",
+      `Invoice: ${doc.invoiceNumber || "N/A"} | Total: \u20B9${total} | Items: ${summary}`,
+      "Verify that the receipt/proof photos are clear and reasonable for the entered amounts.",
+      'Return ONLY JSON: { "decision": "verified" | "rejected" | "uncertain", "tnNote": "<short casual Tamil Nadu English note, max 8 words, lowercase>" }'
+    ].join("\n")
+  });
+  return callGeminiVision(parts);
+}
+async function inspectReturnOrderDoc(doc) {
+  const items = Array.isArray(doc.items) ? doc.items : [];
+  if (items.length === 0) {
+    return { decision: "rejected", notes: "return items missing, please check" };
+  }
+  const itemsSum = items.reduce((sum, it) => sum + Number(it?.subtotal || 0), 0);
+  const totalAmount = Number(doc.totalAmount || 0);
+  if (Math.abs(itemsSum - totalAmount) > 1) {
+    return {
+      decision: "rejected",
+      notes: `return total mismatch (${itemsSum} vs ${totalAmount})`
+    };
+  }
+  const proofUrls = items.map((it) => resolveMediaUrl3(it?.proofPhoto)).filter((u) => Boolean(u));
+  if (proofUrls.length === 0) {
+    return { decision: "rejected", notes: "return proof photo missing, please upload" };
+  }
+  const parts = [];
+  let loaded = 0;
+  for (let i = 0; i < Math.min(proofUrls.length, 4); i++) {
+    const p = await fetchImageAsInlinePart(proofUrls[i]);
+    if (p) {
+      parts.push({ text: `RETURN PROOF PHOTO #${i + 1}:` }, p);
+      loaded++;
+    }
+  }
+  if (loaded === 0) {
+    return { decision: "uncertain", notes: "", errorReason: "Could not load return proof photos" };
+  }
+  const summary = items.map((it) => `${it.name || "item"} qty=${it.quantity ?? "?"} subtotal=\u20B9${it.subtotal ?? "?"}`).join("; ");
+  parts.push({
+    text: [
+      "You are Aara, a human store watcher in Tamil Nadu, India checking a return order.",
+      `Return #: ${doc.returnNumber || "N/A"} | Total: \u20B9${totalAmount} | Items: ${summary}`,
+      "Verify that the return proof photos are clear and show returned products.",
+      'Return ONLY JSON: { "decision": "verified" | "rejected" | "uncertain", "tnNote": "<short casual Tamil Nadu English note, max 8 words, lowercase>" }'
+    ].join("\n")
+  });
+  return callGeminiVision(parts);
+}
+function inspectClosingEntryDoc(doc) {
+  const denom = doc.denominations || {};
+  const denomCash = Number(denom.count2000 || 0) * 2e3 + Number(denom.count500 || 0) * 500 + Number(denom.count200 || 0) * 200 + Number(denom.count100 || 0) * 100 + Number(denom.count50 || 0) * 50 + Number(denom.count20 || 0) * 20 + Number(denom.count10 || 0) * 10 + Number(denom.count5 || 0) * 5;
+  const cash = Number(doc.cash || 0);
+  if (Math.abs(denomCash - cash) > 1) {
+    return {
+      decision: "rejected",
+      notes: `cash denomination mismatch (${denomCash} vs ${cash})`
+    };
+  }
+  const paymentsSum = Number(doc.creditCard || 0) + Number(doc.upi || 0) + cash;
+  if (typeof doc.totalPayments === "number" && Math.abs(paymentsSum - doc.totalPayments) > 1) {
+    return {
+      decision: "rejected",
+      notes: `payment total mismatch (${paymentsSum} vs ${doc.totalPayments})`
+    };
+  }
+  return {
+    decision: "verified",
+    notes: pickRandomApprovalNote("cash and closing tally ok")
+  };
+}
+async function findWatcherUser(payload, reportKey) {
+  const configuredUserId = reportKey ? REPORT_WATCHER_USER_IDS[reportKey] : void 0;
+  if (configuredUserId) {
+    try {
+      const specificUser = await payload.findByID({
+        collection: "users",
+        id: configuredUserId,
+        overrideAccess: true
+      });
+      if (specificUser) return specificUser;
+    } catch (err) {
+      console.warn(`[Aara] Configured user ${configuredUserId} for ${reportKey} not found:`, err?.message || err);
+    }
+  }
+  const watcherRes = await payload.find({
+    collection: "users",
+    where: { role: { equals: "watcher" } },
+    limit: 1,
+    overrideAccess: true
+  });
+  if (watcherRes.docs?.[0]) return watcherRes.docs[0];
+  const adminRes = await payload.find({
+    collection: "users",
+    where: { role: { in: ["admin", "superadmin"] } },
+    limit: 1,
+    overrideAccess: true
+  });
+  return adminRes.docs?.[0] || null;
+}
+async function runAaraWatcherAgent(payload, options = {}) {
+  const mode = options.mode || (process.env.WATCHER_AGENT_MODE === "live" ? "live" : "shadow");
+  const maxPerReport = options.maxPerReport ?? Number(process.env.WATCHER_AGENT_MAX_BILLS || DEFAULT_MAX_PER_REPORT);
+  const envReports = process.env.AARA_ENABLED_REPORTS ? process.env.AARA_ENABLED_REPORTS.split(",").map((s) => s.trim()).filter((s) => s in REPORT_CONFIGS) : [];
+  const reportKeys = options.reports && options.reports.length > 0 ? options.reports : envReports.length > 0 ? envReports : DEFAULT_ACTIVE_REPORTS;
+  const nowIst = dayjs34().tz("Asia/Kolkata");
+  const startHour = Number(process.env.WATCHER_AGENT_START_HOUR || DEFAULT_START_HOUR_IST);
+  const endHour = Number(process.env.WATCHER_AGENT_END_HOUR || DEFAULT_END_HOUR_IST);
+  if (!options.bypassWorkingHours && (nowIst.hour() < startHour || nowIst.hour() >= endHour)) {
+    return {
+      agent: "Aara",
+      mode,
+      skippedReason: `Outside working hours (${startHour}:00-${endHour}:00 IST, current ${nowIst.format("HH:mm")})`,
+      totalChecked: 0,
+      totalUpdated: 0,
+      reports: []
+    };
+  }
+  const minAgeMinutes = Number(process.env.WATCHER_AGENT_MIN_AGE_MIN || DEFAULT_MIN_AGE_MINUTES);
+  const reportSummaries = [];
+  let totalChecked = 0;
+  let totalUpdated = 0;
+  for (const key of reportKeys) {
+    const cfg = REPORT_CONFIGS[key];
+    if (!cfg) continue;
+    const watcherUser = await findWatcherUser(payload, key);
+    if (!watcherUser) {
+      reportSummaries.push({
+        report: key,
+        collection: cfg.collection,
+        skippedReason: `No watcher or admin user found for ${key}`,
+        checkedCount: 0,
+        updatedCount: 0,
+        results: []
+      });
+      continue;
+    }
+    const rules = await getVerificationRules(payload, cfg.settingsKey);
+    if (!rules.requireWatcher) {
+      reportSummaries.push({
+        report: key,
+        collection: cfg.collection,
+        skippedReason: "Watcher verification disabled in ReportVerificationSettings",
+        checkedCount: 0,
+        updatedCount: 0,
+        results: []
+      });
+      continue;
+    }
+    const pendingRes = await payload.find({
+      collection: cfg.collection,
+      where: {
+        and: [
+          ...cfg.collection === "raw-material-billings" || cfg.collection === "dealer-billings" || cfg.collection === "return-orders" ? [{ status: { not_equals: "cancelled" } }] : [],
+          {
+            or: [
+              { "verification.watcher.status": { equals: "pending" } },
+              { "verification.watcher.status": { exists: false } }
+            ]
+          }
+        ]
+      },
+      sort: "createdAt",
+      limit: Math.max(maxPerReport * 3, 15),
+      depth: 2,
+      overrideAccess: true
+    });
+    const results = [];
+    let updatedCount = 0;
+    for (const doc of pendingRes.docs || []) {
+      if (results.length >= maxPerReport) break;
+      const currentVerification = doc.verification || DEFAULT_VERIFICATION;
+      const accStatus = currentVerification.accountant?.status || "pending";
+      const mgrStatus = currentVerification.manager?.status || "pending";
+      if (rules.flowType !== "any") {
+        if (rules.requireAccountant && accStatus !== "verified" && accStatus !== "skipped") {
+          continue;
+        }
+        if (!rules.requireAccountant && rules.requireManager && mgrStatus !== "verified" && mgrStatus !== "skipped") {
+          continue;
+        }
+      }
+      if (!options.bypassMinAge) {
+        const createdAt = dayjs34(doc.createdAt);
+        const jitterMinutes = minAgeMinutes + randomInt(0, 15);
+        if (dayjs34().diff(createdAt, "minute") < jitterMinutes) {
+          continue;
+        }
+      }
+      const label = key === "raw_material" || key === "dealer_billing" ? doc.dealer?.name || doc.dealer?.companyName || "Dealer" : key === "expense" ? doc.invoiceNumber || "Expense" : key === "return_order" ? doc.returnNumber || "Return" : doc.closingNumber || "Closing";
+      const amount = Number(doc.total ?? doc.totalAmount ?? doc.net ?? doc.cash ?? 0);
+      let inspection;
+      if (key === "raw_material" || key === "dealer_billing") {
+        inspection = await inspectBillingDoc(doc, key);
+      } else if (key === "expense") {
+        inspection = await inspectExpenseDoc(doc);
+      } else if (key === "return_order") {
+        inspection = await inspectReturnOrderDoc(doc);
+      } else {
+        inspection = inspectClosingEntryDoc(doc);
+      }
+      let applied = false;
+      if (mode === "live" && (inspection.decision === "verified" || inspection.decision === "rejected")) {
+        const { newVerification, combinedNotes } = buildUpdatedVerification({
+          user: watcherUser,
+          step: "watcher",
+          status: inspection.decision,
+          notes: inspection.notes,
+          skipReason: "",
+          currentVerification,
+          rules
+        });
+        const updated = await payload.update({
+          collection: cfg.collection,
+          id: doc.id,
+          data: {
+            verification: newVerification,
+            notes: combinedNotes || ""
+          },
+          overrideAccess: true
+        });
+        await sendReportRejectionMessage({
+          payload,
+          reportType: cfg.rejectionReportType,
+          doc: updated || doc,
+          step: "watcher",
+          status: inspection.decision,
+          notes: inspection.notes,
+          verifier: watcherUser
+        });
+        applied = true;
+        updatedCount++;
+        totalUpdated++;
+      }
+      results.push({
+        report: key,
+        docId: String(doc.id),
+        label,
+        amount,
+        decision: inspection.decision,
+        notes: inspection.notes,
+        applied,
+        ...inspection.errorReason ? { reason: inspection.errorReason } : {}
+      });
+      totalChecked++;
+      if (mode === "live" && results.length < maxPerReport && (pendingRes.docs?.length || 0) > 1) {
+        await sleep(randomInt(15e3, 45e3));
+      }
+    }
+    reportSummaries.push({
+      report: key,
+      collection: cfg.collection,
+      checkedCount: results.length,
+      updatedCount,
+      results
+    });
+  }
+  return {
+    agent: "Aara",
+    mode,
+    totalChecked,
+    totalUpdated,
+    reports: reportSummaries
+  };
+}
+var REPORT_CONFIGS, DEFAULT_START_HOUR_IST, DEFAULT_END_HOUR_IST, DEFAULT_MIN_AGE_MINUTES, DEFAULT_MAX_PER_REPORT, APPROVAL_NOTES_POOL, SATHYA_WATCHER_USER_ID, EXPENSE_RETURN_WATCHER_USER_ID, REPORT_WATCHER_USER_IDS, DEFAULT_ACTIVE_REPORTS;
+var init_aaraWatcherAgent = __esm({
+  "src/utilities/aaraWatcherAgent.ts"() {
+    "use strict";
+    init_reportVerification();
+    init_rejectionMessaging();
+    dayjs34.extend(utc34);
+    dayjs34.extend(timezone34);
+    REPORT_CONFIGS = {
+      raw_material: {
+        key: "raw_material",
+        collection: "raw-material-billings",
+        settingsKey: "rawMaterial",
+        rejectionReportType: "raw_material"
+      },
+      dealer_billing: {
+        key: "dealer_billing",
+        collection: "dealer-billings",
+        settingsKey: "otherProducts",
+        rejectionReportType: "dealer_billing"
+      },
+      expense: {
+        key: "expense",
+        collection: "expenses",
+        settingsKey: "expense",
+        rejectionReportType: "expense"
+      },
+      return_order: {
+        key: "return_order",
+        collection: "return-orders",
+        settingsKey: "returnOrder",
+        rejectionReportType: "return_order"
+      },
+      closing_entry: {
+        key: "closing_entry",
+        collection: "closing-entries",
+        settingsKey: "closingEntry",
+        rejectionReportType: "closing_entry"
+      }
+    };
+    DEFAULT_START_HOUR_IST = 9;
+    DEFAULT_END_HOUR_IST = 21;
+    DEFAULT_MIN_AGE_MINUTES = 20;
+    DEFAULT_MAX_PER_REPORT = 5;
+    APPROVAL_NOTES_POOL = [
+      "ok verified",
+      "checked ok",
+      "bill ok",
+      "all clear ok",
+      "photos and amount ok",
+      "verified ok",
+      ""
+    ];
+    SATHYA_WATCHER_USER_ID = "6a6d6c5958cd010d03b91cdf";
+    EXPENSE_RETURN_WATCHER_USER_ID = "6aad2dea5e1e966077b93d4c";
+    REPORT_WATCHER_USER_IDS = {
+      raw_material: process.env.AARA_WATCHER_USER_RAW_MATERIAL || SATHYA_WATCHER_USER_ID,
+      dealer_billing: process.env.AARA_WATCHER_USER_DEALER_BILLING || SATHYA_WATCHER_USER_ID,
+      expense: process.env.AARA_WATCHER_USER_EXPENSE || EXPENSE_RETURN_WATCHER_USER_ID,
+      return_order: process.env.AARA_WATCHER_USER_RETURN_ORDER || EXPENSE_RETURN_WATCHER_USER_ID,
+      closing_entry: process.env.AARA_WATCHER_USER_CLOSING_ENTRY
+    };
+    DEFAULT_ACTIVE_REPORTS = [
+      "raw_material",
+      "dealer_billing",
+      "expense",
+      "return_order"
+    ];
+  }
+});
+
 // src/cron.ts
 var cron_exports = {};
 __export(cron_exports, {
@@ -51311,9 +53313,9 @@ __export(cron_exports, {
   runAttendanceAutoPunchOut: () => runAttendanceAutoPunchOut,
   startCronJobs: () => startCronJobs
 });
-import dayjs33 from "dayjs";
-import utc33 from "dayjs/plugin/utc.js";
-import timezone33 from "dayjs/plugin/timezone.js";
+import dayjs35 from "dayjs";
+import utc35 from "dayjs/plugin/utc.js";
+import timezone35 from "dayjs/plugin/timezone.js";
 function sanitizeActivityItem(act) {
   if (!act || typeof act !== "object") return act;
   const clean = { ...act };
@@ -51343,7 +53345,7 @@ function sanitizeActivityItem(act) {
 }
 function getExpectedShiftEnd(punchInIso, employee) {
   const punchInDate = new Date(punchInIso);
-  const punchInDayjs = dayjs33.utc(punchInIso).tz("Asia/Kolkata");
+  const punchInDayjs = dayjs35.utc(punchInIso).tz("Asia/Kolkata");
   if (employee?.logoutTime) {
     const cleanLogout = String(employee.logoutTime).replace("_", ":");
     const [outHRaw, outMRaw] = cleanLogout.split(":").map(Number);
@@ -51363,7 +53365,7 @@ function getExpectedShiftEnd(punchInIso, employee) {
     const year = punchInDayjs.year();
     const month = String(punchInDayjs.month() + 1).padStart(2, "0");
     const day = String(punchInDayjs.date()).padStart(2, "0");
-    let shiftEndDayjs = dayjs33.tz(
+    let shiftEndDayjs = dayjs35.tz(
       `${year}-${month}-${day} ${String(outH).padStart(2, "0")}:${String(outM).padStart(2, "0")}:00`,
       "YYYY-MM-DD HH:mm:ss",
       "Asia/Kolkata"
@@ -51389,7 +53391,7 @@ function getExpectedShiftEnd(punchInIso, employee) {
     const year = punchInDayjs.year();
     const month = String(punchInDayjs.month() + 1).padStart(2, "0");
     const day = String(punchInDayjs.date()).padStart(2, "0");
-    let twoAmDayjs = dayjs33.tz(`${year}-${month}-${day} 02:00:00`, "YYYY-MM-DD HH:mm:ss", "Asia/Kolkata");
+    let twoAmDayjs = dayjs35.tz(`${year}-${month}-${day} 02:00:00`, "YYYY-MM-DD HH:mm:ss", "Asia/Kolkata");
     if (hourIST >= 23) {
       twoAmDayjs = twoAmDayjs.add(1, "day");
     }
@@ -51625,7 +53627,7 @@ async function checkAndRunDatabaseSync(payload) {
       slug: "database-sync-settings"
     });
     if (!settings || !settings.enabled) return;
-    const nowKol = dayjs33().tz("Asia/Kolkata");
+    const nowKol = dayjs35().tz("Asia/Kolkata");
     const currentHHmm = nowKol.format("HH:mm");
     const rawTarget = (settings.syncTime || "03:00").trim();
     const targetHHmm = normalizeTimeString3(rawTarget);
@@ -51649,14 +53651,37 @@ function startCronJobs(payload) {
   setInterval(() => {
     checkAndRunDatabaseSync(payload).catch(console.error);
   }, 60 * 1e3);
+  const watcherIntervalMinutes = Math.max(
+    5,
+    Number(process.env.WATCHER_AGENT_INTERVAL_MINUTES || 60)
+  );
+  let isWatcherRunning = false;
+  const triggerWatcherPass = async () => {
+    if (isWatcherRunning) return;
+    isWatcherRunning = true;
+    try {
+      const { runAaraWatcherAgent: runAaraWatcherAgent2 } = await Promise.resolve().then(() => (init_aaraWatcherAgent(), aaraWatcherAgent_exports));
+      const summary = await runAaraWatcherAgent2(payload);
+      console.log(
+        `[cron][Aara] mode=${summary.mode} checked=${summary.totalChecked} updated=${summary.totalUpdated}` + (summary.skippedReason ? ` skipped="${summary.skippedReason}"` : "")
+      );
+    } catch (err) {
+      console.error("[cron][Aara] Error running Aara watcher agent:", err);
+    } finally {
+      isWatcherRunning = false;
+    }
+  };
+  setInterval(() => {
+    triggerWatcherPass().catch(console.error);
+  }, watcherIntervalMinutes * 60 * 1e3);
 }
 var lastSyncMinuteRan;
 var init_cron = __esm({
   "src/cron.ts"() {
     "use strict";
-    dayjs33.extend(utc33);
-    dayjs33.extend(timezone33);
-    dayjs33.tz.setDefault("Asia/Kolkata");
+    dayjs35.extend(utc35);
+    dayjs35.extend(timezone35);
+    dayjs35.tz.setDefault("Asia/Kolkata");
     lastSyncMinuteRan = "";
   }
 });

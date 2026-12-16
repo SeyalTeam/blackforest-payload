@@ -149,7 +149,7 @@ const normalizeQtyBasis = (raw?: string | null): StockOrderInvoiceQtyBasis => {
     case 'ordered':
       return raw
     default:
-      return 'sending'
+      return 'confirmed'
   }
 }
 
@@ -473,11 +473,25 @@ export const getStockOrderInvoiceData = async (
       const qty = getItemQtyForBasis(item, qtyBasis)
       if (qty <= 0) continue
 
-      if (item.sendingDate && (!latestApprovedDate || item.sendingDate > latestApprovedDate)) {
-        latestApprovedDate = item.sendingDate
+      const stageDate =
+        qtyBasis === 'confirmed'
+          ? item.confirmedDate || item.sendingDate
+          : qtyBasis === 'picked'
+            ? item.pickedDate || item.confirmedDate
+            : qtyBasis === 'received'
+              ? item.receivedDate || item.pickedDate
+              : item.sendingDate
+      if (stageDate && (!latestApprovedDate || stageDate > latestApprovedDate)) {
+        latestApprovedDate = stageDate
       }
 
-      const chefName = sendingUserId ? userMap.get(sendingUserId) || '' : ''
+      const stageUserId =
+        qtyBasis === 'confirmed'
+          ? extractId(item.confirmedUpdatedBy) || sendingUserId
+          : qtyBasis === 'picked'
+            ? extractId(item.pickedUpdatedBy) || extractId(item.confirmedUpdatedBy)
+            : sendingUserId
+      const chefName = stageUserId ? userMap.get(stageUserId) || '' : ''
       if (chefName) allChefNames.add(chefName)
 
       let mrpUnitPrice = toFinite(product?.defaultPriceDetails?.price)

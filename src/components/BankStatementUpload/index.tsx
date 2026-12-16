@@ -160,7 +160,9 @@ const BankStatementUpload: React.FC = () => {
   // Fetch branches
   const loadBranches = async () => {
     try {
-      const res = await fetch('/api/reports/branches')
+      const res = await fetch('/api/reports/branches', {
+        headers: { 'x-report-source': 'bank-statement-upload' },
+      })
       if (!res.ok) throw new Error('Failed to load branches')
       const data = await res.json()
       const options = (data.docs || []).map((b: any) => ({
@@ -178,7 +180,9 @@ const BankStatementUpload: React.FC = () => {
   const loadStatements = async () => {
     setFetchingStatements(true)
     try {
-      const res = await fetch('/api/bank-statements?depth=1&limit=1000&sort=-createdAt')
+      const res = await fetch('/api/bank-statements?depth=1&limit=1000&sort=-createdAt', {
+        headers: { 'x-report-source': 'bank-statement-upload' },
+      })
       if (!res.ok) throw new Error('Failed to load statements')
       const data = await res.json()
       setStatements(data.docs || [])
@@ -279,6 +283,7 @@ const BankStatementUpload: React.FC = () => {
 
       const res = await fetch('/api/bank-statements', {
         method: 'POST',
+        headers: { 'x-report-source': 'bank-statement-upload' },
         body: formData,
       })
 
@@ -314,6 +319,7 @@ const BankStatementUpload: React.FC = () => {
     try {
       const res = await fetch(`/api/bank-statements/${id}`, {
         method: 'DELETE',
+        headers: { 'x-report-source': 'bank-statement-upload' },
       })
 
       if (!res.ok) throw new Error('Failed to delete statement')

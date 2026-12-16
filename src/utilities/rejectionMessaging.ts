@@ -7,6 +7,7 @@ export type RejectionReportType =
   | 'expense'
   | 'closing_entry'
   | 'return_order'
+  | 'stock_order'
 
 const REPORT_LABELS: Record<RejectionReportType, string> = {
   raw_material: 'Raw Material Bill',
@@ -14,6 +15,7 @@ const REPORT_LABELS: Record<RejectionReportType, string> = {
   expense: 'Expense Entry',
   closing_entry: 'Closing Entry',
   return_order: 'Return Order',
+  stock_order: 'Stock Order',
 }
 
 const STEP_LABELS: Record<VerificationStep, string> = {
@@ -304,6 +306,15 @@ export async function sendReportRejectionMessage(params: {
         billNumber = doc.returnNumber.trim()
       } else if (typeof doc.orderNumber === 'string' && doc.orderNumber.trim()) {
         billNumber = doc.orderNumber.trim()
+      }
+      totalAmount =
+        toNumberOrNull(itemContext?.itemAmount) ??
+        toNumberOrNull(doc.totalAmount) ??
+        toNumberOrNull(doc.total)
+      branchOrCompanyName = await resolveDisplayName(payload, 'branches', doc.branch, ['name'])
+    } else if (reportType === 'stock_order') {
+      if (typeof doc.invoiceNumber === 'string' && doc.invoiceNumber.trim()) {
+        billNumber = doc.invoiceNumber.trim()
       }
       totalAmount =
         toNumberOrNull(itemContext?.itemAmount) ??

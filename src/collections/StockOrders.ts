@@ -7,6 +7,161 @@ import timezone from 'dayjs/plugin/timezone.js'
 dayjs.extend(utc)
 dayjs.extend(timezone)
 
+const createVerificationField = () => ({
+  name: 'verification',
+  type: 'group' as const,
+  label: 'Three-Step Verification',
+  fields: [
+    {
+      name: 'overallStatus',
+      type: 'select' as const,
+      label: 'Overall Verification Status',
+      defaultValue: 'pending',
+      options: [
+        { label: 'Pending', value: 'pending' },
+        { label: 'Partially Verified', value: 'partially_verified' },
+        { label: 'Fully Verified', value: 'verified' },
+        { label: 'Rejected', value: 'rejected' },
+      ],
+      admin: {
+        readOnly: true,
+      },
+    },
+    {
+      name: 'accountant',
+      type: 'group' as const,
+      label: 'Accountant / Office Admin Verification (Step 1)',
+      fields: [
+        {
+          name: 'status',
+          type: 'select' as const,
+          defaultValue: 'pending',
+          options: [
+            { label: 'Pending', value: 'pending' },
+            { label: 'Verified', value: 'verified' },
+            { label: 'Rejected', value: 'rejected' },
+            { label: 'Skipped', value: 'skipped' },
+          ],
+        },
+        {
+          name: 'notes',
+          type: 'textarea' as const,
+          label: 'Accountant Notes',
+        },
+        {
+          name: 'verifiedBy',
+          type: 'relationship' as const,
+          relationTo: 'users' as const,
+          admin: { readOnly: true },
+        },
+        {
+          name: 'verifiedByName',
+          type: 'text' as const,
+          admin: { readOnly: true },
+        },
+        {
+          name: 'verifiedByRole',
+          type: 'text' as const,
+          admin: { readOnly: true },
+        },
+        {
+          name: 'verifiedAt',
+          type: 'date' as const,
+          admin: { readOnly: true },
+        },
+      ],
+    },
+    {
+      name: 'watcher',
+      type: 'group' as const,
+      label: 'Watcher Verification (Step 2)',
+      fields: [
+        {
+          name: 'status',
+          type: 'select' as const,
+          defaultValue: 'pending',
+          options: [
+            { label: 'Pending', value: 'pending' },
+            { label: 'Verified', value: 'verified' },
+            { label: 'Rejected', value: 'rejected' },
+            { label: 'Skipped', value: 'skipped' },
+          ],
+        },
+        {
+          name: 'notes',
+          type: 'textarea' as const,
+          label: 'Watcher Notes',
+        },
+        {
+          name: 'verifiedBy',
+          type: 'relationship' as const,
+          relationTo: 'users' as const,
+          admin: { readOnly: true },
+        },
+        {
+          name: 'verifiedByName',
+          type: 'text' as const,
+          admin: { readOnly: true },
+        },
+        {
+          name: 'verifiedByRole',
+          type: 'text' as const,
+          admin: { readOnly: true },
+        },
+        {
+          name: 'verifiedAt',
+          type: 'date' as const,
+          admin: { readOnly: true },
+        },
+      ],
+    },
+    {
+      name: 'manager',
+      type: 'group' as const,
+      label: 'Manager Verification (Step 3)',
+      fields: [
+        {
+          name: 'status',
+          type: 'select' as const,
+          defaultValue: 'pending',
+          options: [
+            { label: 'Pending', value: 'pending' },
+            { label: 'Verified', value: 'verified' },
+            { label: 'Rejected', value: 'rejected' },
+            { label: 'Skipped', value: 'skipped' },
+          ],
+        },
+        {
+          name: 'notes',
+          type: 'textarea' as const,
+          label: 'Manager Notes',
+        },
+        {
+          name: 'verifiedBy',
+          type: 'relationship' as const,
+          relationTo: 'users' as const,
+          admin: { readOnly: true },
+        },
+        {
+          name: 'verifiedByName',
+          type: 'text' as const,
+          admin: { readOnly: true },
+        },
+        {
+          name: 'verifiedByRole',
+          type: 'text' as const,
+          admin: { readOnly: true },
+        },
+        {
+          name: 'verifiedAt',
+          type: 'date' as const,
+          admin: { readOnly: true },
+        },
+      ],
+    },
+  ],
+})
+
 const getRelationshipID = (value: unknown): string | null => {
   if (!value) return null
   if (typeof value === 'string') return value.trim()
@@ -564,6 +719,7 @@ const StockOrders: CollectionConfig = {
             { label: 'Received', value: 'received' },
           ],
         },
+        createVerificationField(),
       ],
     },
 
@@ -610,6 +766,7 @@ const StockOrders: CollectionConfig = {
       index: true,
       admin: { description: 'Name of the cashier who created/submitted the stock order.' },
     },
+    createVerificationField(),
   ],
   timestamps: true,
 }

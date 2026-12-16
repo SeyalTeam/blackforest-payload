@@ -421,4 +421,31 @@ export function startCronJobs(payload: Payload) {
   setInterval(() => {
     checkAndRunDatabaseSync(payload).catch(console.error)
   }, 60 * 1000)
+
+  // 5. Aara Multi-Report Watcher Agent (runs every 1 hour by default)
+  const watcherIntervalMinutes = Math.max(
+    5,
+    Number(process.env.WATCHER_AGENT_INTERVAL_MINUTES || 60),
+  )
+  let isWatcherRunning = false
+  const triggerWatcherPass = async () => {
+    if (isWatcherRunning) return
+    isWatcherRunning = true
+    try {
+      const { runAaraWatcherAgent } = await import('./utilities/aaraWatcherAgent')
+      const summary = await runAaraWatcherAgent(payload)
+      console.log(
+        `[cron][Aara] mode=${summary.mode} checked=${summary.totalChecked} updated=${summary.totalUpdated}` +
+          (summary.skippedReason ? ` skipped="${summary.skippedReason}"` : ''),
+      )
+    } catch (err) {
+      console.error('[cron][Aara] Error running Aara watcher agent:', err)
+    } finally {
+      isWatcherRunning = false
+    }
+  }
+
+  setInterval(() => {
+    triggerWatcherPass().catch(console.error)
+  }, watcherIntervalMinutes * 60 * 1000)
 }

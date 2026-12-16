@@ -580,6 +580,46 @@ const ClosingEntries: CollectionConfig = {
         }
 
         // ------------------------------------------
+        // 4.6️⃣ AUTO-CALCULATE INCREMENTAL EXPENSES ON CREATE (OR EXPLICIT RECALC)
+        // ------------------------------------------
+        if ((operation === 'create' || req.context?.recalculateExpenses) && doc.branch) {
+          try {
+            const windowEnd =
+              operation === 'update' && originalDoc?.createdAt
+                ? new Date(originalDoc.createdAt).toISOString()
+                : new Date().toISOString()
+            const branchIdStr =
+              typeof doc.branch === 'object' && doc.branch !== null
+                ? doc.branch.id || doc.branch._id || doc.branch
+                : doc.branch
+
+            const expensesRes = await req.payload.find({
+              collection: 'expenses',
+              where: {
+                and: [
+                  { branch: { equals: branchIdStr } },
+                  { createdAt: { greater_than: lastClosingTime } },
+                  { createdAt: { less_than_equal: windowEnd } },
+                ],
+              } as Where,
+              limit: 1000,
+              pagination: false,
+              depth: 0,
+              overrideAccess: true,
+            })
+
+            const incrementalExpenses = expensesRes.docs.reduce(
+              (sum, exp: any) => sum + (Number(exp?.total) || 0),
+              0,
+            )
+            data.expenses = incrementalExpenses
+            doc.expenses = incrementalExpenses
+          } catch (err) {
+            req.payload.logger.error('Error calculating incremental expenses:', err)
+          }
+        }
+
+        // ------------------------------------------
         // 5️⃣ CASH FROM DENOMINATIONS
         // ------------------------------------------
         const d = doc.denominations || {}

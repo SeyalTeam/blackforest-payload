@@ -157,10 +157,13 @@ import { setupIdempotencyRetention } from './utilities/idempotencyRetention'
 import WaiterCalls from './collections/WaiterCalls'
 import CallLogs from './collections/CallLogs'
 import { DatabaseSyncSettings } from './globals/DatabaseSyncSettings'
-import { ReportDatabaseSettings } from './globals/ReportDatabaseSettings'
+import {
+  ReportDatabaseSettings,
+  syncReportDatabaseCollectionOptions,
+} from './globals/ReportDatabaseSettings'
 import { triggerDatabaseSyncHandler } from './endpoints/triggerDatabaseSync'
 import { testReportSecondDbHandler } from './endpoints/testReportSecondDb'
-import { withReportSecondDb } from './utilities/reportSecondDb'
+import { createCollectionSecondDbHook, withReportSecondDb } from './utilities/reportSecondDb'
 import { checkDatabaseSyncCountsHandler } from './endpoints/checkDatabaseSyncCounts'
 import ReportCardRules from './collections/ReportCardRules'
 import { readGraphQLQueries } from './graphql/readQueries'
@@ -204,10 +207,37 @@ const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
 
 const wrapCollection = (collection: CollectionConfig): CollectionConfig => {
+  const existingBeforeList = Array.isArray(collection.admin?.components?.beforeList)
+    ? collection.admin.components.beforeList
+    : collection.admin?.components?.beforeList
+      ? [collection.admin.components.beforeList]
+      : []
+
+  const existingBeforeOperation = Array.isArray(collection.hooks?.beforeOperation)
+    ? collection.hooks.beforeOperation
+    : []
+
   return {
     ...collection,
+    hooks: {
+      ...(collection.hooks || {}),
+      beforeOperation: [
+        createCollectionSecondDbHook(collection.slug),
+        ...existingBeforeOperation,
+      ],
+    },
     admin: {
       ...(collection.admin || {}),
+      components: {
+        ...(collection.admin?.components || {}),
+        beforeList: [
+          {
+            path: '/components/SecondDbCollectionBanner/index.tsx#default',
+            clientProps: { collectionSlug: collection.slug },
+          },
+          ...existingBeforeList,
+        ],
+      },
       hidden: (args) => {
         const { user } = args
         if (!user) return true
@@ -713,6 +743,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
 
   // Auto-sync all collection and global menus into MenuSettings so future additions automatically appear
   syncMenuSettingsOptions(allCollections as any, allGlobals as any)
+  syncReportDatabaseCollectionOptions(allCollections as any)
 
   export default buildConfig({
     admin: {
@@ -874,12 +905,16 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     {
       path: '/reports/accounts-bills/update-verification',
       method: 'post',
-      handler: updateBillVerificationStatusHandler,
+      handler: withReportSecondDb('accounts-bills', updateBillVerificationStatusHandler, {
+        requireEdit: true,
+      }),
     },
     {
       path: '/reports/accounts-bills/update-transaction-id',
       method: 'post',
-      handler: updateBillTransactionIdHandler,
+      handler: withReportSecondDb('accounts-bills', updateBillTransactionIdHandler, {
+        requireEdit: true,
+      }),
     },
     {
       path: '/reports/other-products-inventory',
@@ -889,7 +924,9 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     {
       path: '/reports/other-products-inventory/reset',
       method: 'post',
-      handler: resetOtherProductStockHandler,
+      handler: withReportSecondDb('other-products-inventory', resetOtherProductStockHandler, {
+        requireEdit: true,
+      }),
     },
     {
       path: '/reports/raw-material-inventory',
@@ -909,7 +946,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     {
       path: '/inventory/reset',
       method: 'post',
-      handler: resetInventoryHandler,
+      handler: withReportSecondDb('inventory', resetInventoryHandler, { requireEdit: true }),
     },
     {
       path: '/dashboard-stats',
@@ -924,7 +961,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     {
       path: '/reports/expense/update-employee',
       method: 'post',
-      handler: updateExpenseEmployeeHandler,
+      handler: withReportSecondDb('expense', updateExpenseEmployeeHandler, { requireEdit: true }),
     },
     {
       path: '/reports/dealer',
@@ -944,7 +981,17 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     {
       path: '/reports/branches',
       method: 'get',
-      handler: getReportBranchesHandler,
+      handler: withReportSecondDb(
+        [
+          'branch-billing',
+          'all-report',
+          'gst-report',
+          'chef-report',
+          'bill-summary',
+          'bank-statement-upload',
+        ],
+        getReportBranchesHandler,
+      ),
     },
     {
       path: '/network-status',
@@ -1114,7 +1161,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     {
       path: '/call-signal',
       method: 'post',
-      handler: callSignalHandler,
+      handler: withReportSecondDb('messages-chat', callSignalHandler, { requireEdit: true }),
     },
     {
       path: '/branches/toggle-closing-access',
@@ -1159,12 +1206,12 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     {
       path: '/checking/trigger',
       method: 'post',
-      handler: triggerCheckingAuditHandler,
+      handler: withReportSecondDb('checking', triggerCheckingAuditHandler, { requireEdit: true }),
     },
     {
       path: '/checking/pending-audit',
       method: 'get',
-      handler: getPendingAuditForAppHandler,
+      handler: withReportSecondDb('checking', getPendingAuditForAppHandler),
     },
     {
       path: '/attendance/start-work',

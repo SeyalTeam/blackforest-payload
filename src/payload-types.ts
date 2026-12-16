@@ -675,6 +675,27 @@ export interface User {
     | 'driver'
     | 'store_keeper'
     | 'watcher';
+  /**
+   * Optional secondary roles for staff who work across multiple apps (e.g. Waiter + Chef, or Cashier + Waiter) under one Employee & Attendance record.
+   */
+  additionalRoles?:
+    | (
+        | 'manager'
+        | 'account'
+        | 'delivery'
+        | 'branch'
+        | 'company'
+        | 'factory'
+        | 'kitchen'
+        | 'chef'
+        | 'cashier'
+        | 'waiter'
+        | 'supervisor'
+        | 'driver'
+        | 'store_keeper'
+        | 'watcher'
+      )[]
+    | null;
   isKitchen?: boolean | null;
   isStock?: boolean | null;
   branch?: (string | null) | Branch;
@@ -1411,7 +1432,7 @@ export interface MessageThread {
   id: string;
   participantName: string;
   staffUser: string | User;
-  employee: string | Employee;
+  employee?: (string | null) | Employee;
   status: 'open' | 'archived';
   lastMessageAt?: string | null;
   lastMessageText?: string | null;
@@ -1458,12 +1479,12 @@ export interface Message {
   id: string;
   thread: string | MessageThread;
   staffUser: string | User;
-  employee: string | Employee;
+  employee?: (string | null) | Employee;
   seq: number;
   senderUser: string | User;
   senderRole: string;
   recipientAudience: 'admins' | 'staff';
-  messageType: 'text' | 'image' | 'video';
+  messageType: 'text' | 'image' | 'video' | 'report_rejection';
   /**
    * Attach an uploaded image or video for this message.
    */
@@ -1472,6 +1493,18 @@ export interface Message {
    * Optional text or caption. Required when no attachment is provided.
    */
   text?: string | null;
+  /**
+   * Structured metadata for rich system/rejection cards.
+   */
+  metadata?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1815,6 +1848,10 @@ export interface Expense {
    */
   cashierName?: string | null;
   /**
+   * User who created/submitted this expense.
+   */
+  createdBy?: (string | null) | User;
+  /**
    * Remarks or notes for this expense.
    */
   notes?: string | null;
@@ -1921,6 +1958,33 @@ export interface StockOrder {
     differenceQty?: number | null;
     differenceAmount?: number | null;
     status?: ('ordered' | 'sending' | 'confirmed' | 'picked' | 'received') | null;
+    verification?: {
+      overallStatus?: ('pending' | 'partially_verified' | 'verified' | 'rejected') | null;
+      accountant?: {
+        status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
+        notes?: string | null;
+        verifiedBy?: (string | null) | User;
+        verifiedByName?: string | null;
+        verifiedByRole?: string | null;
+        verifiedAt?: string | null;
+      };
+      watcher?: {
+        status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
+        notes?: string | null;
+        verifiedBy?: (string | null) | User;
+        verifiedByName?: string | null;
+        verifiedByRole?: string | null;
+        verifiedAt?: string | null;
+      };
+      manager?: {
+        status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
+        notes?: string | null;
+        verifiedBy?: (string | null) | User;
+        verifiedByName?: string | null;
+        verifiedByRole?: string | null;
+        verifiedAt?: string | null;
+      };
+    };
     id?: string | null;
   }[];
   branch: string | Branch;
@@ -1936,6 +2000,33 @@ export interface StockOrder {
    * Name of the cashier who created/submitted the stock order.
    */
   cashierName?: string | null;
+  verification?: {
+    overallStatus?: ('pending' | 'partially_verified' | 'verified' | 'rejected') | null;
+    accountant?: {
+      status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
+      notes?: string | null;
+      verifiedBy?: (string | null) | User;
+      verifiedByName?: string | null;
+      verifiedByRole?: string | null;
+      verifiedAt?: string | null;
+    };
+    watcher?: {
+      status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
+      notes?: string | null;
+      verifiedBy?: (string | null) | User;
+      verifiedByName?: string | null;
+      verifiedByRole?: string | null;
+      verifiedAt?: string | null;
+    };
+    manager?: {
+      status?: ('pending' | 'verified' | 'rejected' | 'skipped') | null;
+      notes?: string | null;
+      verifiedBy?: (string | null) | User;
+      verifiedByName?: string | null;
+      verifiedByRole?: string | null;
+      verifiedAt?: string | null;
+    };
+  };
   updatedAt: string;
   createdAt: string;
 }
@@ -2019,6 +2110,10 @@ export interface DealerBilling {
       verifiedAt?: string | null;
     };
   };
+  /**
+   * User who created/submitted this dealer bill.
+   */
+  createdBy?: (string | null) | User;
   updatedAt: string;
   createdAt: string;
 }
@@ -3365,6 +3460,7 @@ export interface ManagerClosingRepliesSelect<T extends boolean = true> {
 export interface UsersSelect<T extends boolean = true> {
   name?: T;
   role?: T;
+  additionalRoles?: T;
   isKitchen?: T;
   isStock?: T;
   branch?: T;
@@ -4001,6 +4097,7 @@ export interface MessagesSelect<T extends boolean = true> {
   messageType?: T;
   attachment?: T;
   text?: T;
+  metadata?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -4320,6 +4417,7 @@ export interface ExpensesSelect<T extends boolean = true> {
   date?: T;
   cashierId?: T;
   cashierName?: T;
+  createdBy?: T;
   notes?: T;
   verification?:
     | T
@@ -4426,6 +4524,41 @@ export interface StockOrdersSelect<T extends boolean = true> {
         differenceQty?: T;
         differenceAmount?: T;
         status?: T;
+        verification?:
+          | T
+          | {
+              overallStatus?: T;
+              accountant?:
+                | T
+                | {
+                    status?: T;
+                    notes?: T;
+                    verifiedBy?: T;
+                    verifiedByName?: T;
+                    verifiedByRole?: T;
+                    verifiedAt?: T;
+                  };
+              watcher?:
+                | T
+                | {
+                    status?: T;
+                    notes?: T;
+                    verifiedBy?: T;
+                    verifiedByName?: T;
+                    verifiedByRole?: T;
+                    verifiedAt?: T;
+                  };
+              manager?:
+                | T
+                | {
+                    status?: T;
+                    notes?: T;
+                    verifiedBy?: T;
+                    verifiedByName?: T;
+                    verifiedByRole?: T;
+                    verifiedAt?: T;
+                  };
+            };
         id?: T;
       };
   branch?: T;
@@ -4435,6 +4568,41 @@ export interface StockOrdersSelect<T extends boolean = true> {
   notes?: T;
   cashierId?: T;
   cashierName?: T;
+  verification?:
+    | T
+    | {
+        overallStatus?: T;
+        accountant?:
+          | T
+          | {
+              status?: T;
+              notes?: T;
+              verifiedBy?: T;
+              verifiedByName?: T;
+              verifiedByRole?: T;
+              verifiedAt?: T;
+            };
+        watcher?:
+          | T
+          | {
+              status?: T;
+              notes?: T;
+              verifiedBy?: T;
+              verifiedByName?: T;
+              verifiedByRole?: T;
+              verifiedAt?: T;
+            };
+        manager?:
+          | T
+          | {
+              status?: T;
+              notes?: T;
+              verifiedBy?: T;
+              verifiedByName?: T;
+              verifiedByRole?: T;
+              verifiedAt?: T;
+            };
+      };
   updatedAt?: T;
   createdAt?: T;
 }
@@ -4515,6 +4683,7 @@ export interface DealerBillingsSelect<T extends boolean = true> {
               verifiedAt?: T;
             };
       };
+  createdBy?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -5141,7 +5310,7 @@ export interface DatabaseSyncSetting {
   createdAt?: string | null;
 }
 /**
- * Read-only Second DB routing for reports: enter a Second DB MongoDB connection string and choose which reports should load their data from it.
+ * Second DB routing for reports, Message Chat, and collections: enter a Second DB MongoDB connection string, choose individual or all reports/collections, and toggle Read-Only vs Read & Edit mode.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "report-database-settings".
@@ -5149,24 +5318,36 @@ export interface DatabaseSyncSetting {
 export interface ReportDatabaseSetting {
   id: string;
   /**
-   * When enabled, only the reports selected below will read data from the Second DB. Unselected reports continue using the primary DB.
+   * When enabled, selected reports and collections load data from the Second DB. Unselected items continue using the primary DB.
    */
   enabled?: boolean | null;
   /**
-   * MongoDB URI of the second database used strictly for reading selected reports.
+   * Unchecked = Read-Only (edits blocked). Checked = Allows Read & Edit (create, update, delete) on the Second DB for selected reports and collections.
+   */
+  allowEdit?: boolean | null;
+  /**
+   * MongoDB URI of the second database used for selected reports and collections.
    */
   secondDbUri?: string | null;
   /**
-   * Choose which reports should query the Second DB instead of the primary DB.
+   * When checked, every report (including All Report, GST, Chef, Message Chat, Bill Summary, etc.) routes to the Second DB.
+   */
+  selectAllReports?: boolean | null;
+  /**
+   * Choose "All Reports (Select All)" or specific reports (including Message Chat, GST Report, Chef Report, All Report, etc.).
    */
   selectedReports?:
     | (
+        | 'all'
+        | 'all-report'
         | 'attendance'
         | 'branch-billing'
+        | 'gst-report'
         | 'time-wise'
         | 'category-wise'
         | 'product-wise'
         | 'product-time'
+        | 'chef-report'
         | 'closing-entry'
         | 'waiter-wise'
         | 'inventory'
@@ -5174,6 +5355,8 @@ export interface ReportDatabaseSetting {
         | 'afterstock-customer'
         | 'instock-entry'
         | 'accounts-bills'
+        | 'bill-summary'
+        | 'bank-statement-upload'
         | 'other-products-inventory'
         | 'raw-material-inventory'
         | 'raw-material-billing'
@@ -5182,9 +5365,75 @@ export interface ReportDatabaseSetting {
         | 'dealer'
         | 'return-order'
         | 'report-card'
+        | 'report-graph'
         | 'tally-export'
         | 'dashboard'
         | 'checking'
+        | 'messages-chat'
+        | 'work-tasks'
+        | 'work-gps'
+        | 'cctv-reports'
+      )[]
+    | null;
+  /**
+   * When checked, all collections route to the Second DB (read-only unless Allow Read & Edit is enabled).
+   */
+  selectAllCollections?: boolean | null;
+  /**
+   * Choose "All Collections (Select All)" or individual collections. Selected collections route to and display the Second DB URL.
+   */
+  selectedCollections?:
+    | (
+        | 'all'
+        | 'apk-files'
+        | 'attendance'
+        | 'bank-statements'
+        | 'billing-customers'
+        | 'billings'
+        | 'branches'
+        | 'cakes'
+        | 'call-logs'
+        | 'categories'
+        | 'cctv-reports'
+        | 'closing-entries'
+        | 'companies'
+        | 'customers'
+        | 'dealer-billings'
+        | 'dealer-orders'
+        | 'dealers'
+        | 'departments'
+        | 'employees'
+        | 'expenses'
+        | 'instock-entries'
+        | 'kitchens'
+        | 'manager-closing-replies'
+        | 'media'
+        | 'message-attachments'
+        | 'message-receipts'
+        | 'message-threads'
+        | 'messages'
+        | 'production-requests'
+        | 'products'
+        | 'punchin'
+        | 'raw-material-billings'
+        | 'raw-material-categories'
+        | 'raw-material-dealers'
+        | 'raw-material-instock-entries'
+        | 'raw-materials'
+        | 'recipe-videos'
+        | 'recipes'
+        | 'report-card-rules'
+        | 'return-orders'
+        | 'reviews'
+        | 'stock-alerts'
+        | 'stock-orders'
+        | 'tables'
+        | 'task-columns'
+        | 'task-completions'
+        | 'task-photo-audits'
+        | 'tasks'
+        | 'users'
+        | 'waiter-calls'
       )[]
     | null;
   updatedAt?: string | null;
@@ -7001,7 +7250,6 @@ export interface MenuSetting {
               | 'closing-entry-report'
               | 'customer-offer-settings'
               | 'database-sync-settings'
-              | 'dealer-report'
               | 'expense-report'
               | 'factory-settings'
               | 'gst-report'
@@ -7013,6 +7261,7 @@ export interface MenuSetting {
               | 'menu-settings'
               | 'messages-chat'
               | 'network-status'
+              | 'dealer-report'
               | 'other-products-inventory-report'
               | 'general-dashboard'
               | 'payment-settings'
@@ -7160,8 +7409,12 @@ export interface DatabaseSyncSettingsSelect<T extends boolean = true> {
  */
 export interface ReportDatabaseSettingsSelect<T extends boolean = true> {
   enabled?: T;
+  allowEdit?: T;
   secondDbUri?: T;
+  selectAllReports?: T;
   selectedReports?: T;
+  selectAllCollections?: T;
+  selectedCollections?: T;
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;

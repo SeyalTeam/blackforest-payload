@@ -315,7 +315,10 @@ const ChefReport: React.FC = () => {
 
       const response = await fetch('/api/graphql', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-report-source': 'chef-report',
+        },
         body: JSON.stringify({
           query: CHEF_REPORT_QUERY,
           variables: {

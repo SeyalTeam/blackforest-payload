@@ -659,7 +659,10 @@ export default function AllReport() {
       const branchId = selectedBranch === 'all' ? null : selectedBranch
       const response = await fetch('/api/graphql', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-report-source': 'all-report',
+        },
         body: JSON.stringify({
           query: ALL_REPORT_QUERY,
           variables: {

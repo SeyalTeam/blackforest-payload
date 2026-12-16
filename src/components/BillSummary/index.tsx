@@ -189,7 +189,9 @@ const BillSummary: React.FC = () => {
 
       const url = `/api/reports/accounts-bills?startDate=${startStr}&endDate=${endStr}&branch=${branch}&verificationStatus=${verificationStatus}&paymentMethod=${paymentMethod}`
 
-      const response = await fetch(url)
+      const response = await fetch(url, {
+        headers: { 'x-report-source': 'bill-summary' },
+      })
       if (!response.ok) {
         throw new Error(`Failed to fetch bills report (HTTP ${response.status})`)
       }
@@ -223,8 +225,10 @@ const BillSummary: React.FC = () => {
     const fetchMetadata = async () => {
       try {
         const [branchesRes, billingsRes] = await Promise.all([
-          fetch('/api/reports/branches'),
-          fetch('/api/billings?sort=createdAt&limit=1'),
+          fetch('/api/reports/branches', { headers: { 'x-report-source': 'bill-summary' } }),
+          fetch('/api/billings?sort=createdAt&limit=1', {
+            headers: { 'x-report-source': 'bill-summary' },
+          }),
         ])
 
         if (branchesRes.ok) {

@@ -1177,6 +1177,10 @@ export const reportGraphQLQueries = (graphQL: typeof import('graphql')) => {
       branchId: { type: graphQL.GraphQLString },
       branchName: { type: graphQL.GraphQLString },
       branchDisplay: { type: graphQL.GraphQLString },
+      orderId: { type: graphQL.GraphQLString },
+      itemId: { type: graphQL.GraphQLString },
+      itemIndex: { type: graphQL.GraphQLInt },
+      verificationJson: { type: graphQL.GraphQLString },
     },
   })
 

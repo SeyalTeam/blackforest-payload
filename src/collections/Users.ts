@@ -59,6 +59,20 @@ const getRelationshipIDs = (value: unknown): string[] => {
   return value.map((item) => getRelationshipID(item)).filter((id): id is string => Boolean(id))
 }
 
+const EMPLOYEE_LINKED_ROLES = [
+  'waiter',
+  'cashier',
+  'supervisor',
+  'delivery',
+  'driver',
+  'chef',
+  'kitchen',
+  'store_keeper',
+  'manager',
+  'account',
+  'watcher',
+] as const
+
 const canManageChefDetails = (role?: string | null): boolean =>
   role === 'superadmin' || role === 'admin' || role === 'branch'
 
@@ -260,10 +274,12 @@ export const Users: CollectionConfig = {
                   in: kitchenBranches.map((b: any) => (typeof b === 'object' ? b.id : b)),
                 },
               }
-            } else if (data?.branch) {
+            }
+            const branchId = getRelationshipID(data?.branch)
+            if (branchId) {
               return {
                 branches: {
-                  contains: typeof data.branch === 'object' ? data.branch.id : data.branch,
+                  in: [branchId],
                 },
               }
             }
@@ -288,8 +304,15 @@ export const Users: CollectionConfig = {
           required: false,
           admin: {
             width: '100%',
-            condition: ({ role, isKitchen }) =>
-              Boolean(isKitchen) || ['kitchen', 'chef'].includes(role),
+            condition: ({ role, additionalRoles, isKitchen }) => {
+              const extra = Array.isArray(additionalRoles) ? additionalRoles : []
+              return (
+                Boolean(isKitchen) ||
+                ['kitchen', 'chef'].includes(role) ||
+                extra.includes('kitchen') ||
+                extra.includes('chef')
+              )
+            },
             description: 'Categories assigned to this chef for food preparation in the kitchen.',
           },
           filterOptions: async ({ data, siblingData, id, req }): Promise<Where | boolean> => {
@@ -450,25 +473,12 @@ export const Users: CollectionConfig = {
       relationTo: 'employees',
       required: false,
       admin: {
-        condition: ({ role }) =>
-          ['waiter', 'cashier', 'supervisor', 'delivery', 'driver', 'chef', 'kitchen', 'store_keeper', 'manager', 'watcher'].includes(
-            role,
-          ),
-      },
-      filterOptions: ({ siblingData, req }) => {
-        if (req?.context?.syncFromEmployee) {
-          return true
-        }
-        const role = (siblingData as { role?: string }).role
-        if (
-          !role ||
-          !['waiter', 'cashier', 'supervisor', 'delivery', 'driver', 'chef', 'kitchen', 'store_keeper', 'manager', 'watcher'].includes(
-            role,
+        condition: ({ role, additionalRoles }) => {
+          const extra = Array.isArray(additionalRoles) ? additionalRoles : []
+          return [role, ...extra].some((r) =>
+            (EMPLOYEE_LINKED_ROLES as readonly string[]).includes(r),
           )
-        ) {
-          return false
-        }
-        return { team: { equals: role } }
+        },
       },
       access: {
         create: ({ req }) => req.user?.role === 'superadmin',

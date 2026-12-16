@@ -194,7 +194,10 @@ export default function ReportGraphPage() {
     try {
       const response = await fetch('/api/graphql', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-report-source': 'report-graph',
+        },
         body: JSON.stringify({
           query: BRANCH_BILLING_REPORT_QUERY,
           variables: { 
@@ -287,7 +290,9 @@ export default function ReportGraphPage() {
     try {
       const startStr = [start.getFullYear(), String(start.getMonth() + 1).padStart(2, '0'), String(start.getDate()).padStart(2, '0')].join('-')
       const endStr = [end.getFullYear(), String(end.getMonth() + 1).padStart(2, '0'), String(end.getDate()).padStart(2, '0')].join('-')
-      const res = await fetch(`/api/reports/raw-material-billing?startDate=${startStr}&endDate=${endStr}&company=${selectedCompany}&dealer=${selectedDealer}&category=${selectedCategory}&viewMode=${mode}`)
+      const res = await fetch(`/api/reports/raw-material-billing?startDate=${startStr}&endDate=${endStr}&company=${selectedCompany}&dealer=${selectedDealer}&category=${selectedCategory}&viewMode=${mode}`, {
+        headers: { 'x-report-source': 'report-graph' },
+      })
       if (!res.ok) throw new Error('Failed to fetch raw material')
       const reportData = await res.json()
       

@@ -294,7 +294,7 @@ export default function MessageChat() {
     try {
       const res = await fetch(
         '/api/message-receipts?where[recipientAudience][equals]=admins&where[status][not_equals]=read&limit=500',
-        { headers: { 'Content-Type': 'application/json' } },
+        { headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' } },
       )
       if (!res.ok) return
       const data = await res.json()
@@ -319,7 +319,7 @@ export default function MessageChat() {
         '/api/message-receipts?where[thread][equals]=' +
           threadId +
           '&where[recipientAudience][equals]=admins&where[status][not_equals]=read',
-        { headers: { 'Content-Type': 'application/json' } },
+        { headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' } },
       )
       if (!res.ok) return
       const data = await res.json()
@@ -330,7 +330,7 @@ export default function MessageChat() {
           docs.map((rcpt: any) =>
             fetch('/api/message-receipts/' + rcpt.id, {
               method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
               body: JSON.stringify({ status: 'read' }),
             }),
           ),
@@ -354,13 +354,13 @@ export default function MessageChat() {
     try {
       const [threadsRes, usersRes, employeesRes] = await Promise.all([
         fetch('/api/message-threads?sort=-lastMessageAt&limit=100&depth=3', {
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
         }),
         fetch('/api/users?limit=300&depth=2', {
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
         }),
         fetch('/api/employees?limit=1000&depth=1', {
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
         }),
       ])
 
@@ -457,7 +457,7 @@ export default function MessageChat() {
       try {
         const createRes = await fetch('/api/message-threads', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
           body: JSON.stringify({ staffUser: staffUserId }),
         })
 
@@ -724,7 +724,7 @@ export default function MessageChat() {
           })
           ids.forEach((id, idx) => params.set(`where[id][in][${idx}]`, id))
           const res = await fetch(`/api/${endpoint}?${params.toString()}`, {
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
           })
           if (res.ok) {
             const json = await res.json().catch(() => ({}))
@@ -749,7 +749,7 @@ export default function MessageChat() {
             missingIds.map(async (id) => {
               try {
                 const res = await fetch(`/api/${endpoint}/${id}?depth=0`, {
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
                 })
                 if (!res.ok) return
                 const json = await res.json().catch(() => ({}))
@@ -780,7 +780,7 @@ export default function MessageChat() {
       const res = await fetch(
         '/api/messages?where[thread][equals]=' + threadId + '&sort=seq&limit=200&depth=2',
         {
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
         },
       )
 
@@ -920,6 +920,7 @@ export default function MessageChat() {
 
         const uploadRes = await fetch('/api/message-attachments', {
           method: 'POST',
+          headers: { 'x-report-source': 'messages-chat' },
           body: formData,
         })
 
@@ -945,7 +946,7 @@ export default function MessageChat() {
 
       const msgRes = await fetch('/api/messages', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
         body: JSON.stringify(payloadBody),
       })
 

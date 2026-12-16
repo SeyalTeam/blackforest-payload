@@ -186,6 +186,7 @@ type RawExpenseDetail = {
 
 type RawExpenseDoc = {
   branch?: unknown
+  createdAt?: unknown
   date?: unknown
   details?: unknown
 }
@@ -630,15 +631,16 @@ export const getClosingEntryReportData = async (
       return billingBranchId === branchId
     })
 
+    const istStartOfDayMs = new Date(startOfDay).getTime() - (5 * 60 + 30) * 60 * 1000
     const entriesWithMetrics = sortedEntries.map((entry, entryIndex) => {
       const entryTime = new Date(entry.createdAt).getTime()
       const prevTime =
         entryIndex === 0
-          ? new Date(startOfDay).getTime()
+          ? istStartOfDayMs
           : new Date(sortedEntries[entryIndex - 1]?.createdAt || startOfDay).getTime()
 
       const relevantExpenses = branchExpenses.filter((expense) => {
-        const expenseTime = new Date(toDateString(expense.date)).getTime()
+        const expenseTime = new Date(toDateString(expense.createdAt || expense.date)).getTime()
         return expenseTime > prevTime && expenseTime <= entryTime
       })
 

@@ -7,6 +7,11 @@ import {
   FileText,
   X as _X,
   Search as _Search,
+  ShieldCheck,
+  CheckCircle2,
+  XCircle,
+  SkipForward,
+  Mail,
 } from 'lucide-react'
 import StockOrderGraph from './StockOrderGraph'
 import { StockOrderInvoiceModal } from './StockOrderInvoiceModal'
@@ -89,6 +94,34 @@ type ReportStats = {
   totalOrders: number
 }
 
+type VerificationStepStatus = 'pending' | 'verified' | 'rejected' | 'skipped'
+type OverallVerificationStatus = 'pending' | 'partially_verified' | 'verified' | 'rejected'
+
+interface VerificationStepData {
+  status?: VerificationStepStatus
+  notes?: string
+  verifiedByName?: string
+  verifiedByRole?: string
+  verifiedAt?: string
+}
+
+interface BillVerificationData {
+  overallStatus?: OverallVerificationStatus
+  accountant?: VerificationStepData
+  watcher?: VerificationStepData
+  manager?: VerificationStepData
+}
+
+const parseItemVerification = (jsonStr?: string | null): BillVerificationData | undefined => {
+  if (!jsonStr) return undefined
+  try {
+    const parsed = JSON.parse(jsonStr)
+    return parsed && typeof parsed === 'object' ? (parsed as BillVerificationData) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 type DetailItem = {
   productName: string
   price: number
@@ -119,6 +152,11 @@ type DetailItem = {
   categoryName?: string
   departmentName?: string
   invoiceNumber?: string
+  orderId?: string
+  itemId?: string
+  itemIndex?: number
+  verificationJson?: string | null
+  verification?: BillVerificationData
 }
 
 type ReportData = {
@@ -378,6 +416,10 @@ const STOCK_ORDER_REPORT_QUERY = `
         branchId
         branchName
         branchDisplay
+        orderId
+        itemId
+        itemIndex
+        verificationJson
       }
       invoiceNumbers {
         invoice
@@ -418,6 +460,36 @@ const StockOrderReport: React.FC = () => {
   const [selectedInvoice, setSelectedInvoice] = useState('')
   const [selectedUpdater, setSelectedUpdater] = useState('')
   const [selectedBranchCard, setSelectedBranchCard] = useState('')
+
+  // 3-Step Verification state
+  const [userRole, setUserRole] = useState('')
+  const [verificationSettings, setVerificationSettings] = useState<{
+    flowType: 'sequential' | 'any'
+    requireAccountant: boolean
+    requireWatcher: boolean
+    requireManager: boolean
+  }>({
+    flowType: 'sequential',
+    requireAccountant: true,
+    requireWatcher: true,
+    requireManager: true,
+  })
+  const [showVerificationModal, setShowVerificationModal] = useState(false)
+  const [verificationModalItem, setVerificationModalItem] = useState<DetailItem | null>(null)
+  const [activeStepTab, setActiveStepTab] = useState<'accountant' | 'watcher' | 'manager'>('manager')
+  const [stepNotes, setStepNotes] = useState<{ accountant: string; watcher: string; manager: string }>({
+    accountant: '',
+    watcher: '',
+    manager: '',
+  })
+  const [stepSkipReason, setStepSkipReason] = useState<{ accountant: string; watcher: string; manager: string }>({
+    accountant: '',
+    watcher: '',
+    manager: '',
+  })
+  const [isSubmittingVerification, setIsSubmittingVerification] = useState(false)
+
+  const isAdmin = userRole === 'superadmin' || userRole === 'admin'
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false)
   const [invoiceModalTarget, setInvoiceModalTarget] = useState<{
     invoice: string
@@ -572,8 +644,125 @@ const StockOrderReport: React.FC = () => {
         console.error('Error fetching filter options', err)
       }
     }
+    const fetchUserAndRules = async () => {
+      try {
+        const [meRes, setRes] = await Promise.all([
+          fetch('/api/users/me'),
+          fetch('/api/reports/verification-settings'),
+        ])
+        if (meRes.ok) {
+          const meData = await meRes.json()
+          if (meData?.user?.role) setUserRole(meData.user.role)
+        }
+        if (setRes.ok) {
+          const setData = await setRes.json()
+          if (setData?.settings?.stockOrder) {
+            setVerificationSettings(setData.settings.stockOrder)
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch verification settings', err)
+      }
+    }
     fetchOptions()
+    fetchUserAndRules()
   }, [])
+
+  const openVerificationModal = (item: DetailItem) => {
+    const parsedVer = item.verification || parseItemVerification(item.verificationJson)
+    const normalizedItem: DetailItem = { ...item, verification: parsedVer }
+    setVerificationModalItem(normalizedItem)
+    setStepNotes({
+      accountant: parsedVer?.accountant?.notes || '',
+      watcher: parsedVer?.watcher?.notes || '',
+      manager: parsedVer?.manager?.notes || '',
+    })
+    setStepSkipReason({ accountant: '', watcher: '', manager: '' })
+
+    if (userRole === 'account') {
+      setActiveStepTab('accountant')
+    } else if (userRole === 'watcher') {
+      setActiveStepTab('watcher')
+    } else if (userRole === 'manager') {
+      setActiveStepTab('manager')
+    } else {
+      if (parsedVer?.manager?.status !== 'verified' && parsedVer?.manager?.status !== 'skipped') {
+        setActiveStepTab('manager')
+      } else if (
+        parsedVer?.accountant?.status !== 'verified' &&
+        parsedVer?.accountant?.status !== 'skipped'
+      ) {
+        setActiveStepTab('accountant')
+      } else {
+        setActiveStepTab('watcher')
+      }
+    }
+    setShowVerificationModal(true)
+  }
+
+  const handleVerificationSubmit = async (
+    targetOrderId: string,
+    step: 'accountant' | 'watcher' | 'manager',
+    status: 'verified' | 'rejected' | 'skipped',
+    itemId?: string,
+    itemIndex?: number,
+  ) => {
+    setIsSubmittingVerification(true)
+    try {
+      const res = await fetch('/api/stock-orders/update-verification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stockOrderId: targetOrderId,
+          itemId,
+          itemIndex,
+          step,
+          status,
+          notes: stepNotes[step],
+          skipReason: stepSkipReason[step],
+        }),
+      })
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}))
+        throw new Error(errData.message || `Failed to update verification (HTTP ${res.status})`)
+      }
+      const json = await res.json()
+      const nextVerJson = JSON.stringify(json.verification)
+
+      setData((prev) => {
+        if (!prev) return prev
+        const updatedDetails = prev.details.map((d) => {
+          const isMatch =
+            itemId && d.itemId
+              ? d.orderId === targetOrderId && d.itemId === itemId
+              : typeof itemIndex === 'number' && typeof d.itemIndex === 'number'
+                ? d.orderId === targetOrderId && d.itemIndex === itemIndex
+                : d.orderId === targetOrderId
+          if (!isMatch) return d
+          return {
+            ...d,
+            verification: json.verification,
+            verificationJson: nextVerJson,
+          }
+        })
+        return { ...prev, details: updatedDetails }
+      })
+
+      setVerificationModalItem((prev) =>
+        prev
+          ? {
+              ...prev,
+              verification: json.verification,
+              verificationJson: nextVerJson,
+            }
+          : null,
+      )
+    } catch (err: any) {
+      alert(err.message || 'Error updating verification status')
+    } finally {
+      setIsSubmittingVerification(false)
+    }
+  }
 
   const toLocalDateStr = (d: Date) => {
     const year = d.getFullYear()
@@ -1118,8 +1307,12 @@ const StockOrderReport: React.FC = () => {
   const detailsNameColumnWidth = 220
   const detailsPriceColumnWidth = 90
   const detailsStageColumnWidth = 90
+  const detailsVerificationColumnWidth = 132
   const detailsTableMinWidth =
-    detailsNameColumnWidth + detailsPriceColumnWidth + visibleStageColumns.length * detailsStageColumnWidth
+    detailsNameColumnWidth +
+    detailsPriceColumnWidth +
+    visibleStageColumns.length * detailsStageColumnWidth +
+    detailsVerificationColumnWidth
   const detailsTableStyle: React.CSSProperties = {
     minWidth: `${detailsTableMinWidth}px`,
     width: '100%',
@@ -1133,6 +1326,7 @@ const StockOrderReport: React.FC = () => {
       {visibleStageColumns.map((column) => (
         <col key={`${keyPrefix}-col-${column.key}`} style={{ width: `${detailsStageColumnWidth}px` }} />
       ))}
+      <col style={{ width: `${detailsVerificationColumnWidth}px` }} />
     </colgroup>
   )
 
@@ -1539,6 +1733,16 @@ const StockOrderReport: React.FC = () => {
             {column.label}
           </th>
         ))}
+        <th
+          key={`${rowKey}-header-ver`}
+          style={{
+            ...sharedHeaderCellStyle,
+            width: `${detailsVerificationColumnWidth}px`,
+            textAlign: 'center',
+          }}
+        >
+          VER
+        </th>
       </tr>
     )
   }
@@ -2343,6 +2547,12 @@ const StockOrderReport: React.FC = () => {
                                 {departmentTotalsByColumn[column.key].toLocaleString('en-IN')}
                               </td>
                             ))}
+                            <td
+                              style={{
+                                borderTop: '1px solid var(--theme-elevation-250)',
+                                borderBottom: '1px solid var(--theme-elevation-250)',
+                              }}
+                            />
                           </tr>
 
                           {Object.entries(categories).map(([category, items]) => {
@@ -2401,6 +2611,12 @@ const StockOrderReport: React.FC = () => {
                                       {categoryTotalsByColumn[column.key].toLocaleString('en-IN')}
                                     </td>
                                   ))}
+                                  <td
+                                    style={{
+                                      borderTop: '1px solid var(--theme-elevation-250)',
+                                      borderBottom: '1px solid var(--theme-elevation-250)',
+                                    }}
+                                  />
                                 </tr>
 
                                 {/* Items for this Category */}
@@ -2522,6 +2738,123 @@ const StockOrderReport: React.FC = () => {
                                         </td>
                                       )
                                     })}
+                                    <td
+                                      style={{ textAlign: 'center', padding: '10px 6px' }}
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      {(() => {
+                                        const matchingItems = (data?.details || []).filter(
+                                          (d) =>
+                                            d.productName === item.productName &&
+                                            d.categoryName === item.categoryName &&
+                                            d.departmentName === item.departmentName &&
+                                            (!selectedInvoice || d.invoiceNumber === selectedInvoice),
+                                        )
+                                        if (matchingItems.length === 1 && matchingItems[0].orderId) {
+                                          const singleItem = matchingItems[0]
+                                          const ver =
+                                            singleItem.verification ||
+                                            parseItemVerification(singleItem.verificationJson)
+                                          const mgrStatus = ver?.manager?.status || 'pending'
+                                          const accStatus = ver?.accountant?.status || 'pending'
+                                          const watStatus = ver?.watcher?.status || 'pending'
+                                          return (
+                                            <div
+                                              className="verification-cell-container"
+                                              onClick={() => openVerificationModal(singleItem)}
+                                              title="Click to view/update 3-Step Verification"
+                                              style={{ cursor: 'pointer' }}
+                                            >
+                                              <div
+                                                className="verification-chips"
+                                                style={{
+                                                  display: 'flex',
+                                                  gap: '3px',
+                                                  justifyContent: 'center',
+                                                  flexWrap: 'wrap',
+                                                }}
+                                              >
+                                                <span
+                                                  className={`ver-chip ver-${mgrStatus} ${!verificationSettings.requireManager ? 'ver-disabled' : ''}`}
+                                                >
+                                                  {mgrStatus === 'verified'
+                                                    ? '✓'
+                                                    : mgrStatus === 'rejected'
+                                                      ? '✕'
+                                                      : mgrStatus === 'skipped'
+                                                        ? '↷'
+                                                        : '○'}{' '}
+                                                  Mgr
+                                                </span>
+                                                <span
+                                                  className={`ver-chip ver-${accStatus} ${!verificationSettings.requireAccountant ? 'ver-disabled' : ''}`}
+                                                >
+                                                  {accStatus === 'verified'
+                                                    ? '✓'
+                                                    : accStatus === 'rejected'
+                                                      ? '✕'
+                                                      : accStatus === 'skipped'
+                                                        ? '↷'
+                                                        : '○'}{' '}
+                                                  Acc
+                                                </span>
+                                                <span
+                                                  className={`ver-chip ver-${watStatus} ${!verificationSettings.requireWatcher ? 'ver-disabled' : ''}`}
+                                                >
+                                                  {watStatus === 'verified'
+                                                    ? '✓'
+                                                    : watStatus === 'rejected'
+                                                      ? '✕'
+                                                      : watStatus === 'skipped'
+                                                        ? '↷'
+                                                        : '○'}{' '}
+                                                  Wat
+                                                </span>
+                                              </div>
+                                            </div>
+                                          )
+                                        }
+
+                                        const statuses = matchingItems.map((m) => {
+                                          const v = m.verification || parseItemVerification(m.verificationJson)
+                                          return v?.overallStatus || 'pending'
+                                        })
+                                        const verifiedCount = statuses.filter((s) => s === 'verified').length
+                                        const aggStatus = statuses.some((s) => s === 'rejected')
+                                          ? 'rejected'
+                                          : statuses.length > 0 && verifiedCount === statuses.length
+                                            ? 'verified'
+                                            : statuses.some((s) => s === 'verified' || s === 'partially_verified')
+                                              ? 'partially_verified'
+                                              : 'pending'
+                                        const badgeClass =
+                                          aggStatus === 'verified'
+                                            ? 'ver-verified'
+                                            : aggStatus === 'rejected'
+                                              ? 'ver-rejected'
+                                              : aggStatus === 'partially_verified'
+                                                ? 'ver-skipped'
+                                                : 'ver-pending'
+                                        const badgeLabel =
+                                          aggStatus === 'verified'
+                                            ? 'Verified'
+                                            : aggStatus === 'rejected'
+                                              ? 'Rejected'
+                                              : aggStatus === 'partially_verified'
+                                                ? `Partial (${verifiedCount}/${statuses.length})`
+                                                : `Pending (${statuses.length})`
+                                        return (
+                                          <button
+                                            type="button"
+                                            className={`ver-role-action-btn ${badgeClass}`}
+                                            onClick={() => setSelectedDetailProduct(item)}
+                                            title="Open branch details to verify each product"
+                                          >
+                                            {badgeLabel}
+                                          </button>
+                                        )
+                                      })()}
+                                    </td>
                                   </tr>
                                 ))}
                               </React.Fragment>
@@ -2541,7 +2874,7 @@ const StockOrderReport: React.FC = () => {
                       <tbody>
                         <tr>
                           <td
-                            colSpan={2 + visibleStageColumns.length}
+                            colSpan={3 + visibleStageColumns.length}
                             style={{ textAlign: 'center', padding: '20px' }}
                           >
                             No items found.
@@ -2721,6 +3054,8 @@ const StockOrderReport: React.FC = () => {
         <ProductDetailPopup
           product={selectedDetailProduct}
           allDetails={data.details}
+          verificationSettings={verificationSettings}
+          onVerifyItem={openVerificationModal}
           onClose={() => setSelectedDetailProduct(null)}
         />
       )}
@@ -2747,6 +3082,256 @@ const StockOrderReport: React.FC = () => {
           discountPercentage: inv.discountPercentage,
         }))}
       />
+
+      {showVerificationModal && verificationModalItem && (
+        <div className="stock-ver-modal-overlay" onClick={() => setShowVerificationModal(false)}>
+          <div
+            className="stock-ver-modal-content"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--theme-elevation-200)', paddingBottom: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <ShieldCheck size={22} color="#10b981" />
+                <h3 style={{ margin: 0, fontSize: '1.2rem' }}>3-Step Verification & Remarks</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowVerificationModal(false)}
+                style={{ background: 'transparent', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--theme-text-secondary)' }}
+              >
+                &times;
+              </button>
+            </div>
+
+            <div style={{ background: 'var(--theme-elevation-50)', padding: '12px', borderRadius: '8px', marginBottom: '16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px', fontSize: '0.85rem' }}>
+              <div>
+                <span style={{ color: 'var(--theme-text-secondary)', display: 'block' }}>Invoice No:</span>
+                <strong>{verificationModalItem.invoiceNumber || 'N/A'}</strong>
+              </div>
+              <div>
+                <span style={{ color: 'var(--theme-text-secondary)', display: 'block' }}>Branch:</span>
+                <strong>{verificationModalItem.branchName}</strong>
+              </div>
+              <div>
+                <span style={{ color: 'var(--theme-text-secondary)', display: 'block' }}>Product:</span>
+                <strong>{verificationModalItem.productName}</strong>
+              </div>
+              <div>
+                <span style={{ color: 'var(--theme-text-secondary)', display: 'block' }}>Overall Status:</span>
+                <strong style={{ textTransform: 'capitalize' }}>
+                  {(verificationModalItem.verification?.overallStatus || 'pending').replace('_', ' ')}
+                </strong>
+              </div>
+            </div>
+
+            {isAdmin && (
+              <div className="verification-step-tabs">
+                {(['manager', 'accountant', 'watcher'] as const).map((stepKey) => {
+                  const stepLabel =
+                    stepKey === 'manager'
+                      ? '1. Manager'
+                      : stepKey === 'accountant'
+                        ? '2. Accountant'
+                        : '3. Watcher'
+                  const stepData = verificationModalItem.verification?.[stepKey]
+                  const status = stepData?.status || 'pending'
+                  const isRequired =
+                    stepKey === 'manager'
+                      ? verificationSettings.requireManager
+                      : stepKey === 'accountant'
+                        ? verificationSettings.requireAccountant
+                        : verificationSettings.requireWatcher
+
+                  return (
+                    <button
+                      key={stepKey}
+                      type="button"
+                      className={`step-tab-btn ${activeStepTab === stepKey ? 'active' : ''}`}
+                      onClick={() => setActiveStepTab(stepKey)}
+                    >
+                      <span className="step-status-icon">
+                        {status === 'verified' ? '✓' : status === 'rejected' ? '✕' : status === 'skipped' ? '↷' : '○'}
+                      </span>
+                      <span>{stepLabel}</span>
+                      {!isRequired && <span style={{ fontSize: '0.7rem', opacity: 0.6 }}>(Optional)</span>}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {(['manager', 'accountant', 'watcher'] as const).map((stepKey) => {
+              if (isAdmin && activeStepTab !== stepKey) return null
+              if (!isAdmin) {
+                if (userRole === 'manager' && stepKey !== 'manager') return null
+                if (userRole === 'account' && stepKey !== 'accountant') return null
+                if (userRole === 'watcher' && stepKey !== 'watcher') return null
+              }
+
+              const stepTitle =
+                stepKey === 'manager'
+                  ? 'Step 1: Manager Approval & Verification'
+                  : stepKey === 'accountant'
+                    ? 'Step 2: Accountant / Office Admin Verification'
+                    : 'Step 3: Watcher Verification'
+              const stepData = verificationModalItem.verification?.[stepKey]
+              const currentStatus = stepData?.status || 'pending'
+              const canEditThisStep =
+                isAdmin ||
+                (stepKey === 'accountant' && userRole === 'account') ||
+                (stepKey === 'watcher' && userRole === 'watcher') ||
+                (stepKey === 'manager' && userRole === 'manager')
+
+              const isStepLocked =
+                !isAdmin &&
+                verificationSettings.flowType !== 'any' &&
+                ((stepKey === 'accountant' &&
+                  verificationSettings.requireManager &&
+                  verificationModalItem.verification?.manager?.status !== 'verified' &&
+                  verificationModalItem.verification?.manager?.status !== 'skipped') ||
+                  (stepKey === 'watcher' &&
+                    verificationSettings.requireAccountant &&
+                    verificationModalItem.verification?.accountant?.status !== 'verified' &&
+                    verificationModalItem.verification?.accountant?.status !== 'skipped'))
+
+              return (
+                <div key={stepKey} className="verification-step-card">
+                  <div className="step-card-header">
+                    <span className="step-title">{stepTitle}</span>
+                    <span className={`ver-chip ver-${currentStatus}`}>{currentStatus}</span>
+                  </div>
+
+                  {isStepLocked && (
+                    <div
+                      style={{
+                        padding: '10px 14px',
+                        background: 'rgba(245, 158, 11, 0.1)',
+                        border: '1px solid rgba(245, 158, 11, 0.3)',
+                        borderRadius: '6px',
+                        color: '#f59e0b',
+                        fontSize: '0.85rem',
+                        marginBottom: '14px',
+                      }}
+                    >
+                      🔒 <strong>Step Locked:</strong>{' '}
+                      {stepKey === 'accountant'
+                        ? 'Step 1 (Manager) must be verified or skipped before Accountant verification can proceed.'
+                        : 'Step 2 (Accountant / Office Admin) must be verified or skipped before Watcher verification can proceed.'}
+                    </div>
+                  )}
+
+                  {stepData?.verifiedByName && (
+                    <div className="step-meta-info">
+                      Updated by <strong>{stepData.verifiedByName}</strong> ({stepData.verifiedByRole || 'Admin'})
+                      {stepData.verifiedAt
+                        ? ` on ${new Date(stepData.verifiedAt).toLocaleString('en-IN')}`
+                        : ''}
+                    </div>
+                  )}
+
+                  <div style={{ marginBottom: '12px' }}>
+                    <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '6px', fontWeight: 600 }}>
+                      Remarks / Notes for {stepKey}:
+                    </label>
+                    <textarea
+                      className="step-textarea"
+                      rows={3}
+                      placeholder={`Enter ${stepKey} remarks, observations, or verification notes...`}
+                      value={stepNotes[stepKey]}
+                      onChange={(e) => setStepNotes({ ...stepNotes, [stepKey]: e.target.value })}
+                      disabled={!canEditThisStep || isStepLocked || isSubmittingVerification}
+                    />
+                  </div>
+
+                  {isAdmin && (
+                    <div style={{ marginBottom: '12px' }}>
+                      <label style={{ display: 'block', fontSize: '0.8rem', marginBottom: '4px', color: 'var(--theme-text-secondary)' }}>
+                        Skip Reason (required if skipping step):
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Reason for skipping this step..."
+                        value={stepSkipReason[stepKey]}
+                        onChange={(e) => setStepSkipReason({ ...stepSkipReason, [stepKey]: e.target.value })}
+                        style={{
+                          width: '100%',
+                          padding: '6px 10px',
+                          borderRadius: '4px',
+                          border: '1px solid var(--theme-elevation-250)',
+                          background: 'var(--theme-elevation-0)',
+                          color: 'var(--theme-text-primary)',
+                          fontSize: '0.85rem',
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {canEditThisStep && !isStepLocked && verificationModalItem.orderId && (
+                    <div className="step-actions">
+                      <button
+                        type="button"
+                        className="ver-btn ver-btn--reject"
+                        onClick={() =>
+                          handleVerificationSubmit(
+                            verificationModalItem.orderId!,
+                            stepKey,
+                            'rejected',
+                            verificationModalItem.itemId,
+                            verificationModalItem.itemIndex,
+                          )
+                        }
+                        disabled={isSubmittingVerification}
+                      >
+                        <XCircle size={15} /> Flag / Reject
+                      </button>
+
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="ver-btn ver-btn--skip"
+                          onClick={() => {
+                            if (!stepSkipReason[stepKey]?.trim()) {
+                              alert('Please enter a skip reason first.')
+                              return
+                            }
+                            handleVerificationSubmit(
+                              verificationModalItem.orderId!,
+                              stepKey,
+                              'skipped',
+                              verificationModalItem.itemId,
+                              verificationModalItem.itemIndex,
+                            )
+                          }}
+                          disabled={isSubmittingVerification}
+                        >
+                          <SkipForward size={15} /> Skip Step
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        className="ver-btn ver-btn--approve"
+                        onClick={() =>
+                          handleVerificationSubmit(
+                            verificationModalItem.orderId!,
+                            stepKey,
+                            'verified',
+                            verificationModalItem.itemId,
+                            verificationModalItem.itemIndex,
+                          )
+                        }
+                        disabled={isSubmittingVerification}
+                      >
+                        <CheckCircle2 size={15} /> Verify & Approve
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -2754,10 +3339,19 @@ const StockOrderReport: React.FC = () => {
 const ProductDetailPopup = ({
   product,
   allDetails,
+  verificationSettings,
+  onVerifyItem,
   onClose,
 }: {
   product: DetailItem
   allDetails: DetailItem[]
+  verificationSettings: {
+    flowType: 'sequential' | 'any'
+    requireAccountant: boolean
+    requireWatcher: boolean
+    requireManager: boolean
+  }
+  onVerifyItem: (item: DetailItem) => void
   onClose: () => void
 }) => {
   const branchDetails = allDetails.filter(
@@ -2787,6 +3381,7 @@ const ProductDetailPopup = ({
                 <th style={{ textAlign: 'center', width: '60px' }}>PIC</th>
                 <th style={{ textAlign: 'center', width: '60px' }}>REC</th>
                 <th style={{ textAlign: 'center', width: '60px' }}>DIF</th>
+                <th style={{ textAlign: 'center', width: '130px' }}>VER</th>
               </tr>
             </thead>
             <tbody>
@@ -2933,6 +3528,53 @@ const ProductDetailPopup = ({
                     }}
                   >
                     {formatQty(Math.abs(item.difQty))}
+                  </td>
+                  <td style={{ textAlign: 'center', padding: '10px 6px' }}>
+                    {(() => {
+                      const ver = item.verification || parseItemVerification(item.verificationJson)
+                      const mgrStatus = ver?.manager?.status || 'pending'
+                      const accStatus = ver?.accountant?.status || 'pending'
+                      const watStatus = ver?.watcher?.status || 'pending'
+                      return (
+                        <div
+                          className="verification-cell-container"
+                          onClick={() => onVerifyItem(item)}
+                          title="Click to view/update 3-Step Verification"
+                          style={{ cursor: 'pointer' }}
+                        >
+                          <div
+                            className="verification-chips"
+                            style={{
+                              display: 'flex',
+                              gap: '3px',
+                              justifyContent: 'center',
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <span
+                              className={`ver-chip ver-${mgrStatus} ${!verificationSettings.requireManager ? 'ver-disabled' : ''}`}
+                            >
+                              {mgrStatus === 'verified' ? '✓' : mgrStatus === 'rejected' ? '✕' : mgrStatus === 'skipped' ? '↷' : '○'} Mgr
+                            </span>
+                            <span
+                              className={`ver-chip ver-${accStatus} ${!verificationSettings.requireAccountant ? 'ver-disabled' : ''}`}
+                            >
+                              {accStatus === 'verified' ? '✓' : accStatus === 'rejected' ? '✕' : accStatus === 'skipped' ? '↷' : '○'} Acc
+                            </span>
+                            <span
+                              className={`ver-chip ver-${watStatus} ${!verificationSettings.requireWatcher ? 'ver-disabled' : ''}`}
+                            >
+                              {watStatus === 'verified' ? '✓' : watStatus === 'rejected' ? '✕' : watStatus === 'skipped' ? '↷' : '○'} Wat
+                            </span>
+                            {(ver?.manager?.notes || ver?.accountant?.notes || ver?.watcher?.notes) && (
+                              <span className="ver-note-icon-btn" title="Has verification remarks">
+                                <Mail size={12} fill="#2563eb" color="#1e3a8a" strokeWidth={1.8} />
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })()}
                   </td>
                 </tr>
               ))}

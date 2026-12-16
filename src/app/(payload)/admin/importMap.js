@@ -1,3 +1,4 @@
+import { default as default_1bc4e3896681c7f59f41e74df0cb5ac4 } from '../../../components/SecondDbCollectionBanner/index.tsx'
 import { default as default_9c4c60e4f20d2fcb9e26d5fbef4e001d } from '../../../components/BillDetailView/index.tsx'
 import { default as default_6bdd80618eae92cdce2b8046cb4be299 } from '../../../components/CustomerBillsTable/index.tsx'
 import { default as default_c9b8fc77ab62df5bf3ccb6b43b5cff8c } from '../../../components/ReportCardRuleFormula/index.tsx'
@@ -47,6 +48,7 @@ import { S3ClientUploadHandler as S3ClientUploadHandler_f97aa6c64367fa259c5bc056
 import { default as default_3e31c6c50203f25bd6944666d9840ba6 } from '../../../components/AdminCollectionsDashboard/index.tsx'
 
 export const importMap = {
+  "/components/SecondDbCollectionBanner/index.tsx#default": default_1bc4e3896681c7f59f41e74df0cb5ac4,
   "/components/BillDetailView/index.tsx#default": default_9c4c60e4f20d2fcb9e26d5fbef4e001d,
   "/components/CustomerBillsTable/index.tsx#default": default_6bdd80618eae92cdce2b8046cb4be299,
   "/components/ReportCardRuleFormula/index.tsx#default": default_c9b8fc77ab62df5bf3ccb6b43b5cff8c,

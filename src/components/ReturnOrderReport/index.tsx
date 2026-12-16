@@ -1148,7 +1148,7 @@ const ReturnOrderReport: React.FC = () => {
                               )}
                               {visibleColumns.includes('time') && (
                                 <td className="time-cell" title={item.time}>
-                                  {dayjs.utc(item.time).format('DD-MM-YY hh:mm A')}
+                                  {item.time ? dayjs.utc(item.time).tz('Asia/Kolkata').format('DD-MM-YY hh:mm A') : '-'}
                                 </td>
                               )}
                               {visibleColumns.includes('verification') && (
@@ -1516,7 +1516,8 @@ const ReturnOrderReport: React.FC = () => {
 
                   {stepData?.verifiedByName && (
                     <div className="step-meta-info">
-                      Updated by <strong>{stepData.verifiedByName}</strong> ({stepData.verifiedByRole || 'Admin'}) on {dayjs(stepData.verifiedAt).format('DD-MM-YYYY hh:mm A')}
+                      Updated by <strong>{stepData.verifiedByName}</strong> ({stepData.verifiedByRole || 'Admin'}) on{' '}
+                      {stepData.verifiedAt ? dayjs.utc(stepData.verifiedAt).tz('Asia/Kolkata').format('DD-MM-YYYY hh:mm A') : '-'}
                     </div>
                   )}
 

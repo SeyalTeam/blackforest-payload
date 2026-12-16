@@ -55,6 +55,10 @@ export type StockOrderReportDetail = {
   conUpdatedByName?: string
   picUpdatedByName?: string
   recUpdatedByName?: string
+  orderId?: string
+  itemId?: string
+  itemIndex?: number
+  verificationJson?: string | null
 }
 
 export type StockOrderChefSummary = {
@@ -390,7 +394,7 @@ export const getStockOrderReportData = async (
     }
 
     if (order.items && Array.isArray(order.items)) {
-      order.items.forEach((item: any) => {
+      order.items.forEach((item: any, itemIdx: number) => {
         const prodId = typeof item.product === 'object' ? item.product?.id : item.product
         const productData = productMap.get(prodId)
 
@@ -533,6 +537,10 @@ export const getStockOrderReportData = async (
             conUpdatedByName: conUpdaterName,
             picUpdatedByName: picUpdaterName,
             recUpdatedByName: '',
+            orderId: order.id ? String(order.id) : undefined,
+            itemId: item?.id ? String(item.id) : item?._id ? String(item._id) : undefined,
+            itemIndex: itemIdx,
+            verificationJson: item?.verification ? JSON.stringify(item.verification) : null,
           })
         }
       })
