@@ -188,8 +188,15 @@ export const Users: CollectionConfig = {
       relationTo: 'branches',
       required: false,
       admin: {
-        condition: ({ role, isKitchen }) =>
-          ['branch', 'kitchen', 'chef'].includes(role) && !Boolean(isKitchen),
+        condition: ({ role, additionalRoles }) => {
+          const extra = Array.isArray(additionalRoles) ? additionalRoles : []
+          return (
+            ['branch', 'kitchen', 'chef'].includes(role) ||
+            extra.includes('branch') ||
+            extra.includes('kitchen') ||
+            extra.includes('chef')
+          )
+        },
       },
       access: {
         create: ({ req }) => req.user?.role === 'superadmin',
@@ -1605,7 +1612,15 @@ export const Users: CollectionConfig = {
             if (!Array.isArray(resolvedKitchenBranches) || resolvedKitchenBranches.length === 0) {
               throw new Error('At least one Kitchen Branch is required when Kitchen checkbox is enabled')
             }
-            nextData.branch = null
+            const resolvedBranchValue =
+              nextData.branch ??
+              (operation === 'update'
+                ? (originalDoc as { branch?: unknown } | undefined)?.branch
+                : undefined)
+            if (!resolvedBranchValue) {
+              const firstKbId = getRelationshipID(resolvedKitchenBranches[0])
+              if (firstKbId) nextData.branch = firstKbId
+            }
           }
           const resolvedCompany =
             nextData.company ??
