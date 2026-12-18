@@ -83,6 +83,48 @@ const WAITER_RULES_SEED = [
     category: 'chef_stock_volume',
     maxMarks: 100,
   },
+  {
+    title: '💬 Customer Product Reviews (Positive/Negative)',
+    enabled: true,
+    roles: ['chef', 'kitchen'],
+    role: 'chef',
+    category: 'reviews',
+    maxMarks: 100,
+  },
+  {
+    title: '🆕 New Product Introduction & Reach',
+    enabled: true,
+    roles: ['chef', 'kitchen'],
+    role: 'chef',
+    category: 'chef_new_products',
+    maxMarks: 100,
+    monthlySalesTarget: 10000,
+  },
+  {
+    title: '⏰ Stock Order Confirm Time SLA (≤ 10:00)',
+    enabled: true,
+    roles: ['chef', 'kitchen', 'store_keeper'],
+    role: 'chef',
+    category: 'chef_stock_time',
+    maxMarks: 100,
+    stockCutoffTime: '10:00',
+  },
+  {
+    title: '🥣 Raw Material Usage & Recipe Variance',
+    enabled: true,
+    roles: ['chef', 'kitchen'],
+    role: 'chef',
+    category: 'chef_raw_material_usage',
+    maxMarks: 100,
+  },
+  {
+    title: '↩️ Return Order Value Deduction SLA',
+    enabled: true,
+    roles: ['chef', 'kitchen', 'store_keeper', 'manager', 'supervisor', 'cashier', 'waiter'],
+    role: 'chef',
+    category: 'return_orders',
+    maxMarks: 100,
+  },
 ]
 
 export const seedWaiterReportCardRules = async () => {

@@ -732,13 +732,18 @@ export default function ReportCardDashboard() {
         }
         if (
           !chefAssignment.isKitchen &&
-          (r.category === 'kot_time' || r.category === 'chef_kitchen_volume')
+          (r.category === 'kot_time' ||
+            r.category === 'chef_kitchen_volume' ||
+            r.category === 'reviews' ||
+            r.category === 'chef_new_products')
         ) {
           return false
         }
         if (
           !chefAssignment.isStock &&
-          (r.category === 'chef_stock_fulfillment' || r.category === 'chef_stock_volume')
+          (r.category === 'chef_stock_fulfillment' ||
+            r.category === 'chef_stock_volume' ||
+            r.category === 'chef_stock_time')
         ) {
           return false
         }
@@ -856,6 +861,24 @@ export default function ReportCardDashboard() {
               category: 'chef_kitchen_volume',
               maxMarks: 100,
             },
+            {
+              id: 'def-11',
+              title: '💬 Customer Product Reviews (Positive/Negative)',
+              enabled: true,
+              roles: ['chef', 'kitchen'],
+              role: 'chef',
+              category: 'reviews',
+              maxMarks: 100,
+            },
+            {
+              id: 'def-12',
+              title: '🆕 New Product Introduction & Reach',
+              enabled: true,
+              roles: ['chef', 'kitchen'],
+              role: 'chef',
+              category: 'chef_new_products',
+              maxMarks: 100,
+            },
           )
         }
         if (chefAssignment.isStock) {
@@ -876,6 +899,37 @@ export default function ReportCardDashboard() {
               roles: ['chef', 'kitchen', 'store_keeper'],
               role: 'chef',
               category: 'chef_stock_volume',
+              maxMarks: 100,
+            },
+            {
+              id: 'def-13',
+              title: '⏰ Stock Order Confirm Time SLA (≤ 10:00)',
+              enabled: true,
+              roles: ['chef', 'kitchen', 'store_keeper'],
+              role: 'chef',
+              category: 'chef_stock_time',
+              maxMarks: 100,
+            },
+          )
+        }
+        if (chefAssignment.isKitchen || chefAssignment.isStock) {
+          rulesList.push(
+            {
+              id: 'def-14',
+              title: '🥣 Raw Material Usage & Recipe Variance',
+              enabled: true,
+              roles: ['chef', 'kitchen'],
+              role: 'chef',
+              category: 'chef_raw_material_usage',
+              maxMarks: 100,
+            },
+            {
+              id: 'def-15',
+              title: '↩️ Return Order Value Deduction SLA',
+              enabled: true,
+              roles: ['chef', 'kitchen', 'store_keeper'],
+              role: 'chef',
+              category: 'return_orders',
               maxMarks: 100,
             },
           )
@@ -1086,6 +1140,119 @@ export default function ReportCardDashboard() {
           kitchenVolumeDetails: null,
           stockFulfillmentDetails: null,
           stockVolumeDetails: activeReportData.rule10ChefStockVolume,
+          reviewsDetails: null,
+          newProductsDetails: null,
+          stockTimeDetails: null,
+        }
+      }
+
+      // Use real Rule 11 Reviews data if category is reviews
+      if (rule.category === 'reviews' && activeReportData?.rule11Reviews) {
+        return {
+          ...rule,
+          score: activeReportData.rule11Reviews.score,
+          callSpeedDetails: null,
+          attendanceDetails: null,
+          tasksDetails: null,
+          billingDetails: null,
+          kotTimeDetails: null,
+          billingTableDetails: null,
+          billingCounterDetails: null,
+          kitchenVolumeDetails: null,
+          stockFulfillmentDetails: null,
+          stockVolumeDetails: null,
+          reviewsDetails: activeReportData.rule11Reviews,
+          newProductsDetails: null,
+          stockTimeDetails: null,
+        }
+      }
+
+      // Use real Rule 12 New Products & Reach data if category is chef_new_products
+      if (rule.category === 'chef_new_products' && activeReportData?.rule12ChefNewProducts) {
+        return {
+          ...rule,
+          score: activeReportData.rule12ChefNewProducts.score,
+          callSpeedDetails: null,
+          attendanceDetails: null,
+          tasksDetails: null,
+          billingDetails: null,
+          kotTimeDetails: null,
+          billingTableDetails: null,
+          billingCounterDetails: null,
+          kitchenVolumeDetails: null,
+          stockFulfillmentDetails: null,
+          stockVolumeDetails: null,
+          reviewsDetails: null,
+          newProductsDetails: activeReportData.rule12ChefNewProducts,
+          stockTimeDetails: null,
+        }
+      }
+
+      // Use real Rule 13 Stock Time SLA data if category is chef_stock_time
+      if (rule.category === 'chef_stock_time' && activeReportData?.rule13ChefStockTime) {
+        return {
+          ...rule,
+          score: activeReportData.rule13ChefStockTime.score,
+          callSpeedDetails: null,
+          attendanceDetails: null,
+          tasksDetails: null,
+          billingDetails: null,
+          kotTimeDetails: null,
+          billingTableDetails: null,
+          billingCounterDetails: null,
+          kitchenVolumeDetails: null,
+          stockFulfillmentDetails: null,
+          stockVolumeDetails: null,
+          reviewsDetails: null,
+          newProductsDetails: null,
+          stockTimeDetails: activeReportData.rule13ChefStockTime,
+          rawMaterialUsageDetails: null,
+        }
+      }
+
+      // Use real Rule 14 Raw Material Usage data if category is chef_raw_material_usage
+      if (rule.category === 'chef_raw_material_usage' && activeReportData?.rule14ChefRawMaterialUsage) {
+        return {
+          ...rule,
+          score: activeReportData.rule14ChefRawMaterialUsage.score,
+          callSpeedDetails: null,
+          attendanceDetails: null,
+          tasksDetails: null,
+          billingDetails: null,
+          kotTimeDetails: null,
+          billingTableDetails: null,
+          billingCounterDetails: null,
+          kitchenVolumeDetails: null,
+          stockFulfillmentDetails: null,
+          stockVolumeDetails: null,
+          reviewsDetails: null,
+          newProductsDetails: null,
+          stockTimeDetails: null,
+          rawMaterialUsageDetails: activeReportData.rule14ChefRawMaterialUsage,
+          returnOrdersDetails: null,
+        }
+      }
+
+      // Use real Rule 15 Return Orders data if category is return_orders
+      if (rule.category === 'return_orders' && activeReportData?.rule15ReturnOrders) {
+        return {
+          ...rule,
+          score: activeReportData.rule15ReturnOrders.score,
+          callSpeedDetails: null,
+          attendanceDetails: null,
+          tasksDetails: null,
+          billingDetails: null,
+          kotTimeDetails: null,
+          billingTableDetails: null,
+          billingCounterDetails: null,
+          kitchenVolumeDetails: null,
+          stockFulfillmentDetails: null,
+          stockVolumeDetails: null,
+          reviewsDetails: null,
+          newProductsDetails: null,
+          stockTimeDetails: null,
+          rawMaterialUsageDetails: null,
+          returnOrdersDetails: activeReportData.rule15ReturnOrders,
         }
       }
 
@@ -1256,12 +1423,21 @@ export default function ReportCardDashboard() {
           ruleScores.push(
             { key: 'kot_time', label: 'KOT Prep', score: kotTimeScore },
             { key: 'chef_kitchen_volume', label: 'Kitchen Output', score: kitchenVolumeScore },
+            { key: 'reviews', label: 'Reviews', score: 100 },
+            { key: 'chef_new_products', label: 'New Products', score: 0 },
           )
         }
         if (isStockChef) {
           ruleScores.push(
             { key: 'chef_stock_fulfillment', label: 'Stock Fulfillment', score: stockFulfillmentScore },
             { key: 'chef_stock_volume', label: 'Stock Production', score: stockVolumeScore },
+            { key: 'chef_stock_time', label: 'Stock Time SLA', score: 85 },
+          )
+        }
+        if (isKitchenChef || isStockChef) {
+          ruleScores.push(
+            { key: 'chef_raw_material_usage', label: 'Raw Material Usage', score: 90 },
+            { key: 'return_orders', label: 'Return Orders', score: 96 },
           )
         }
         if (!isKitchenChef && !isStockChef) {
@@ -1304,6 +1480,16 @@ export default function ReportCardDashboard() {
             return { ...r, score: (empRealData as any).rule9ChefStockFulfillment.score }
           if (r.key === 'chef_stock_volume' && (empRealData as any).rule10ChefStockVolume)
             return { ...r, score: (empRealData as any).rule10ChefStockVolume.score }
+          if (r.key === 'reviews' && (empRealData as any).rule11Reviews)
+            return { ...r, score: (empRealData as any).rule11Reviews.score }
+          if (r.key === 'chef_new_products' && (empRealData as any).rule12ChefNewProducts)
+            return { ...r, score: (empRealData as any).rule12ChefNewProducts.score }
+          if (r.key === 'chef_stock_time' && (empRealData as any).rule13ChefStockTime)
+            return { ...r, score: (empRealData as any).rule13ChefStockTime.score }
+          if (r.key === 'chef_raw_material_usage' && (empRealData as any).rule14ChefRawMaterialUsage)
+            return { ...r, score: (empRealData as any).rule14ChefRawMaterialUsage.score }
+          if (r.key === 'return_orders' && (empRealData as any).rule15ReturnOrders)
+            return { ...r, score: (empRealData as any).rule15ReturnOrders.score }
           return r
         })
       }
@@ -2130,7 +2316,14 @@ export default function ReportCardDashboard() {
                         >
                           ⏰ Attendance: {rule.attendanceDetails.presentDays} shifts (
                           {rule.attendanceDetails.onTimeDays} on-time,{' '}
-                          {rule.attendanceDetails.lateDays} late)
+                          {rule.attendanceDetails.lateDays} late
+                          {rule.attendanceDetails.missedManualPunchOutDays > 0
+                            ? `, ${rule.attendanceDetails.missedManualPunchOutDays} missed manual punch-out`
+                            : ''}
+                          {rule.attendanceDetails.earlyExitDays > 0
+                            ? `, ${rule.attendanceDetails.earlyExitDays} early exit`
+                            : ''}
+                          )
                         </span>
                       )}
                       {rule.tasksDetails && (
@@ -2318,6 +2511,80 @@ export default function ReportCardDashboard() {
                             </span>
                           </div>
                         </div>
+                      )}
+                      {(rule as any).reviewsDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: '#7c3aed',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          💬 Reviews: {(rule as any).reviewsDetails.positiveCount} positive / {(rule as any).reviewsDetails.negativeCount} negative
+                          {(rule as any).reviewsDetails.pendingCount > 0
+                            ? ` (${(rule as any).reviewsDetails.pendingCount} pending)`
+                            : ''}
+                          {(rule as any).reviewsDetails.avgRating > 0
+                            ? ` • ★ ${(rule as any).reviewsDetails.avgRating}`
+                            : ''}
+                        </span>
+                      )}
+                      {(rule as any).newProductsDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: '#047857',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          🆕 Introduced: {(rule as any).newProductsDetails.introducedProductsCount} products • Sold: {(rule as any).newProductsDetails.totalUnitsSold} units (₹{(rule as any).newProductsDetails.totalReachRevenue.toLocaleString('en-IN')} / ₹{(rule as any).newProductsDetails.reachTargetRevenue.toLocaleString('en-IN')} target)
+                        </span>
+                      )}
+                      {(rule as any).stockTimeDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: '#0284c7',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          ⏰ Stock Cutoff (≤ {(rule as any).stockTimeDetails.cutoffTime} IST): {(rule as any).stockTimeDetails.onTimeCount} / {(rule as any).stockTimeDetails.totalItems} on-time ({(rule as any).stockTimeDetails.onTimeRatePercent}%)
+                        </span>
+                      )}
+                      {(rule as any).rawMaterialUsageDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: (rule as any).rawMaterialUsageDetails.excessTotalQty > 0 ? '#dc2626' : '#059669',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          🥣 Raw Material Usage: {(rule as any).rawMaterialUsageDetails.actualUsedTotalQty} used vs {(rule as any).rawMaterialUsageDetails.expectedTotalQty} scaled recipe expected
+                          {(rule as any).rawMaterialUsageDetails.excessTotalQty > 0
+                            ? ` (+${(rule as any).rawMaterialUsageDetails.excessTotalQty} excess / ${(rule as any).rawMaterialUsageDetails.excessPercent}% penalty)`
+                            : ' (Optimal / Zero Waste)'}
+                        </span>
+                      )}
+                      {(rule as any).returnOrdersDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: (rule as any).returnOrdersDetails.returnedValue > 0 ? '#dc2626' : '#059669',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          ↩️ Return Orders: ₹{(rule as any).returnOrdersDetails.returnedValue.toLocaleString('en-IN')} returned ({(rule as any).returnOrdersDetails.returnRatePercent}% of ₹{(rule as any).returnOrdersDetails.suppliedValue.toLocaleString('en-IN')} supplied) • -{(rule as any).returnOrdersDetails.deductedMarks} marks
+                        </span>
                       )}
                     </div>
 

@@ -31,11 +31,15 @@ export type Rule2AttendanceResult = {
   late1to15Days: number
   late16to30Days: number
   lateOver30Days: number
+  missedManualPunchOutDays: number
+  earlyExitDays: number
+  breakAutoPunchOutCount: number
   totalLateMinutes: number
   avgLateMinutes: number
   attendanceRatePercent: number
   ratingLabel: string
   workStartTime?: string | null
+  logoutTime?: string | null
 }
 
 export type Rule3TasksResult = {
@@ -181,6 +185,84 @@ export type Rule10ChefStockVolumeResult = {
   ratingLabel: string
 }
 
+export type Rule11ReviewsResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number // Out of 100
+  maxMarks?: number
+  marks?: number
+  totalReviews: number
+  positiveCount: number
+  negativeCount: number
+  pendingCount: number
+  repliedCount: number
+  avgRating: number
+  positiveRatePercent: number
+  ratingLabel: string
+}
+
+export type Rule12ChefNewProductsResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number // Out of 100
+  maxMarks?: number
+  marks?: number
+  introducedProductsCount: number
+  approvedRecipesCount: number
+  totalUnitsSold: number
+  totalReachRevenue: number
+  reachTargetRevenue: number
+  introducedProductNames: string[]
+  ratingLabel: string
+}
+
+export type Rule13ChefStockTimeResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number // Out of 100
+  maxMarks?: number
+  marks?: number
+  totalItems: number
+  onTimeCount: number
+  lateCount: number
+  cutoffTime: string
+  onTimeRatePercent: number
+  ratingLabel: string
+}
+
+export type Rule14ChefRawMaterialUsageResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number // Out of 100
+  maxMarks?: number
+  marks?: number
+  trackedMaterialsCount: number
+  overUsedMaterialsCount: number
+  withinLimitMaterialsCount: number
+  expectedTotalQty: number
+  actualUsedTotalQty: number
+  excessTotalQty: number
+  excessPercent: number
+  producedItemsCount: number
+  ratingLabel: string
+}
+
+export type Rule15ReturnOrdersResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number // Out of 100
+  maxMarks?: number
+  marks?: number
+  returnOrderCount: number
+  returnedItemsCount: number
+  returnedQty: number
+  returnedValue: number
+  suppliedValue: number
+  returnRatePercent: number
+  deductedMarks: number
+  ratingLabel: string
+}
+
 export type RuleSummaryItem = {
   id: string
   title: string
@@ -235,6 +317,11 @@ export type EmployeeReportCardData = {
   rule8ChefKitchenVolume?: Rule8ChefKitchenVolumeResult
   rule9ChefStockFulfillment?: Rule9ChefStockFulfillmentResult
   rule10ChefStockVolume?: Rule10ChefStockVolumeResult
+  rule11Reviews?: Rule11ReviewsResult
+  rule12ChefNewProducts?: Rule12ChefNewProductsResult
+  rule13ChefStockTime?: Rule13ChefStockTimeResult
+  rule14ChefRawMaterialUsage?: Rule14ChefRawMaterialUsageResult
+  rule15ReturnOrders?: Rule15ReturnOrdersResult
   overallScore: number
   totalScore?: number
   totalMaxMarks?: number
@@ -307,6 +394,7 @@ export async function calculateReportCardData(
   let resolvedUserId = params.userId || null
   let employeeName = 'Employee'
   let scheduledLoginTime: string | null = null
+  let scheduledLogoutTime: string | null = null
   let resolvedBranchId: string | null = params.branchId || null
   let resolvedBranchName = params.branchName || ''
 
@@ -329,6 +417,7 @@ export async function calculateReportCardData(
     if (empDoc) {
       employeeName = empDoc.name || employeeName
       scheduledLoginTime = empDoc.loginTime || null
+      scheduledLogoutTime = (empDoc as any).logoutTime || null
       const empBranch = (empDoc as any).branch
       if (empBranch) {
         resolvedBranchId =
@@ -629,7 +718,7 @@ export async function calculateReportCardData(
   }
 
   // ---------------------------------------------------------------------------
-  // RULE 2: Shift Attendance & Punctuality
+  // RULE 2: Shift Attendance, Manual Punch-In/Out & Duty Hours
   // ---------------------------------------------------------------------------
   let presentDays = 0
   let onTimeDays = 0
@@ -637,9 +726,30 @@ export async function calculateReportCardData(
   let late1to15Days = 0
   let late16to30Days = 0
   let lateOver30Days = 0
+  let missedManualPunchOutDays = 0
+  let earlyExitDays = 0
+  let breakAutoPunchOutCount = 0
   let totalLateMinutes = 0
   let totalAttendancePoints = 0
   let todayWorkStartTime: string | null = null
+  const attendanceStatusByDate = new Map<
+    string,
+    { hasManualPunchOut: boolean; workCompleted: boolean; isTodayActiveShift: boolean }
+  >()
+
+  const parseScheduleMinutes = (rawTime: string | null): number | null => {
+    if (!rawTime) return null
+    const safeTime = rawTime.replace('_', ':').trim()
+    const parts = safeTime.split(':')
+    if (parts.length < 2) return null
+    const h = parseInt(parts[0], 10)
+    const m = parseInt(parts[1], 10)
+    if (isNaN(h) || isNaN(m)) return null
+    return h * 60 + m
+  }
+
+  const scheduledLoginMinutes = parseScheduleMinutes(scheduledLoginTime)
+  const scheduledLogoutMinutes = parseScheduleMinutes(scheduledLogoutTime)
 
   try {
     const orConditions: any[] = [{ employee: { equals: employeeId } }]
@@ -700,62 +810,109 @@ export async function calculateReportCardData(
           (a, b) => new Date(a.punchIn).getTime() - new Date(b.punchIn).getTime(),
         )
         const firstSession = sortedSessions[0]
+        const lastSession = sortedSessions[sortedSessions.length - 1]
 
-        if (firstSession?.punchIn && scheduledLoginTime) {
+        // 1. Check First Session Punch-In vs scheduled loginTime
+        if (firstSession?.punchIn && scheduledLoginMinutes !== null) {
           const punchInDate = new Date(firstSession.punchIn)
           const istTime = new Date(punchInDate.getTime() + 5.5 * 60 * 60 * 1000)
-          const actualH = istTime.getUTCHours()
-          const actualM = istTime.getUTCMinutes()
-          const actualTotalMinutes = actualH * 60 + actualM
+          const actualTotalMinutes = istTime.getUTCHours() * 60 + istTime.getUTCMinutes()
+          const diffMinutes = actualTotalMinutes - scheduledLoginMinutes
 
-          const safeLogin = scheduledLoginTime.replace('_', ':')
-          const [schedH, schedM] = safeLogin.split(':').map((v) => parseInt(v, 10))
-
-          if (!isNaN(schedH) && !isNaN(schedM)) {
-            const schedTotalMinutes = schedH * 60 + schedM
-            const diffMinutes = actualTotalMinutes - schedTotalMinutes
-
-            if (diffMinutes <= 0) {
-              dayScore = 100
-              onTimeDays += 1
-            } else if (diffMinutes <= 15) {
-              dayScore = 90
-              late1to15Days += 1
-              lateDays += 1
-              totalLateMinutes += diffMinutes
-            } else if (diffMinutes <= 30) {
-              dayScore = 75
-              late16to30Days += 1
-              lateDays += 1
-              totalLateMinutes += diffMinutes
-            } else {
-              dayScore = 60
-              lateOver30Days += 1
-              lateDays += 1
-              totalLateMinutes += diffMinutes
-            }
+          if (diffMinutes <= 0) {
+            dayScore = 100
+            onTimeDays += 1
+          } else if (diffMinutes <= 15) {
+            dayScore = 90
+            late1to15Days += 1
+            lateDays += 1
+            totalLateMinutes += diffMinutes
+          } else if (diffMinutes <= 30) {
+            dayScore = 75
+            late16to30Days += 1
+            lateDays += 1
+            totalLateMinutes += diffMinutes
           } else {
-            // Fallback to doc.isLate
-            if (doc.isLate) {
-              dayScore = 85
-              lateDays += 1
-            } else {
-              onTimeDays += 1
+            dayScore = 60
+            lateOver30Days += 1
+            lateDays += 1
+            totalLateMinutes += diffMinutes
+          }
+        } else if (doc.isLate) {
+          dayScore = 85
+          lateDays += 1
+        } else {
+          onTimeDays += 1
+        }
+
+        if (firstSession?.punchInType === 'auto') {
+          dayScore -= 15
+        }
+
+        // 2. Intermediate auto punch-outs followed by a subsequent punch-in are Break Time (no deduction)
+        for (let i = 0; i < sortedSessions.length - 1; i++) {
+          if (sortedSessions[i]?.punchOutType === 'auto') {
+            breakAutoPunchOutCount += 1
+          }
+        }
+
+        // 3. Final Session of the day must have a Manual Punch-Out (unless still within active shift today)
+        const docDateStr = typeof doc.dateString === 'string' ? doc.dateString : ''
+        const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000)
+        const todayIstStr = nowIst.toISOString().split('T')[0]
+        const nowIstMinutes = nowIst.getUTCHours() * 60 + nowIst.getUTCMinutes()
+        const isTodayActiveShift =
+          docDateStr === todayIstStr &&
+          !lastSession?.punchOut &&
+          (scheduledLogoutMinutes === null || nowIstMinutes < scheduledLogoutMinutes)
+
+        const hasManualFinalPunchOut =
+          Boolean(lastSession?.punchOut) && lastSession?.punchOutType !== 'auto'
+
+        if (docDateStr) {
+          attendanceStatusByDate.set(docDateStr, {
+            hasManualPunchOut: hasManualFinalPunchOut,
+            workCompleted: doc.workStatus === 'completed',
+            isTodayActiveShift,
+          })
+        }
+
+        if (!isTodayActiveShift) {
+          if (!hasManualFinalPunchOut) {
+            missedManualPunchOutDays += 1
+            dayScore -= 25
+          }
+        }
+
+        // 4. Early Exit check against scheduled logoutTime (when punched out)
+        if (lastSession?.punchOut && scheduledLogoutMinutes !== null) {
+          const punchOutDate = new Date(lastSession.punchOut)
+          const istOut = new Date(punchOutDate.getTime() + 5.5 * 60 * 60 * 1000)
+          let outMinutes = istOut.getUTCHours() * 60 + istOut.getUTCMinutes()
+
+          let targetOutMinutes = scheduledLogoutMinutes
+          if (
+            scheduledLoginMinutes !== null &&
+            scheduledLogoutMinutes < scheduledLoginMinutes
+          ) {
+            // Overnight shift
+            targetOutMinutes += 1440
+            if (outMinutes < scheduledLoginMinutes) {
+              outMinutes += 1440
             }
           }
-        } else {
-          // No scheduled login time, evaluate via isLate flag
-          if (doc.isLate) {
-            dayScore = 85
-            lateDays += 1
-          } else {
-            onTimeDays += 1
+
+          const earlyByMinutes = targetOutMinutes - outMinutes
+          if (earlyByMinutes > 15) {
+            earlyExitDays += 1
+            dayScore -= 15
           }
         }
       } else {
         onTimeDays += 1
       }
 
+      dayScore = Math.max(0, Math.min(100, dayScore))
       totalAttendancePoints += dayScore
     }
   } catch (err) {
@@ -789,14 +946,16 @@ export async function calculateReportCardData(
     lateDays = 0
   }
 
-  let ratingLabel2 = '🟢 Perfect / On-Time'
+  let ratingLabel2 = '🟢 Perfect / Manual Punch & On-Time'
   if (presentDays === 0) ratingLabel2 = '🔴 Absent / No Punch In'
-  else if (rule2Score < 70) ratingLabel2 = '🔴 Frequent Late Arrivals'
-  else if (rule2Score < 85) ratingLabel2 = '🟡 Occasional Late'
+  else if (missedManualPunchOutDays > 0 && rule2Score < 85)
+    ratingLabel2 = `🟠 Missed Manual Punch-Out (${missedManualPunchOutDays}d)`
+  else if (rule2Score < 70) ratingLabel2 = '🔴 Frequent Late / Punch Gaps'
+  else if (rule2Score < 85) ratingLabel2 = '🟡 Occasional Late / Early Exit'
   else if (rule2Score < 95) ratingLabel2 = '🔵 Highly Punctual'
 
   const rule2Result: Rule2AttendanceResult = {
-    ruleTitle: '⏰ Shift Attendance & Punctuality',
+    ruleTitle: '⏰ Shift Attendance, Manual Punch & Duty Hours',
     score: Math.min(100, Math.max(0, rule2Score)),
     presentDays,
     totalDaysInMonth,
@@ -805,15 +964,19 @@ export async function calculateReportCardData(
     late1to15Days,
     late16to30Days,
     lateOver30Days,
+    missedManualPunchOutDays,
+    earlyExitDays,
+    breakAutoPunchOutCount,
     totalLateMinutes,
     avgLateMinutes,
     attendanceRatePercent: attendanceRatePercent || 95,
     ratingLabel: ratingLabel2,
     workStartTime: todayWorkStartTime,
+    logoutTime: scheduledLogoutTime,
   }
 
   // ---------------------------------------------------------------------------
-  // RULE 3: Daily Floor Tasks & Station Checklist
+  // RULE 3: Daily Floor Tasks & Station Checklist (Linked to Manual Punch-Out Gate)
   // ---------------------------------------------------------------------------
   let checklistDays = 0
   let perfectDays = 0
@@ -829,36 +992,141 @@ export async function calculateReportCardData(
       taskOrConditions.push({ user: { equals: resolvedUserId } })
     }
 
-    const taskCompletionsRes = await req.payload.find({
-      collection: 'task-completions',
-      where: {
-        and: [
-          { or: taskOrConditions },
-          { dateString: { greater_than_equal: startDateStr } },
-          { dateString: { less_than_equal: endDateStr } },
-        ],
-      },
-      limit: 100,
-      pagination: false,
-      overrideAccess: true,
+    const [taskCompletionsRes, allAssignedTasksRes] = await Promise.all([
+      req.payload.find({
+        collection: 'task-completions',
+        where: {
+          and: [
+            { or: taskOrConditions },
+            { dateString: { greater_than_equal: startDateStr } },
+            { dateString: { less_than_equal: endDateStr } },
+          ],
+        },
+        limit: 100,
+        pagination: false,
+        overrideAccess: true,
+      }),
+      req.payload.find({
+        collection: 'tasks',
+        limit: 500,
+        depth: 1,
+        pagination: false,
+        overrideAccess: true,
+      }),
+    ])
+
+    // Count active non-random tasks assigned to this employee/role/branch (matching getMyDailyTasks)
+    const lowerEmpRole = role.toLowerCase().trim()
+    const userRoleLower = (resolvedUserDoc?.role || '').toLowerCase().trim()
+    const matchedAssignedTasks = (allAssignedTasksRes.docs || []).filter((task: any) => {
+      if (task.isActive === false) return false
+      const freq = String(task.frequency || (task.isDaily === false ? 'weekly' : 'daily'))
+        .toLowerCase()
+        .trim()
+      if (freq === 'random') return false
+
+      if (task.branch) {
+        const taskBranchId = typeof task.branch === 'string' ? task.branch : task.branch.id
+        if (resolvedBranchId && String(taskBranchId) !== String(resolvedBranchId)) {
+          return false
+        }
+      }
+
+      const colRole =
+        typeof task.column === 'object' && task.column?.role
+          ? String(task.column.role).toLowerCase().trim()
+          : ''
+      const colTitle =
+        typeof task.column === 'object' && task.column?.title
+          ? String(task.column.title).toLowerCase().trim()
+          : ''
+      const assignedRole = task.assignedRole ? String(task.assignedRole).toLowerCase().trim() : ''
+      const taskRole = assignedRole || colRole || colTitle
+
+      const tEmp = task.assignedEmployee
+      const taskEmpId = tEmp ? (typeof tEmp === 'string' ? tEmp : tEmp.id) : null
+      const tUser = task.assignedUser
+      const taskUserId = tUser ? (typeof tUser === 'string' ? tUser : tUser.id) : null
+      const assignmentType = task.assignmentType || 'role'
+
+      const matchesInd =
+        (employeeId && String(taskEmpId || '') === String(employeeId)) ||
+        (resolvedUserId && String(taskUserId || '') === String(resolvedUserId))
+      const matchesRole =
+        taskRole === 'all' ||
+        taskRole === lowerEmpRole ||
+        (userRoleLower && taskRole === userRoleLower)
+
+      let roleMatched = false
+      if (assignmentType === 'individual') roleMatched = Boolean(matchesInd)
+      else if (assignmentType === 'role') roleMatched = Boolean(matchesRole)
+      else if (assignmentType === 'both') roleMatched = Boolean(matchesInd || matchesRole)
+      else if (assignmentType === 'unassigned') roleMatched = true
+      else roleMatched = Boolean(matchesInd || matchesRole)
+
+      if (!roleMatched) return false
+
+      if (taskRole === 'chef' || lowerEmpRole === 'chef' || lowerEmpRole === 'kitchen') {
+        const targetChefType = (task.chefType || 'both').toLowerCase()
+        if (targetChefType === 'kitchen' && resolvedIsKitchen === false) return false
+        if (targetChefType === 'stock' && resolvedIsStock === false) return false
+      }
+
+      return true
     })
 
+    const assignedNonRandomCount = matchedAssignedTasks.length
     const taskDocs = taskCompletionsRes.docs || []
-    checklistDays = taskDocs.length
-
+    const completionByDate = new Map<string, any>()
     for (const doc of taskDocs as any[]) {
-      const dailyTasks: any[] = Array.isArray(doc.tasks) ? doc.tasks : []
-      const dayTotal =
-        typeof doc.totalCount === 'number' && doc.totalCount > 0
+      if (doc.dateString) {
+        completionByDate.set(String(doc.dateString), doc)
+      }
+    }
+
+    const allEvalDates = new Set<string>([
+      ...Array.from(completionByDate.keys()),
+      ...(assignedNonRandomCount > 0 ? Array.from(attendanceStatusByDate.keys()) : []),
+    ])
+
+    checklistDays = allEvalDates.size
+
+    for (const dateKey of allEvalDates) {
+      const doc = completionByDate.get(dateKey)
+      const dailyTasks: any[] = Array.isArray(doc?.tasks)
+        ? doc.tasks.filter(
+            (t: any) =>
+              String(t.frequency || '').toLowerCase().trim() !== 'random',
+          )
+        : []
+
+      const docTotal =
+        typeof doc?.totalCount === 'number' && doc.totalCount > 0
           ? doc.totalCount
           : dailyTasks.length
-      const dayCompleted =
-        typeof doc.completedCount === 'number'
-          ? doc.completedCount
-          : dailyTasks.filter(
+      const dayTotal = Math.max(assignedNonRandomCount, docTotal)
+
+      const rawDayCompleted =
+        dailyTasks.length > 0
+          ? dailyTasks.filter(
               (t: any) =>
                 t.completed || t.status === 'yes' || t.status === 'no_complaint',
             ).length
+          : typeof doc?.completedCount === 'number'
+            ? doc.completedCount
+            : 0
+
+      // Require completed work / manual punch-out for finished shifts before crediting task completion
+      const attState = attendanceStatusByDate.get(dateKey)
+      const isVerifiedCompletion =
+        !attState ||
+        attState.isTodayActiveShift ||
+        attState.workCompleted ||
+        attState.hasManualPunchOut
+
+      const dayCompleted = isVerifiedCompletion
+        ? Math.min(dayTotal, rawDayCompleted)
+        : 0
 
       totalAssigned += dayTotal
       totalCompleted += dayCompleted
@@ -1082,6 +1350,42 @@ export async function calculateReportCardData(
       })
 
       const bills = kotBillsRes.docs || []
+
+      // Pre-fetch Product preparationTime (aligned with ProductTimeReport / productPreparation.ts)
+      const kotProductPrepMap = new Map<string, number>()
+      if (isChef && bills.length > 0) {
+        const kotProdIds = new Set<string>()
+        for (const bill of bills as any[]) {
+          const bItems = Array.isArray(bill.items) ? bill.items : []
+          for (const it of bItems) {
+            const pId =
+              typeof it.product === 'string'
+                ? it.product
+                : it.product?.id || (it.product as any)?._id
+            if (pId) kotProdIds.add(String(pId))
+          }
+        }
+        if (kotProdIds.size > 0) {
+          try {
+            const prodDocsRes = await req.payload.find({
+              collection: 'products',
+              where: { id: { in: Array.from(kotProdIds) } },
+              limit: 1000,
+              pagination: false,
+              depth: 0,
+              overrideAccess: true,
+            })
+            for (const p of prodDocsRes.docs || []) {
+              if (typeof (p as any).preparationTime === 'number' && (p as any).preparationTime > 0) {
+                kotProductPrepMap.set(String(p.id), (p as any).preparationTime)
+              }
+            }
+          } catch (_pErr) {}
+        }
+      }
+
+      const sharedKotMinutes = (supervisorTargetSeconds + waiterTargetSeconds) / 60
+
       for (const bill of bills as any[]) {
         const items = Array.isArray(bill.items) ? bill.items : []
         const billCreatedBy =
@@ -1118,10 +1422,25 @@ export async function calculateReportCardData(
               const endT = new Date(item.preparedAt).getTime()
               const diffSec = Math.max(0, Math.round((endT - startT) / 1000))
 
-              const itemTargetSec =
-                item.preparingTime && item.preparingTime > 0
-                  ? item.preparingTime * 60
-                  : targetSlaSeconds
+              const pId =
+                typeof item.product === 'string'
+                  ? item.product
+                  : item.product?.id || (item.product as any)?._id
+              const prodPrepMins = pId ? kotProductPrepMap.get(String(pId)) : undefined
+              const qty =
+                typeof item.quantity === 'number' && item.quantity > 0 ? item.quantity : 1
+
+              let itemTargetSec = targetSlaSeconds
+              if (prodPrepMins && prodPrepMins > 0) {
+                const totalPrepMins = prodPrepMins * qty
+                const chefMins =
+                  totalPrepMins > sharedKotMinutes
+                    ? totalPrepMins - sharedKotMinutes
+                    : totalPrepMins
+                itemTargetSec = Math.max(60, Math.round(chefMins * 60))
+              } else if (item.preparingTime && item.preparingTime > 0) {
+                itemTargetSec = Math.round(item.preparingTime * 60)
+              }
 
               totalKotItems += 1
               totalDurationSeconds += diffSec
@@ -1227,28 +1546,38 @@ export async function calculateReportCardData(
   // ---------------------------------------------------------------------------
   // Load Configured Rules (Report Card Rules)
   // ---------------------------------------------------------------------------
+  let allRulesDocs: any[] = []
   let configuredRulesDocs: any[] = []
   try {
     const rulesConfigRes = await req.payload.find({
       collection: 'report-card-rules',
-      where: {
-        enabled: { equals: true },
-      },
       limit: 100,
       overrideAccess: true,
     })
-    configuredRulesDocs = rulesConfigRes.docs || []
+    allRulesDocs = rulesConfigRes.docs || []
+    configuredRulesDocs = allRulesDocs.filter((doc: any) => doc.enabled !== false)
   } catch (_e) {
     // If collection query fails, fallback to defaults
+  }
+
+  const ruleMatchesRole = (doc: any) => {
+    if (!doc.roles || doc.roles.length === 0 || doc.roles.includes('all')) return true
+    return doc.roles.includes(role.toLowerCase())
   }
 
   const getConfiguredRule = (cat: string) => {
     return configuredRulesDocs.find((doc: any) => {
       if (doc.category !== cat) return false
-      if (doc.enabled === false) return false
-      if (!doc.roles || doc.roles.length === 0 || doc.roles.includes('all')) return true
-      return doc.roles.includes(role.toLowerCase())
+      return ruleMatchesRole(doc)
     })
+  }
+
+  const isRuleExplicitlyDisabled = (cat: string) => {
+    const matchingDocs = allRulesDocs.filter(
+      (doc: any) => doc.category === cat && ruleMatchesRole(doc),
+    )
+    if (matchingDocs.length === 0) return false
+    return matchingDocs.every((doc: any) => doc.enabled === false)
   }
 
   const computeRuleScoreAndMax = (cat: string, rawScore100: number, defaultTitle: string) => {
@@ -2023,6 +2352,1054 @@ export async function calculateReportCardData(
     ratingLabel: stockVolRatingLabel,
   }
 
+  // ---------------------------------------------------------------------------
+  // RULE 11: Customer Product Reviews (Positive vs Negative)
+  // ---------------------------------------------------------------------------
+  let totalReviewsCount = 0
+  let positiveReviewsCount = 0
+  let negativeReviewsCount = 0
+  let pendingReviewsCount = 0
+  let repliedReviewsCount = 0
+  let ratingSum = 0
+  let ratedItemsCount = 0
+
+  if (resolvedUserId && (isChef || lowerRole === 'kitchen')) {
+    try {
+      const reviewsRes = await req.payload.find({
+        collection: 'reviews',
+        where: {
+          and: [
+            { createdAt: { greater_than_equal: startDate.toISOString() } },
+            { createdAt: { less_than_equal: endDate.toISOString() } },
+          ],
+        },
+        limit: 1000,
+        depth: 0,
+        pagination: false,
+        overrideAccess: true,
+      })
+
+      const reviewDocs = reviewsRes.docs || []
+      const billIds = new Set<string>()
+      for (const rev of reviewDocs as any[]) {
+        const bId =
+          typeof rev.bill === 'string'
+            ? rev.bill
+            : rev.bill?.id || (rev.bill as any)?._id
+        if (bId) billIds.add(String(bId))
+      }
+
+      const billPreparedByMap = new Map<string, Set<string>>()
+      if (billIds.size > 0) {
+        const revBillsRes = await req.payload.find({
+          collection: 'billings',
+          where: { id: { in: Array.from(billIds) } },
+          limit: 1000,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        })
+        for (const b of revBillsRes.docs || []) {
+          const bId = String(b.id)
+          const items = Array.isArray((b as any).items) ? (b as any).items : []
+          for (const it of items) {
+            const pId =
+              typeof it.product === 'string'
+                ? it.product
+                : it.product?.id || (it.product as any)?._id
+            const prepBy =
+              typeof it.preparedBy === 'string'
+                ? it.preparedBy
+                : it.preparedBy?.id || (it.preparedBy as any)?._id
+            if (pId && prepBy) {
+              const key = `${bId}:${String(pId)}`
+              const set = billPreparedByMap.get(key) || new Set<string>()
+              set.add(String(prepBy))
+              billPreparedByMap.set(key, set)
+            }
+          }
+        }
+      }
+
+      for (const rev of reviewDocs as any[]) {
+        const bId =
+          typeof rev.bill === 'string'
+            ? rev.bill
+            : rev.bill?.id || (rev.bill as any)?._id
+        if (!bId) continue
+        const rItems = Array.isArray(rev.items) ? rev.items : []
+        for (const rItem of rItems) {
+          const pId =
+            typeof rItem.product === 'string'
+              ? rItem.product
+              : rItem.product?.id || (rItem.product as any)?._id
+          if (!pId) continue
+
+          const preparedSet = billPreparedByMap.get(`${String(bId)}:${String(pId)}`)
+          if (!preparedSet || !preparedSet.has(strUserId)) continue
+
+          totalReviewsCount += 1
+          if (rItem.chefReply && String(rItem.chefReply).trim()) {
+            repliedReviewsCount += 1
+          }
+          if (typeof rItem.rating === 'number' && rItem.rating > 0) {
+            ratingSum += rItem.rating
+            ratedItemsCount += 1
+          }
+
+          const sentiment =
+            rItem.reviewStatus === 'positive' || rItem.reviewStatus === 'negative'
+              ? rItem.reviewStatus
+              : rItem.status === 'positive' || rItem.status === 'negative'
+                ? rItem.status
+                : 'pending'
+
+          if (sentiment === 'positive') {
+            positiveReviewsCount += 1
+          } else if (sentiment === 'negative') {
+            negativeReviewsCount += 1
+          } else {
+            pendingReviewsCount += 1
+          }
+        }
+      }
+    } catch (revErr) {
+      req.payload.logger.error({ msg: 'Error evaluating chef reviews in report card', revErr })
+    }
+  }
+
+  const classifiedReviewsCount = positiveReviewsCount + negativeReviewsCount
+  const positiveRatePercent =
+    classifiedReviewsCount > 0
+      ? Number(((positiveReviewsCount / classifiedReviewsCount) * 100).toFixed(2))
+      : 100
+  const rule11Score = classifiedReviewsCount > 0 ? positiveRatePercent : 100
+  const avgReviewRating =
+    ratedItemsCount > 0 ? Number((ratingSum / ratedItemsCount).toFixed(1)) : 0
+
+  let ratingLabel11 = '⚪ No Classified Reviews (100% Clean)'
+  if (classifiedReviewsCount > 0) {
+    if (rule11Score >= 90) ratingLabel11 = '🌟 Guest Delight (Positive)'
+    else if (rule11Score >= 75) ratingLabel11 = '🟢 Mostly Positive'
+    else if (rule11Score >= 50) ratingLabel11 = '🟡 Mixed Feedback'
+    else ratingLabel11 = '🔴 High Negative Reviews'
+  }
+
+  const reviewsConfigRule = getConfiguredRule('reviews')
+  const rule11Result: Rule11ReviewsResult = {
+    ruleTitle: reviewsConfigRule?.title || '💬 Customer Product Reviews (Positive/Negative)',
+    score: rule11Score,
+    totalReviews: totalReviewsCount,
+    positiveCount: positiveReviewsCount,
+    negativeCount: negativeReviewsCount,
+    pendingCount: pendingReviewsCount,
+    repliedCount: repliedReviewsCount,
+    avgRating: avgReviewRating,
+    positiveRatePercent,
+    ratingLabel: ratingLabel11,
+  }
+
+  // ---------------------------------------------------------------------------
+  // RULE 12: New Product Introduction & Reach (chef_new_products)
+  // ---------------------------------------------------------------------------
+  let introducedProductsCount = 0
+  let approvedRecipesCount = 0
+  let newProdUnitsSold = 0
+  let newProdReachRevenue = 0
+  const introducedProductNames: string[] = []
+  const newProdConfigRule = getConfiguredRule('chef_new_products')
+  const configuredNewProdTarget =
+    typeof (newProdConfigRule as any)?.monthlySalesTarget === 'number' &&
+    (newProdConfigRule as any).monthlySalesTarget > 0
+      ? (newProdConfigRule as any).monthlySalesTarget
+      : 10000
+  const newProdReachTarget = Math.max(350, Math.round(configuredNewProdTarget * periodScale))
+
+  if (resolvedUserId && (isChef || lowerRole === 'kitchen')) {
+    try {
+      const [createdProdsRes, submittedRecipesRes] = await Promise.all([
+        req.payload.find({
+          collection: 'products',
+          where: { createdBy: { equals: resolvedUserId } },
+          limit: 500,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        }),
+        req.payload.find({
+          collection: 'recipes',
+          where: {
+            and: [
+              { submittedBy: { equals: resolvedUserId } },
+              { status: { equals: 'approved' } },
+            ],
+          },
+          limit: 500,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        }),
+      ])
+
+      const introProductIds = new Set<string>()
+      for (const p of createdProdsRes.docs || []) {
+        const pId = String(p.id)
+        introProductIds.add(pId)
+        if ((p as any).name) introducedProductNames.push(String((p as any).name))
+      }
+
+      approvedRecipesCount = (submittedRecipesRes.docs || []).length
+      for (const rec of submittedRecipesRes.docs || []) {
+        const pId =
+          typeof (rec as any).product === 'string'
+            ? (rec as any).product
+            : (rec as any).product?.id || (rec as any).product?._id
+        if (pId) {
+          introProductIds.add(String(pId))
+        }
+      }
+
+      introducedProductsCount = introProductIds.size
+
+      if (introducedProductsCount > 0) {
+        const BillingModel = (req.payload.db as any)?.collections?.['billings']
+        const mongooseObj = (await import('mongoose')).default
+        const objIds = Array.from(introProductIds)
+          .filter((id) => mongooseObj.Types.ObjectId.isValid(id))
+          .map((id) => new mongooseObj.Types.ObjectId(id))
+
+        if (BillingModel && typeof BillingModel.aggregate === 'function' && objIds.length > 0) {
+          const reachAgg = await BillingModel.aggregate([
+            {
+              $match: {
+                createdAt: { $gte: startDate, $lte: endDate },
+                status: { $ne: 'cancelled' },
+              },
+            },
+            { $unwind: '$items' },
+            {
+              $match: {
+                'items.status': { $ne: 'cancelled' },
+                'items.product': { $in: objIds },
+              },
+            },
+            {
+              $group: {
+                _id: null,
+                unitsSold: { $sum: { $ifNull: ['$items.quantity', 1] } },
+                reachRevenue: {
+                  $sum: {
+                    $cond: [
+                      { $gt: ['$items.finalLineTotal', 0] },
+                      '$items.finalLineTotal',
+                      {
+                        $cond: [
+                          { $gt: ['$items.subtotal', 0] },
+                          '$items.subtotal',
+                          {
+                            $multiply: [
+                              { $ifNull: ['$items.quantity', 1] },
+                              { $ifNull: ['$items.price', 0] },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ])
+
+          if (reachAgg?.[0]) {
+            newProdUnitsSold = Number((reachAgg[0].unitsSold || 0).toFixed(1))
+            newProdReachRevenue = Math.round(reachAgg[0].reachRevenue || 0)
+          }
+        }
+      }
+    } catch (npErr) {
+      req.payload.logger.error({ msg: 'Error calculating chef new products reach', npErr })
+    }
+  }
+
+  let rule12Score = 0
+  if (introducedProductsCount > 0) {
+    const baseIntro = 20
+    const reachPart = Math.min(80, (newProdReachRevenue / Math.max(1, newProdReachTarget)) * 80)
+    rule12Score = Number(Math.min(100, baseIntro + reachPart).toFixed(2))
+  }
+
+  let ratingLabel12 = '⚪ No New Products Introduced'
+  if (introducedProductsCount > 0) {
+    if (rule12Score >= 90) ratingLabel12 = '🌟 Hit Product Creator'
+    else if (rule12Score >= 70) ratingLabel12 = '🟢 Strong Reach'
+    else if (rule12Score >= 40) ratingLabel12 = '🟡 Growing Reach'
+    else ratingLabel12 = '🟠 Newly Introduced'
+  }
+
+  const rule12Result: Rule12ChefNewProductsResult = {
+    ruleTitle: newProdConfigRule?.title || '🆕 New Product Introduction & Reach',
+    score: rule12Score,
+    introducedProductsCount,
+    approvedRecipesCount,
+    totalUnitsSold: newProdUnitsSold,
+    totalReachRevenue: newProdReachRevenue,
+    reachTargetRevenue: newProdReachTarget,
+    introducedProductNames: introducedProductNames.slice(0, 10),
+    ratingLabel: ratingLabel12,
+  }
+
+  // ---------------------------------------------------------------------------
+  // RULE 13: Stock Order Production / Confirm Time SLA (chef_stock_time)
+  // ---------------------------------------------------------------------------
+  const stockTimeConfigRule = getConfiguredRule('chef_stock_time')
+  const stockCutoffTime =
+    typeof (stockTimeConfigRule as any)?.stockCutoffTime === 'string' &&
+    (stockTimeConfigRule as any).stockCutoffTime.trim().match(/^\d{1,2}:\d{2}$/)
+      ? (stockTimeConfigRule as any).stockCutoffTime.trim()
+      : '10:00'
+  const [cutoffHStr, cutoffMStr] = stockCutoffTime.split(':')
+  const cutoffMinutes = parseInt(cutoffHStr, 10) * 60 + parseInt(cutoffMStr, 10)
+
+  let stockTimeTotalItems = 0
+  let stockTimeOnTimeCount = 0
+  let stockTimeLateCount = 0
+
+  if (resolvedUserId && (isChef || lowerRole === 'kitchen' || lowerRole === 'store_keeper')) {
+    try {
+      const stockTimeOrdersRes = await req.payload.find({
+        collection: 'stock-orders',
+        where: {
+          and: [
+            { createdAt: { greater_than_equal: startDate.toISOString() } },
+            { createdAt: { less_than_equal: endDate.toISOString() } },
+          ],
+        },
+        limit: 500,
+        depth: 0,
+        pagination: false,
+        overrideAccess: true,
+      })
+
+      for (const order of (stockTimeOrdersRes.docs || []) as any[]) {
+        const items = Array.isArray(order.items) ? order.items : []
+        const orderCreatedBy =
+          typeof order.createdBy === 'string'
+            ? order.createdBy
+            : order.createdBy?.id || (order.createdBy as any)?._id
+
+        for (const item of items) {
+          const sentBy =
+            typeof item.sendingUpdatedBy === 'string'
+              ? item.sendingUpdatedBy
+              : item.sendingUpdatedBy?.id || (item.sendingUpdatedBy as any)?._id
+          const confBy =
+            typeof item.confirmedUpdatedBy === 'string'
+              ? item.confirmedUpdatedBy
+              : item.confirmedUpdatedBy?.id || (item.confirmedUpdatedBy as any)?._id
+
+          const isHandledByChef =
+            String(sentBy || '') === strUserId ||
+            String(confBy || '') === strUserId ||
+            (!sentBy && !confBy && String(orderCreatedBy || '') === strUserId)
+
+          if (!isHandledByChef) continue
+
+          const actionDateRaw = item.confirmedDate || item.sendingDate
+          const targetDateRaw = order.deliveryDate || item.requiredDate || order.createdAt
+          if (!targetDateRaw) continue
+
+          const targetIst = new Date(new Date(targetDateRaw).getTime() + 5.5 * 60 * 60 * 1000)
+          const targetIstDateStr = targetIst.toISOString().split('T')[0]
+
+          const cutoffUtcMs =
+            Date.UTC(
+              targetIst.getUTCFullYear(),
+              targetIst.getUTCMonth(),
+              targetIst.getUTCDate(),
+              Math.floor(cutoffMinutes / 60),
+              cutoffMinutes % 60,
+              0,
+              0,
+            ) -
+            5.5 * 60 * 60 * 1000
+
+          if (actionDateRaw) {
+            stockTimeTotalItems += 1
+            const actionMs = new Date(actionDateRaw).getTime()
+            if (actionMs <= cutoffUtcMs) {
+              stockTimeOnTimeCount += 1
+            } else {
+              stockTimeLateCount += 1
+            }
+          } else if (Date.now() > cutoffUtcMs && targetIstDateStr <= todayDateStrSafe()) {
+            stockTimeTotalItems += 1
+            stockTimeLateCount += 1
+          }
+        }
+      }
+    } catch (stErr) {
+      req.payload.logger.error({ msg: 'Error calculating chef stock time SLA', stErr })
+    }
+  }
+
+  function todayDateStrSafe() {
+    const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000)
+    return ist.toISOString().split('T')[0]
+  }
+
+  const stockTimeOnTimeRate =
+    stockTimeTotalItems > 0
+      ? Number(((stockTimeOnTimeCount / stockTimeTotalItems) * 100).toFixed(2))
+      : 0
+  const rule13Score = stockTimeTotalItems > 0 ? stockTimeOnTimeRate : 0
+
+  let ratingLabel13 = '⚪ No Timed Stock Orders'
+  if (stockTimeTotalItems > 0) {
+    if (rule13Score >= 95) ratingLabel13 = `🌟 On-Time (≤ ${stockCutoffTime} IST)`
+    else if (rule13Score >= 85) ratingLabel13 = '🟢 Good Dispatch SLA'
+    else if (rule13Score >= 70) ratingLabel13 = '🟡 Occasional Cutoff Delay'
+    else ratingLabel13 = `🔴 Late After ${stockCutoffTime} IST`
+  }
+
+  const rule13Result: Rule13ChefStockTimeResult = {
+    ruleTitle:
+      stockTimeConfigRule?.title || `⏰ Stock Order Confirm Time SLA (≤ ${stockCutoffTime})`,
+    score: rule13Score,
+    totalItems: stockTimeTotalItems,
+    onTimeCount: stockTimeOnTimeCount,
+    lateCount: stockTimeLateCount,
+    cutoffTime: stockCutoffTime,
+    onTimeRatePercent: stockTimeOnTimeRate,
+    ratingLabel: ratingLabel13,
+  }
+
+  // ---------------------------------------------------------------------------
+  // RULE 14: Raw Material Usage & Recipe Variance (chef_raw_material_usage)
+  // ---------------------------------------------------------------------------
+  let rmTrackedCount = 0
+  let rmOverUsedCount = 0
+  let rmWithinLimitCount = 0
+  let rmExpectedTotal = 0
+  let rmActualTotal = 0
+  let rmExcessTotal = 0
+  let rmProducedItemsCount = 0
+  let rmHasRequests = false
+
+  if (resolvedUserId && (isChef || lowerRole === 'kitchen' || lowerRole === 'store_keeper')) {
+    try {
+      const producedQtyByProduct = new Map<string, number>()
+
+      // A. Gather produced quantities from Stock Orders & Kitchen Billings handled by this chef
+      const [rmStockOrdersRes, rmKitchenBillsRes, prodRequestsRes] = await Promise.all([
+        req.payload.find({
+          collection: 'stock-orders',
+          where: {
+            and: [
+              { createdAt: { greater_than_equal: startDate.toISOString() } },
+              { createdAt: { less_than_equal: endDate.toISOString() } },
+            ],
+          },
+          limit: 500,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        }),
+        req.payload.find({
+          collection: 'billings',
+          where: {
+            and: [
+              { createdAt: { greater_than_equal: startDate.toISOString() } },
+              { createdAt: { less_than_equal: endDate.toISOString() } },
+              { status: { not_equals: 'cancelled' } },
+            ],
+          },
+          limit: 500,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        }),
+        req.payload.find({
+          collection: 'production-requests',
+          where: {
+            and: [
+              { createdBy: { equals: resolvedUserId } },
+              { status: { not_equals: 'cancelled' } },
+              { date: { greater_than_equal: startDate.toISOString() } },
+              { date: { less_than_equal: endDate.toISOString() } },
+            ],
+          },
+          limit: 500,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        }),
+      ])
+
+      for (const order of (rmStockOrdersRes.docs || []) as any[]) {
+        const orderCreatedBy =
+          typeof order.createdBy === 'string'
+            ? order.createdBy
+            : order.createdBy?.id || (order.createdBy as any)?._id
+        const items = Array.isArray(order.items) ? order.items : []
+        for (const item of items) {
+          const sentBy =
+            typeof item.sendingUpdatedBy === 'string'
+              ? item.sendingUpdatedBy
+              : item.sendingUpdatedBy?.id || (item.sendingUpdatedBy as any)?._id
+          const confBy =
+            typeof item.confirmedUpdatedBy === 'string'
+              ? item.confirmedUpdatedBy
+              : item.confirmedUpdatedBy?.id || (item.confirmedUpdatedBy as any)?._id
+          const isHandled =
+            String(sentBy || '') === strUserId ||
+            String(confBy || '') === strUserId ||
+            (!sentBy && !confBy && String(orderCreatedBy || '') === strUserId)
+          if (!isHandled) continue
+
+          const pId =
+            typeof item.product === 'string'
+              ? item.product
+              : item.product?.id || (item.product as any)?._id
+          const qty =
+            typeof item.sendingQty === 'number' && item.sendingQty > 0
+              ? item.sendingQty
+              : typeof item.requiredQty === 'number' && item.requiredQty > 0
+                ? item.requiredQty
+                : 0
+          if (pId && qty > 0) {
+            producedQtyByProduct.set(
+              String(pId),
+              (producedQtyByProduct.get(String(pId)) || 0) + qty,
+            )
+            rmProducedItemsCount += 1
+          }
+        }
+      }
+
+      for (const bill of (rmKitchenBillsRes.docs || []) as any[]) {
+        const items = Array.isArray(bill.items) ? bill.items : []
+        for (const item of items) {
+          if (item.status === 'cancelled') continue
+          const prepBy =
+            typeof item.preparedBy === 'string'
+              ? item.preparedBy
+              : item.preparedBy?.id || (item.preparedBy as any)?._id
+          if (String(prepBy || '') !== strUserId) continue
+          const pId =
+            typeof item.product === 'string'
+              ? item.product
+              : item.product?.id || (item.product as any)?._id
+          const qty =
+            typeof item.quantity === 'number' && item.quantity > 0 ? item.quantity : 1
+          if (pId) {
+            producedQtyByProduct.set(
+              String(pId),
+              (producedQtyByProduct.get(String(pId)) || 0) + qty,
+            )
+            rmProducedItemsCount += 1
+          }
+        }
+      }
+
+      // B. Collect actual requested/issued raw materials from ProductionRequests
+      const actualByMatId = new Map<string, number>()
+      const reqRawMatIds = new Set<string>()
+      const reqDocs = prodRequestsRes.docs || []
+      for (const pr of reqDocs as any[]) {
+        const list = Array.isArray(pr.rawMaterialsList) ? pr.rawMaterialsList : []
+        for (const row of list) {
+          if (row.status === 'cancelled') continue
+          const rmId =
+            typeof row.rawMaterial === 'string'
+              ? row.rawMaterial
+              : row.rawMaterial?.id || (row.rawMaterial as any)?._id
+          if (!rmId) continue
+          const usedQty =
+            typeof row.sendingCount === 'number' && row.sendingCount > 0
+              ? row.sendingCount
+              : typeof row.requestCount === 'number' && row.requestCount > 0
+                ? row.requestCount
+                : 0
+          if (usedQty > 0) {
+            rmHasRequests = true
+            const idStr = String(rmId)
+            reqRawMatIds.add(idStr)
+            actualByMatId.set(idStr, (actualByMatId.get(idStr) || 0) + usedQty)
+          }
+        }
+      }
+
+      // C. Fetch Recipes for produced products and scale expected ingredient quantities
+      const recipeByProduct = new Map<string, any>()
+      const producedProdIds = Array.from(producedQtyByProduct.keys())
+      if (producedProdIds.length > 0) {
+        const recipesRes = await req.payload.find({
+          collection: 'recipes',
+          where: { product: { in: producedProdIds } },
+          limit: 1000,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        })
+        for (const rec of (recipesRes.docs || []) as any[]) {
+          const pId =
+            typeof rec.product === 'string'
+              ? rec.product
+              : rec.product?.id || (rec.product as any)?._id
+          if (!pId) continue
+          const existing = recipeByProduct.get(String(pId))
+          if (!existing || (existing.status !== 'approved' && rec.status === 'approved')) {
+            recipeByProduct.set(String(pId), rec)
+          }
+        }
+      }
+
+      // Gather raw material metadata (unit, packSize, name) for unit conversion & name matching
+      const allMatIds = new Set<string>(reqRawMatIds)
+      for (const rec of recipeByProduct.values()) {
+        for (const ing of Array.isArray(rec.ingredients) ? rec.ingredients : []) {
+          const rmId =
+            typeof ing.rawMaterial === 'string'
+              ? ing.rawMaterial
+              : ing.rawMaterial?.id || (ing.rawMaterial as any)?._id
+          if (rmId) allMatIds.add(String(rmId))
+        }
+      }
+
+      const rawMatMetaById = new Map<string, { unit: string; packSize: number; name: string }>()
+      const rawMatIdByName = new Map<string, string>()
+      if (allMatIds.size > 0) {
+        const rmDocsRes = await req.payload.find({
+          collection: 'raw-materials',
+          where: { id: { in: Array.from(allMatIds) } },
+          limit: 1000,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        })
+        for (const rm of (rmDocsRes.docs || []) as any[]) {
+          const idStr = String(rm.id)
+          const nameStr = String(rm.name || '').trim().toLowerCase()
+          rawMatMetaById.set(idStr, {
+            unit: String(rm.unit || 'kg').toLowerCase(),
+            packSize: typeof rm.packSize === 'number' && rm.packSize > 0 ? rm.packSize : 1,
+            name: nameStr,
+          })
+          if (nameStr) rawMatIdByName.set(nameStr, idStr)
+        }
+      }
+
+      const convertUnitQty = (
+        qty: number,
+        fromUnitRaw: string,
+        toUnitRaw: string,
+        packSize: number,
+      ): number => {
+        const fromU = (fromUnitRaw || '').toLowerCase().trim()
+        const toU = (toUnitRaw || '').toLowerCase().trim()
+        if (!fromU || !toU || fromU === toU) return qty
+
+        const toBaseKg = (v: number, u: string) =>
+          u === 'g' ? v / 1000 : u === 'kg' ? v : null
+        const toBaseL = (v: number, u: string) =>
+          u === 'ml' ? v / 1000 : u === 'l' ? v : null
+
+        const fromKg = toBaseKg(qty, fromU)
+        if (fromKg !== null) {
+          if (toU === 'kg') return fromKg
+          if (toU === 'g') return fromKg * 1000
+          if (packSize > 0 && ['bag', 'tin', 'box', 'can', 'drum', 'bottle', 'carton', 'pack'].includes(toU)) {
+            return fromKg / packSize
+          }
+        }
+
+        const fromL = toBaseL(qty, fromU)
+        if (fromL !== null) {
+          if (toU === 'l') return fromL
+          if (toU === 'ml') return fromL * 1000
+          if (packSize > 0 && ['tin', 'can', 'drum', 'bottle', 'carton', 'pack'].includes(toU)) {
+            return fromL / packSize
+          }
+        }
+        return qty
+      }
+
+      // Compute expected scaled ingredient quantities per raw material
+      const expectedByMatKey = new Map<string, number>()
+      for (const [pId, producedQty] of producedQtyByProduct.entries()) {
+        const rec = recipeByProduct.get(pId)
+        if (!rec) continue
+        const yieldQty =
+          typeof rec.yieldQuantity === 'number' && rec.yieldQuantity > 0
+            ? rec.yieldQuantity
+            : 1
+        const scaleFactor = producedQty / yieldQty
+
+        for (const ing of Array.isArray(rec.ingredients) ? rec.ingredients : []) {
+          const baseQty = typeof ing.quantity === 'number' && ing.quantity > 0 ? ing.quantity : 0
+          if (baseQty <= 0) continue
+
+          let rmId =
+            typeof ing.rawMaterial === 'string'
+              ? ing.rawMaterial
+              : ing.rawMaterial?.id || (ing.rawMaterial as any)?._id
+          if (!rmId && ing.name) {
+            rmId = rawMatIdByName.get(String(ing.name).trim().toLowerCase())
+          }
+
+          const matKey = rmId
+            ? String(rmId)
+            : `name:${String(ing.name || 'unknown').trim().toLowerCase()}`
+          const meta = rmId ? rawMatMetaById.get(String(rmId)) : undefined
+          const targetUnit = meta?.unit || String(ing.unit || 'kg')
+          const scaledQty = convertUnitQty(
+            baseQty * scaleFactor,
+            String(ing.unit || targetUnit),
+            targetUnit,
+            meta?.packSize || 1,
+          )
+          expectedByMatKey.set(matKey, (expectedByMatKey.get(matKey) || 0) + scaledQty)
+        }
+      }
+
+      // D. Compare Actual Requested/Issued vs Expected Scaled Recipe Requirement
+      if (actualByMatId.size > 0) {
+        rmTrackedCount = actualByMatId.size
+        for (const [matId, actualQty] of actualByMatId.entries()) {
+          const expQty = expectedByMatKey.get(matId) || 0
+          rmActualTotal += actualQty
+          rmExpectedTotal += expQty
+          if (expQty > 0 && actualQty > expQty) {
+            rmOverUsedCount += 1
+            rmExcessTotal += actualQty - expQty
+          } else if (expQty > 0) {
+            rmWithinLimitCount += 1
+          } else {
+            // Requested raw material with no matching scaled recipe production
+            rmOverUsedCount += 1
+            rmExcessTotal += actualQty
+          }
+        }
+      } else if (expectedByMatKey.size > 0) {
+        rmTrackedCount = expectedByMatKey.size
+        rmWithinLimitCount = expectedByMatKey.size
+        for (const expQty of expectedByMatKey.values()) {
+          rmExpectedTotal += expQty
+        }
+      }
+    } catch (rmErr) {
+      req.payload.logger.error({ msg: 'Error calculating chef raw material usage', rmErr })
+    }
+  }
+
+  rmExpectedTotal = Number(rmExpectedTotal.toFixed(2))
+  rmActualTotal = Number(rmActualTotal.toFixed(2))
+  rmExcessTotal = Number(rmExcessTotal.toFixed(2))
+
+  let rmExcessPercent = 0
+  let rule14Score = 0
+  let ratingLabel14 = '⚪ No Raw Material Usage Data'
+
+  if (rmHasRequests) {
+    if (rmExpectedTotal > 0) {
+      rmExcessPercent = Number(((rmExcessTotal / rmExpectedTotal) * 100).toFixed(2))
+      if (rmExcessTotal <= 0) {
+        rule14Score = 100
+        ratingLabel14 = '🌟 Optimal / Zero Waste'
+      } else {
+        rule14Score = Math.max(0, Number((100 - rmExcessPercent).toFixed(2)))
+        if (rule14Score >= 90) ratingLabel14 = '🟢 Minor Variance (≤10% excess)'
+        else if (rule14Score >= 75) ratingLabel14 = '🟡 Moderate Over-Usage'
+        else if (rule14Score >= 60) ratingLabel14 = '🟠 High Wastage Alert'
+        else ratingLabel14 = '🔴 Critical Wastage'
+      }
+    } else {
+      rmExcessPercent = 100
+      rule14Score = 50
+      ratingLabel14 = '🟠 Unmatched Production Output'
+    }
+  } else if (rmExpectedTotal > 0) {
+    rule14Score = 100
+    ratingLabel14 = '🟢 Within Baseline (No Extra Request)'
+  }
+
+  const rmUsageConfigRule = getConfiguredRule('chef_raw_material_usage')
+  const rule14Result: Rule14ChefRawMaterialUsageResult = {
+    ruleTitle: rmUsageConfigRule?.title || '🥣 Raw Material Usage & Recipe Variance',
+    score: rule14Score,
+    trackedMaterialsCount: rmTrackedCount,
+    overUsedMaterialsCount: rmOverUsedCount,
+    withinLimitMaterialsCount: rmWithinLimitCount,
+    expectedTotalQty: rmExpectedTotal,
+    actualUsedTotalQty: rmActualTotal,
+    excessTotalQty: rmExcessTotal,
+    excessPercent: rmExcessPercent,
+    producedItemsCount: rmProducedItemsCount,
+    ratingLabel: ratingLabel14,
+  }
+
+  // ---------------------------------------------------------------------------
+  // RULE 15: Return Order Value Deduction SLA (return_orders)
+  // ---------------------------------------------------------------------------
+  let returnOrderCount = 0
+  let returnedItemsCount = 0
+  let returnedQty = 0
+  let returnedValue = 0
+  let returnSuppliedValue = 0
+
+  try {
+    const returnOrdersRes = await req.payload.find({
+      collection: 'return-orders',
+      where: {
+        and: [
+          { createdAt: { greater_than_equal: startDate.toISOString() } },
+          { createdAt: { less_than_equal: endDate.toISOString() } },
+          { status: { not_equals: 'cancelled' } },
+        ],
+      },
+      limit: 500,
+      depth: 0,
+      pagination: false,
+      overrideAccess: true,
+    })
+
+    const returnDocs = returnOrdersRes.docs || []
+
+    if (isChef || lowerRole === 'kitchen' || lowerRole === 'store_keeper') {
+      // Build (branchId:productId) supply maps from StockOrders & Kitchen Billings
+      const chefSupplyByBranchProd = new Map<string, number>()
+      const allSupplyByBranchProd = new Map<string, number>()
+      let chefTotalSuppliedVal = empKitchenPreparedValue
+
+      const stockForReturnsRes = await req.payload.find({
+        collection: 'stock-orders',
+        where: {
+          and: [
+            { createdAt: { greater_than_equal: startDate.toISOString() } },
+            { createdAt: { less_than_equal: endDate.toISOString() } },
+          ],
+        },
+        limit: 500,
+        depth: 0,
+        pagination: false,
+        overrideAccess: true,
+      })
+
+      for (const order of (stockForReturnsRes.docs || []) as any[]) {
+        const bId =
+          typeof order.branch === 'string'
+            ? order.branch
+            : order.branch?.id || (order.branch as any)?._id
+        const orderCreatedBy =
+          typeof order.createdBy === 'string'
+            ? order.createdBy
+            : order.createdBy?.id || (order.createdBy as any)?._id
+        if (!bId) continue
+
+        for (const item of Array.isArray(order.items) ? order.items : []) {
+          const pId =
+            typeof item.product === 'string'
+              ? item.product
+              : item.product?.id || (item.product as any)?._id
+          if (!pId) continue
+
+          const itemVal =
+            typeof item.sendingAmount === 'number' && item.sendingAmount > 0
+              ? item.sendingAmount
+              : typeof item.requiredAmount === 'number' && item.requiredAmount > 0
+                ? item.requiredAmount
+                : typeof item.sendingQty === 'number' && item.sendingQty > 0
+                  ? item.sendingQty
+                  : typeof item.requiredQty === 'number' && item.requiredQty > 0
+                    ? item.requiredQty
+                    : 0
+          if (itemVal <= 0) continue
+
+          const bpKey = `${String(bId)}:${String(pId)}`
+          allSupplyByBranchProd.set(bpKey, (allSupplyByBranchProd.get(bpKey) || 0) + itemVal)
+
+          const sentBy =
+            typeof item.sendingUpdatedBy === 'string'
+              ? item.sendingUpdatedBy
+              : item.sendingUpdatedBy?.id || (item.sendingUpdatedBy as any)?._id
+          const confBy =
+            typeof item.confirmedUpdatedBy === 'string'
+              ? item.confirmedUpdatedBy
+              : item.confirmedUpdatedBy?.id || (item.confirmedUpdatedBy as any)?._id
+
+          const isHandledByChef =
+            String(sentBy || '') === strUserId ||
+            String(confBy || '') === strUserId ||
+            (!sentBy && !confBy && String(orderCreatedBy || '') === strUserId)
+
+          if (isHandledByChef) {
+            chefSupplyByBranchProd.set(bpKey, (chefSupplyByBranchProd.get(bpKey) || 0) + itemVal)
+            chefTotalSuppliedVal += itemVal
+          }
+        }
+      }
+
+      if (resolvedUserId && isChef) {
+        const billsForReturnsRes = await req.payload.find({
+          collection: 'billings',
+          where: {
+            and: [
+              { createdAt: { greater_than_equal: startDate.toISOString() } },
+              { createdAt: { less_than_equal: endDate.toISOString() } },
+              { status: { not_equals: 'cancelled' } },
+            ],
+          },
+          limit: 500,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        })
+        for (const bill of (billsForReturnsRes.docs || []) as any[]) {
+          const bId =
+            typeof bill.branch === 'string'
+              ? bill.branch
+              : bill.branch?.id || (bill.branch as any)?._id
+          if (!bId) continue
+          for (const item of Array.isArray(bill.items) ? bill.items : []) {
+            if (item.status === 'cancelled') continue
+            const pId =
+              typeof item.product === 'string'
+                ? item.product
+                : item.product?.id || (item.product as any)?._id
+            if (!pId) continue
+            const itemVal =
+              typeof item.finalLineTotal === 'number' && item.finalLineTotal > 0
+                ? item.finalLineTotal
+                : typeof item.subtotal === 'number' && item.subtotal > 0
+                  ? item.subtotal
+                  : (item.quantity || 1) * (item.price || 0)
+            if (itemVal <= 0) continue
+
+            const bpKey = `${String(bId)}:${String(pId)}`
+            allSupplyByBranchProd.set(bpKey, (allSupplyByBranchProd.get(bpKey) || 0) + itemVal)
+
+            const prepBy =
+              typeof item.preparedBy === 'string'
+                ? item.preparedBy
+                : item.preparedBy?.id || (item.preparedBy as any)?._id
+            if (String(prepBy || '') === strUserId) {
+              chefSupplyByBranchProd.set(bpKey, (chefSupplyByBranchProd.get(bpKey) || 0) + itemVal)
+            }
+          }
+        }
+      }
+
+      returnSuppliedValue = Math.round(chefTotalSuppliedVal)
+
+      const matchedOrderIds = new Set<string>()
+      for (const ro of returnDocs as any[]) {
+        const bId =
+          typeof ro.branch === 'string'
+            ? ro.branch
+            : ro.branch?.id || (ro.branch as any)?._id
+        if (!bId) continue
+        for (const rItem of Array.isArray(ro.items) ? ro.items : []) {
+          const pId =
+            typeof rItem.product === 'string'
+              ? rItem.product
+              : rItem.product?.id || (rItem.product as any)?._id
+          if (!pId) continue
+
+          const bpKey = `${String(bId)}:${String(pId)}`
+          const chefSup = chefSupplyByBranchProd.get(bpKey) || 0
+          if (chefSup <= 0) continue
+
+          const totalSup = Math.max(chefSup, allSupplyByBranchProd.get(bpKey) || chefSup)
+          const shareRatio = chefSup / totalSup
+          const qty = typeof rItem.quantity === 'number' ? rItem.quantity : 0
+          const subtotal =
+            typeof rItem.subtotal === 'number' && rItem.subtotal > 0
+              ? rItem.subtotal
+              : qty * (typeof rItem.unitPrice === 'number' ? rItem.unitPrice : 0)
+
+          matchedOrderIds.add(String(ro.id))
+          returnedItemsCount += 1
+          returnedQty += qty * shareRatio
+          returnedValue += subtotal * shareRatio
+        }
+      }
+      returnOrderCount = matchedOrderIds.size
+    } else {
+      // Branch / Floor Staff attribution (Waiter, Cashier, Supervisor, Manager)
+      returnSuppliedValue = Math.round(
+        isSupervisor ? branchTableRevenue + branchCounterRevenue : empTableRevenue + empCounterRevenue,
+      )
+      for (const ro of returnDocs as any[]) {
+        const bId =
+          typeof ro.branch === 'string'
+            ? ro.branch
+            : ro.branch?.id || (ro.branch as any)?._id
+        const roCreatedBy =
+          typeof ro.createdBy === 'string'
+            ? ro.createdBy
+            : ro.createdBy?.id || (ro.createdBy as any)?._id
+        const isBranchMatch = resolvedBranchId && String(bId || '') === String(resolvedBranchId)
+        const isStaffMatch =
+          String(roCreatedBy || '') === strUserId ||
+          String(ro.cashierId || '') === String(employeeId) ||
+          (isSupervisor && isBranchMatch)
+
+        if (!isStaffMatch) continue
+        returnOrderCount += 1
+        for (const rItem of Array.isArray(ro.items) ? ro.items : []) {
+          const qty = typeof rItem.quantity === 'number' ? rItem.quantity : 0
+          const subtotal =
+            typeof rItem.subtotal === 'number' && rItem.subtotal > 0
+              ? rItem.subtotal
+              : qty * (typeof rItem.unitPrice === 'number' ? rItem.unitPrice : 0)
+          returnedItemsCount += 1
+          returnedQty += qty
+          returnedValue += subtotal
+        }
+      }
+    }
+  } catch (roErr) {
+    req.payload.logger.error({ msg: 'Error calculating return orders score', roErr })
+  }
+
+  returnedQty = Number(returnedQty.toFixed(1))
+  returnedValue = Math.round(returnedValue)
+
+  let returnRatePercent = 0
+  let rule15Score = 100
+  if (returnSuppliedValue > 0) {
+    returnRatePercent = Number(((returnedValue / returnSuppliedValue) * 100).toFixed(2))
+    rule15Score = Math.max(0, Number((100 - returnRatePercent).toFixed(2)))
+  } else if (returnedValue > 0) {
+    returnRatePercent = 100
+    rule15Score = Math.max(0, 100 - Math.min(100, Math.round(returnedValue / 100)))
+  }
+
+  const returnDeductedMarks = Number((100 - rule15Score).toFixed(2))
+
+  let ratingLabel15 = '🌟 Zero Returns (100% Retained)'
+  if (returnedValue > 0) {
+    if (returnRatePercent <= 2) ratingLabel15 = '🟢 Minimal Returns (≤2%)'
+    else if (returnRatePercent <= 5) ratingLabel15 = '🔵 Acceptable Returns (2–5%)'
+    else if (returnRatePercent <= 10) ratingLabel15 = '🟡 Moderate Return Loss (5–10%)'
+    else ratingLabel15 = '🔴 High Return Value Loss (>10%)'
+  }
+
+  const returnOrdersConfigRule = getConfiguredRule('return_orders')
+  const rule15Result: Rule15ReturnOrdersResult = {
+    ruleTitle: returnOrdersConfigRule?.title || '↩️ Return Order Value Deduction SLA',
+    score: rule15Score,
+    returnOrderCount,
+    returnedItemsCount,
+    returnedQty,
+    returnedValue,
+    suppliedValue: returnSuppliedValue,
+    returnRatePercent,
+    deductedMarks: returnDeductedMarks,
+    ratingLabel: ratingLabel15,
+  }
+
   // Active Rule Scores depending on role:
   // - Waiter: Rule 1 (Call Speed), Rule 2 (Attendance), Rule 3 (Tasks), Rule 4 (Billing), Rule 5 (KOT Delivery), Rule 6 (Table Sales), Rule 7 (Counter Sales)
   // - Cashier: Rule 2 (Attendance), Rule 3 (Tasks), Rule 4 (Billing), Rule 7 (Counter Sales)
@@ -2060,6 +3437,24 @@ export async function calculateReportCardData(
     }
   }
 
+  const newChefCategories = new Set([
+    'reviews',
+    'chef_new_products',
+    'chef_stock_time',
+    'chef_raw_material_usage',
+    'return_orders',
+  ])
+
+  const isRuleActive = (cat: string, defaultRoleEligible: boolean) => {
+    if (!defaultRoleEligible) return false
+    if (!hasConfiguredRules) return defaultRoleEligible
+    if (getConfiguredRule(cat)) return true
+    if (newChefCategories.has(cat) && !isRuleExplicitlyDisabled(cat)) {
+      return defaultRoleEligible
+    }
+    return false
+  }
+
   const activeRuleScores = [rule2Result.score, rule3Result.score]
   if (isWaiter) {
     activeRuleScores.push(
@@ -2077,15 +3472,28 @@ export async function calculateReportCardData(
   } else if (isChef) {
     if (isKitchenChef) {
       activeRuleScores.push(rule5Result.score, rule8Result.score)
+      if (!isRuleExplicitlyDisabled('reviews')) activeRuleScores.push(rule11Result.score)
+      if (!isRuleExplicitlyDisabled('chef_new_products')) activeRuleScores.push(rule12Result.score)
     }
     if (isStockChef) {
       activeRuleScores.push(rule9Result.score, rule10Result.score)
+      if (!isRuleExplicitlyDisabled('chef_stock_time')) activeRuleScores.push(rule13Result.score)
+    }
+    if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('chef_raw_material_usage')) {
+      activeRuleScores.push(rule14Result.score)
+    }
+    if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('return_orders')) {
+      activeRuleScores.push(rule15Result.score)
     }
     if (!isKitchenChef && !isStockChef) {
       activeRuleScores.push(rule5Result.score)
     }
   } else if (isSupervisor) {
     activeRuleScores.push(rule5Result.score)
+  }
+
+  if (!isChef && getConfiguredRule('return_orders')) {
+    activeRuleScores.push(rule15Result.score)
   }
 
   const rawOverall =
@@ -2115,12 +3523,6 @@ export async function calculateReportCardData(
 
   const rulesList: RuleSummaryItem[] = []
   const hasConfiguredRules = configuredRulesDocs.length > 0
-
-  const isRuleActive = (cat: string, defaultRoleEligible: boolean) => {
-    if (!defaultRoleEligible) return false
-    if (!hasConfiguredRules) return defaultRoleEligible
-    return Boolean(getConfiguredRule(cat))
-  }
 
   if (isRuleActive('call_speed', isWaiter)) {
     const c1 = computeRuleScoreAndMax('call_speed', rule1Result.score, rule1Result.ruleTitle)
@@ -2155,7 +3557,7 @@ export async function calculateReportCardData(
       maxMarks: c2.maxMarks,
       score: c2.score,
       ratingLabel: rule2Result.ratingLabel,
-      summary: `${rule2Result.presentDays} shifts (${rule2Result.onTimeDays} on-time, ${rule2Result.lateDays} late)`,
+      summary: `${rule2Result.presentDays} shifts (${rule2Result.onTimeDays} on-time, ${rule2Result.lateDays} late${rule2Result.missedManualPunchOutDays > 0 ? `, ${rule2Result.missedManualPunchOutDays} missed manual punch-out` : ''}${rule2Result.earlyExitDays > 0 ? `, ${rule2Result.earlyExitDays} early exit` : ''})`,
       details: rule2Result,
     })
   }
@@ -2313,6 +3715,132 @@ export async function calculateReportCardData(
     })
   }
 
+  if (isKitchenChef && isRuleActive('reviews', true)) {
+    const c11 = computeRuleScoreAndMax('reviews', rule11Result.score, rule11Result.ruleTitle)
+    rule11Result.maxMarks = c11.maxMarks
+    rule11Result.marks = c11.score
+    rule11Result.ruleTitle = c11.title
+    if (c11.id) rule11Result.ruleId = c11.id
+
+    rulesList.push({
+      id: c11.id || 'rule-reviews',
+      title: c11.title,
+      category: 'reviews',
+      maxMarks: c11.maxMarks,
+      score: c11.score,
+      ratingLabel: rule11Result.ratingLabel,
+      summary:
+        classifiedReviewsCount > 0
+          ? `${rule11Result.positiveCount} positive / ${rule11Result.negativeCount} negative (${rule11Result.positiveRatePercent}% positive)`
+          : '0 classified reviews (100% clean)',
+      details: rule11Result,
+    })
+  }
+
+  if (isKitchenChef && isRuleActive('chef_new_products', true)) {
+    const c12 = computeRuleScoreAndMax(
+      'chef_new_products',
+      rule12Result.score,
+      rule12Result.ruleTitle,
+    )
+    rule12Result.maxMarks = c12.maxMarks
+    rule12Result.marks = c12.score
+    rule12Result.ruleTitle = c12.title
+    if (c12.id) rule12Result.ruleId = c12.id
+
+    rulesList.push({
+      id: c12.id || 'rule-chef-new-products',
+      title: c12.title,
+      category: 'chef_new_products',
+      maxMarks: c12.maxMarks,
+      score: c12.score,
+      ratingLabel: rule12Result.ratingLabel,
+      summary: `${rule12Result.introducedProductsCount} products introduced • ${rule12Result.totalUnitsSold} sold (₹${rule12Result.totalReachRevenue.toLocaleString('en-IN')} reach)`,
+      details: rule12Result,
+    })
+  }
+
+  if (isStockChef && isRuleActive('chef_stock_time', true)) {
+    const c13 = computeRuleScoreAndMax(
+      'chef_stock_time',
+      rule13Result.score,
+      rule13Result.ruleTitle,
+    )
+    rule13Result.maxMarks = c13.maxMarks
+    rule13Result.marks = c13.score
+    rule13Result.ruleTitle = c13.title
+    if (c13.id) rule13Result.ruleId = c13.id
+
+    rulesList.push({
+      id: c13.id || 'rule-chef-stock-time',
+      title: c13.title,
+      category: 'chef_stock_time',
+      maxMarks: c13.maxMarks,
+      score: c13.score,
+      ratingLabel: rule13Result.ratingLabel,
+      summary: `${rule13Result.onTimeCount}/${rule13Result.totalItems} confirmed ≤ ${rule13Result.cutoffTime} IST (${rule13Result.onTimeRatePercent}%)`,
+      details: rule13Result,
+    })
+  }
+
+  if ((isKitchenChef || isStockChef) && isRuleActive('chef_raw_material_usage', true)) {
+    const c14 = computeRuleScoreAndMax(
+      'chef_raw_material_usage',
+      rule14Result.score,
+      rule14Result.ruleTitle,
+    )
+    rule14Result.maxMarks = c14.maxMarks
+    rule14Result.marks = c14.score
+    rule14Result.ruleTitle = c14.title
+    if (c14.id) rule14Result.ruleId = c14.id
+
+    rulesList.push({
+      id: c14.id || 'rule-chef-raw-material-usage',
+      title: c14.title,
+      category: 'chef_raw_material_usage',
+      maxMarks: c14.maxMarks,
+      score: c14.score,
+      ratingLabel: rule14Result.ratingLabel,
+      summary:
+        rule14Result.actualUsedTotalQty > 0
+          ? `Used ${rule14Result.actualUsedTotalQty} vs ${rule14Result.expectedTotalQty} expected (${rule14Result.excessTotalQty > 0 ? `+${rule14Result.excessTotalQty} excess / ${rule14Result.excessPercent}%` : 'Within recipe baseline'})`
+          : rule14Result.expectedTotalQty > 0
+            ? `Expected ${rule14Result.expectedTotalQty} (0 extra requests)`
+            : '0 raw material requests recorded',
+      details: rule14Result,
+    })
+  }
+
+  const returnOrdersEligible = isChef
+    ? (isKitchenChef || isStockChef) && isRuleActive('return_orders', true)
+    : Boolean(getConfiguredRule('return_orders'))
+
+  if (returnOrdersEligible) {
+    const c15 = computeRuleScoreAndMax(
+      'return_orders',
+      rule15Result.score,
+      rule15Result.ruleTitle,
+    )
+    rule15Result.maxMarks = c15.maxMarks
+    rule15Result.marks = c15.score
+    rule15Result.ruleTitle = c15.title
+    if (c15.id) rule15Result.ruleId = c15.id
+
+    rulesList.push({
+      id: c15.id || 'rule-return-orders',
+      title: c15.title,
+      category: 'return_orders',
+      maxMarks: c15.maxMarks,
+      score: c15.score,
+      ratingLabel: rule15Result.ratingLabel,
+      summary:
+        rule15Result.returnedValue > 0
+          ? `₹${rule15Result.returnedValue.toLocaleString('en-IN')} returned (${rule15Result.returnRatePercent}% of ₹${rule15Result.suppliedValue.toLocaleString('en-IN')}) • -${rule15Result.deductedMarks} pts`
+          : `₹0 returned (${rule15Result.returnOrderCount} return orders)`,
+      details: rule15Result,
+    })
+  }
+
   // Automatically append any additional or custom rules configured in dashboard
   const knownCategories = new Set([
     'call_speed',
@@ -2325,6 +3853,11 @@ export async function calculateReportCardData(
     'chef_kitchen_volume',
     'chef_stock_fulfillment',
     'chef_stock_volume',
+    'reviews',
+    'chef_new_products',
+    'chef_stock_time',
+    'chef_raw_material_usage',
+    'return_orders',
   ])
 
   for (const doc of configuredRulesDocs) {
@@ -2904,6 +4437,11 @@ export async function calculateReportCardData(
     rule8ChefKitchenVolume: rule8Result,
     rule9ChefStockFulfillment: rule9Result,
     rule10ChefStockVolume: rule10Result,
+    rule11Reviews: rule11Result,
+    rule12ChefNewProducts: rule12Result,
+    rule13ChefStockTime: rule13Result,
+    rule14ChefRawMaterialUsage: rule14Result,
+    rule15ReturnOrders: rule15Result,
     overallScore,
     totalScore,
     totalMaxMarks,

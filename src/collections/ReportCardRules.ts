@@ -120,8 +120,12 @@ export const ReportCardRules: CollectionConfig = {
             { label: '🍽️ Table Order Billing & Revenue', value: 'billing_table' },
             { label: '🛍️ Counter / Non-Table KOT Billing', value: 'billing_counter' },
             { label: '🍳 Kitchen Order Production Value & Volume', value: 'chef_kitchen_volume' },
+            { label: '🆕 New Product Introduction & Reach', value: 'chef_new_products' },
             { label: '📦 Stock Order Fulfillment & Accuracy SLA', value: 'chef_stock_fulfillment' },
             { label: '💰 Stock Order Production Value & Volume', value: 'chef_stock_volume' },
+            { label: '⏰ Stock Order Production / Confirm Time SLA', value: 'chef_stock_time' },
+            { label: '🥣 Raw Material Usage & Recipe Variance', value: 'chef_raw_material_usage' },
+            { label: '↩️ Return Order Value Deduction SLA', value: 'return_orders' },
             { label: '⭐ Grooming, Hygiene & Cleanliness', value: 'hygiene' },
             { label: '💬 Customer Feedback & Reviews', value: 'reviews' },
             { label: 'ℹ️ General Guidelines & Policy', value: 'general' },
@@ -143,7 +147,19 @@ export const ReportCardRules: CollectionConfig = {
             'billing_counter',
             'chef_kitchen_volume',
             'chef_stock_volume',
+            'chef_new_products',
           ].includes(data?.category),
+      },
+    },
+    {
+      name: 'stockCutoffTime',
+      type: 'text',
+      label: 'Stock Order Cutoff Time (HH:mm IST)',
+      defaultValue: '10:00',
+      admin: {
+        description:
+          'Daily cutoff time (24h HH:mm IST, e.g. 10:00) by which Stock Chef must prepare & confirm stock orders.',
+        condition: (data) => data?.category === 'chef_stock_time',
       },
     },
     {
