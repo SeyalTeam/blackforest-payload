@@ -2,10 +2,13 @@ import type { CollectionConfig } from 'payload'
 
 import {
   canAccessMessaging,
+  canSendDashboardMessage,
   isAdminMessagingUser,
   isCoreAdminMessagingRole,
   normalizeRelationshipID,
 } from '../utilities/messaging'
+import { resolveAssistantNameForUserRole } from '../utilities/rejectionMessaging'
+import { ensureAiAssistantAccounts } from '../utilities/aiAssistants'
 import { publishChatRealtimeEvent } from '../realtime/wsGateway'
 
 type MessageType = 'text' | 'image' | 'video' | 'report_rejection'
@@ -145,6 +148,10 @@ const prepareMessageForCreate = async ({ data, req }: any) => {
         data?.recipientAudience === 'staff')) ||
     (messageType === 'report_rejection' && data?.recipientAudience === 'staff')
 
+  if (isDashboardAdminSend && messageType !== 'report_rejection' && !canSendDashboardMessage(user)) {
+    throw new Error('Only Account, Admin, and Superadmin roles can send messages from the dashboard.')
+  }
+
   data.thread = threadID
   data.staffUser = staffUserID
   data.employee = employeeID || null
@@ -156,7 +163,52 @@ const prepareMessageForCreate = async ({ data, req }: any) => {
   data.attachment = attachmentID || null
   data.text = trimmedText
   if (messageType !== 'report_rejection') {
-    data.metadata = null
+    if (isDashboardAdminSend) {
+      const requestedAssistant =
+        typeof data?.metadata?.assistantName === 'string'
+          ? data.metadata.assistantName.trim()
+          : ''
+      const sendAsAssistant = Boolean(data?.metadata?.sendAsAssistant)
+      let resolvedAssistant: 'Maya' | 'Sarah' | null =
+        requestedAssistant === 'Maya' || requestedAssistant === 'Sarah'
+          ? requestedAssistant
+          : null
+
+      if (!resolvedAssistant) {
+        let staffRole = ''
+        try {
+          const staffDoc = await req.payload.findByID({
+            collection: 'users',
+            id: staffUserID,
+            depth: 0,
+            overrideAccess: true,
+          })
+          staffRole = typeof (staffDoc as any)?.role === 'string' ? (staffDoc as any).role : ''
+        } catch {
+          // Fallback to Sarah
+        }
+        resolvedAssistant = resolveAssistantNameForUserRole(staffRole)
+      }
+
+      if (sendAsAssistant && resolvedAssistant) {
+        const aiAccounts = await ensureAiAssistantAccounts(req.payload)
+        const aiAccount = aiAccounts[resolvedAssistant]
+        if (aiAccount?.userId) {
+          data.senderUser = aiAccount.userId
+          data.senderRole = 'ai'
+          data.metadata = {
+            assistantName: resolvedAssistant,
+            assistantEmployeeId: aiAccount.employeeIdCode,
+          }
+        } else {
+          data.metadata = { assistantName: resolvedAssistant }
+        }
+      } else {
+        data.metadata = null
+      }
+    } else {
+      data.metadata = null
+    }
   }
 
   return data

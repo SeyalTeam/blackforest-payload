@@ -1,10 +1,14 @@
 import type {
-  GlobalAfterChangeHook,
   GlobalAfterReadHook,
   GlobalBeforeValidateHook,
   GlobalConfig,
   PayloadRequest,
 } from 'payload'
+import {
+  getManagedAppName,
+  normalizeSlug,
+  resolveCanonicalAppKey,
+} from '../utilities/appRegistry'
 
 export const APP_DOWNLOAD_BASE_PATH = '/api/app-download'
 const DEFAULT_APP_DOWNLOAD_DOMAIN = 'http://localhost:3000'
@@ -19,13 +23,6 @@ const getFirstCommaSeparatedValue = (value: string | null): string =>
     .split(',')
     .map((part) => part.trim())
     .filter(Boolean)[0] || ''
-
-const normalizeAppKey = (value: unknown): string =>
-  normalizeText(value)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
 
 const toOrigin = (value: string): string => {
   const input = normalizeText(value)
@@ -42,7 +39,7 @@ const toOrigin = (value: string): string => {
   }
 }
 
-const resolveAppDownloadBaseURL = (req?: PayloadRequest): string => {
+export const resolveAppDownloadBaseURL = (req?: PayloadRequest): string => {
   if (!req) return DEFAULT_APP_DOWNLOAD_DOMAIN
 
   const serverURL = toOrigin(normalizeText(req.payload?.config?.serverURL))
@@ -66,57 +63,13 @@ const resolveAppDownloadBaseURL = (req?: PayloadRequest): string => {
   return fromRequestURL || DEFAULT_APP_DOWNLOAD_DOMAIN
 }
 
-const buildAbsoluteDownloadURL = (baseURL: string, appKey: string): string => {
+export const buildAbsoluteDownloadURL = (baseURL: string, appKey: string): string => {
   const normalizedBaseURL = toOrigin(baseURL)
   const downloadPath = `${APP_DOWNLOAD_BASE_PATH}/${appKey}.apk`
 
   if (!normalizedBaseURL) return downloadPath
 
   return new URL(downloadPath, `${normalizedBaseURL}/`).toString()
-}
-
-const buildUniqueKey = (baseSeed: string, usedKeys: Set<string>, fallbackIndex: number): string => {
-  const normalizedBase = normalizeAppKey(baseSeed) || `app-${fallbackIndex + 1}`
-
-  let candidate = normalizedBase
-  let suffix = 2
-
-  while (usedKeys.has(candidate)) {
-    candidate = `${normalizedBase}-${suffix}`
-    suffix += 1
-  }
-
-  usedKeys.add(candidate)
-  return candidate
-}
-
-const extractID = (value: unknown): string | null => {
-  if (typeof value === 'string') return value
-
-  if (
-    value &&
-    typeof value === 'object' &&
-    'id' in value &&
-    (typeof (value as { id?: unknown }).id === 'string' ||
-      typeof (value as { id?: unknown }).id === 'number')
-  ) {
-    return String((value as { id: string | number }).id)
-  }
-
-  return null
-}
-
-const extractAPKIDsFromRows = (rows: unknown): Set<string> => {
-  const ids = new Set<string>()
-
-  if (!Array.isArray(rows)) return ids
-
-  for (const row of rows) {
-    const apkID = extractID((row as { apkFile?: unknown } | null)?.apkFile)
-    if (apkID) ids.add(apkID)
-  }
-
-  return ids
 }
 
 const normalizeAppsBeforeSave: GlobalBeforeValidateHook = async ({ data, originalDoc, req }) => {
@@ -132,38 +85,44 @@ const normalizeAppsBeforeSave: GlobalBeforeValidateHook = async ({ data, origina
 
   for (const row of originalApps) {
     const rowID = normalizeText((row as { id?: unknown } | null)?.id)
-    const appKey = normalizeAppKey((row as { appKey?: unknown } | null)?.appKey)
+    const appKey = resolveCanonicalAppKey((row as { appKey?: unknown } | null)?.appKey)
     if (rowID && appKey) {
       originalKeyByRowID.set(rowID, appKey)
     }
   }
 
-  const usedKeys = new Set<string>()
-
   const baseURL = resolveAppDownloadBaseURL(req)
+  const byKey = new Map<string, Record<string, unknown>>()
 
-  const normalizedApps = rawApps.map((rawRow, index) => {
+  rawApps.forEach((rawRow, index) => {
     const row = (rawRow || {}) as Record<string, unknown>
-    const appName = normalizeText(row.appName)
+    const rawAppName = normalizeText(row.appName)
     const rowID = normalizeText(row.id)
     const preservedKey = rowID ? originalKeyByRowID.get(rowID) || '' : ''
-    const existingKey = normalizeAppKey(row.appKey) || preservedKey
+    const resolvedKey =
+      resolveCanonicalAppKey(row.appKey) ||
+      preservedKey ||
+      resolveCanonicalAppKey(rawAppName) ||
+      normalizeSlug(rawAppName) ||
+      `app-${index + 1}`
 
-    const appKey = existingKey
-      ? buildUniqueKey(existingKey, usedKeys, index)
-      : buildUniqueKey(appName, usedKeys, index)
+    const appName = rawAppName || getManagedAppName(resolvedKey)
 
-    return {
+    byKey.set(resolvedKey, {
       ...row,
       appName,
-      appKey,
-      downloadURL: buildAbsoluteDownloadURL(baseURL, appKey),
-    }
+      appKey: resolvedKey,
+      latestVersion: normalizeText(row.latestVersion),
+      minVersion: normalizeText(row.minVersion),
+      forceUpdate: Boolean(row.forceUpdate),
+      releaseNotes: normalizeText(row.releaseNotes),
+      downloadURL: buildAbsoluteDownloadURL(baseURL, resolvedKey),
+    })
   })
 
   return {
     ...(data || {}),
-    apps: normalizedApps,
+    apps: Array.from(byKey.values()),
   }
 }
 
@@ -177,10 +136,15 @@ const hydrateAbsoluteDownloadURLsAfterRead: GlobalAfterReadHook = async ({ doc, 
   const baseURL = resolveAppDownloadBaseURL(req)
   const appsWithAbsoluteURL = rawApps.map((rawRow, index) => {
     const row = (rawRow || {}) as Record<string, unknown>
-    const appKey = normalizeAppKey(row.appKey) || normalizeAppKey(row.appName) || `app-${index + 1}`
+    const appKey =
+      resolveCanonicalAppKey(row.appKey) ||
+      resolveCanonicalAppKey(row.appName) ||
+      `app-${index + 1}`
 
     return {
       ...row,
+      appKey,
+      appName: normalizeText(row.appName) || getManagedAppName(appKey),
       downloadURL: buildAbsoluteDownloadURL(baseURL, appKey),
     }
   })
@@ -189,31 +153,6 @@ const hydrateAbsoluteDownloadURLsAfterRead: GlobalAfterReadHook = async ({ doc, 
     ...(doc as Record<string, unknown>),
     apps: appsWithAbsoluteURL,
   }
-}
-
-const cleanupOldAPKFiles: GlobalAfterChangeHook = async ({ doc, previousDoc, req }) => {
-  const currentIDs = extractAPKIDsFromRows((doc as { apps?: unknown[] } | null)?.apps)
-  const previousIDs = extractAPKIDsFromRows((previousDoc as { apps?: unknown[] } | null)?.apps)
-
-  const removedIDs = [...previousIDs].filter((id) => !currentIDs.has(id))
-  if (!removedIDs.length) return doc
-
-  for (const id of removedIDs) {
-    try {
-      await req.payload.delete({
-        collection: 'apk-files',
-        id,
-        overrideAccess: true,
-      })
-    } catch (error) {
-      req.payload.logger.error({
-        err: error,
-        msg: `Failed removing old APK file with id ${id}`,
-      })
-    }
-  }
-
-  return doc
 }
 
 export const AppDownloadSettings: GlobalConfig = {
@@ -239,7 +178,6 @@ export const AppDownloadSettings: GlobalConfig = {
   hooks: {
     beforeValidate: [normalizeAppsBeforeSave],
     afterRead: [hydrateAbsoluteDownloadURLsAfterRead],
-    afterChange: [cleanupOldAPKFiles],
   },
   fields: [
     {
@@ -252,7 +190,7 @@ export const AppDownloadSettings: GlobalConfig = {
       },
       admin: {
         description:
-          'Add each app with name + APK upload. Every app gets a stable download URL you can share with teammates.',
+          'Add or update each app with name, version, and APK upload. Every app keeps a stable download URL.',
         initCollapsed: true,
       },
       fields: [
@@ -267,6 +205,36 @@ export const AppDownloadSettings: GlobalConfig = {
           label: 'Upload APK',
           type: 'upload',
           relationTo: 'apk-files',
+          required: false,
+        },
+        {
+          name: 'latestVersion',
+          label: 'Latest Version',
+          type: 'text',
+          required: false,
+          admin: {
+            description: 'e.g. v7, v8, or 2.0.1',
+          },
+        },
+        {
+          name: 'minVersion',
+          label: 'Minimum Supported Version',
+          type: 'text',
+          required: false,
+          admin: {
+            description: 'Optional minimum version below which users are forced to update.',
+          },
+        },
+        {
+          name: 'forceUpdate',
+          label: 'Force Update',
+          type: 'checkbox',
+          defaultValue: false,
+        },
+        {
+          name: 'releaseNotes',
+          label: 'Release Notes',
+          type: 'textarea',
           required: false,
         },
         {

@@ -110,10 +110,35 @@ type TableQRPreview = {
 
 type AppRow = {
   id?: string
+  appKey?: string
   appName: string
+  latestVersion?: string
+  minVersion?: string
+  forceUpdate?: boolean
+  releaseNotes?: string
   downloadURL: string
   apkFile?: string | { id: string; filename: string } | null
 }
+
+type ApkFileVersionRow = {
+  id: string
+  appKey?: string
+  version?: string
+  isActive?: boolean
+  forceUpdate?: boolean
+  releaseNotes?: string
+  filename?: string
+  downloadURL?: string
+  versionDownloadURL?: string
+  updatedAt?: string
+}
+
+const MANAGED_APK_APPS = [
+  { key: 'tracker', label: 'Tracker App' },
+  { key: 'billing', label: 'Billing App (Blackforest App)' },
+  { key: 'branch', label: 'Branch App' },
+  { key: 'admin', label: 'Admin App' },
+] as const
 
 type AppDownloadSettings = {
   apps?: AppRow[] | null
@@ -549,8 +574,13 @@ const WidgetSettings: React.FC<any> = (props) => {
   const [loading, setLoading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [uploadingApp, setUploadingApp] = useState(false)
-  const [newAppName, setNewAppName] = useState('')
+  const [selectedApkAppKey, setSelectedApkAppKey] = useState<string>('tracker')
+  const [newAppVersion, setNewAppVersion] = useState('')
+  const [newAppForceUpdate, setNewAppForceUpdate] = useState(false)
+  const [newAppReleaseNotes, setNewAppReleaseNotes] = useState('')
   const [newAppFile, setNewAppFile] = useState<File | null>(null)
+  const [apkFileHistory, setApkFileHistory] = useState<ApkFileVersionRow[]>([])
+  const [switchingApkId, setSwitchingApkId] = useState<string | null>(null)
   const [copySuccessID, setCopySuccessID] = useState<string | null>(null)
   const [savingTableCustomerSetting, setSavingTableCustomerSetting] = useState(false)
   const [savingBillingCustomerSetting, setSavingBillingCustomerSetting] = useState(false)
@@ -1225,10 +1255,11 @@ const WidgetSettings: React.FC<any> = (props) => {
       setLoading(true)
       setInitError(null)
       try {
-        const [branchesResponse, settingsResponse, appDownloadsResponse, waitersResponse] = await Promise.all([
+        const [branchesResponse, settingsResponse, appDownloadsResponse, apkFilesResponse, waitersResponse] = await Promise.all([
           fetch('/api/branches?limit=1000&depth=0&sort=name'),
           fetch('/api/globals/widget-settings?depth=0'),
           fetch('/api/globals/app-download-settings?depth=1'),
+          fetch('/api/apk-files?limit=100&sort=-updatedAt&depth=0'),
           fetch('/api/users?limit=1000&depth=0&where[role][in][0]=waiter&where[role][in][1]=supervisor&where[role][in][2]=cashier&where[role][in][3]=manager'),
         ])
 
@@ -1304,6 +1335,15 @@ const WidgetSettings: React.FC<any> = (props) => {
             setAppDownloadSettings(appsJSON)
           } catch (e: any) {
             console.error('Failed to parse app downloads response JSON', e)
+          }
+        }
+
+        if (apkFilesResponse.ok) {
+          try {
+            const apkJSON = await apkFilesResponse.json()
+            setApkFileHistory(Array.isArray(apkJSON.docs) ? apkJSON.docs : [])
+          } catch (e: any) {
+            console.error('Failed to parse apk-files response JSON', e)
           }
         }
       } catch (err: any) {
@@ -1935,9 +1975,24 @@ const WidgetSettings: React.FC<any> = (props) => {
     setTimeout(() => setCopySuccessID(null), 2000)
   }
 
+  const refreshApkAndDownloadSettings = async () => {
+    const [settingsRes, apkRes] = await Promise.all([
+      fetch('/api/globals/app-download-settings?depth=1'),
+      fetch('/api/apk-files?limit=100&sort=-updatedAt&depth=0'),
+    ])
+    if (settingsRes.ok) {
+      setAppDownloadSettings(await settingsRes.json())
+    }
+    if (apkRes.ok) {
+      const apkJSON = await apkRes.json()
+      setApkFileHistory(Array.isArray(apkJSON.docs) ? apkJSON.docs : [])
+    }
+  }
+
   const handleUploadApp = async () => {
-    if (!newAppName.trim() || !newAppFile) {
-      alert('Please provide an app name and select an APK file.')
+    const version = newAppVersion.trim()
+    if (!selectedApkAppKey || !version || !newAppFile) {
+      alert('Please select an application, enter a version (e.g. v7, v8), and choose an APK file.')
       return
     }
 
@@ -1948,11 +2003,22 @@ const WidgetSettings: React.FC<any> = (props) => {
 
     setUploadingApp(true)
     try {
-      // 1. Upload APK File
       const sanitizedAPKFile = sanitizeUploadedAPKFile(newAppFile)
+      const selectedAppMeta = MANAGED_APK_APPS.find((app) => app.key === selectedApkAppKey)
       const formData = new FormData()
       formData.append('file', sanitizedAPKFile)
-      formData.append('alt', newAppName)
+      formData.append(
+        '_payload',
+        JSON.stringify({
+          appKey: selectedApkAppKey,
+          version,
+          isActive: true,
+          forceUpdate: newAppForceUpdate,
+          minVersion: newAppForceUpdate ? version : '',
+          releaseNotes: newAppReleaseNotes.trim(),
+          alt: `${selectedAppMeta?.label || selectedApkAppKey} ${version}`,
+        }),
+      )
 
       const uploadRes = await fetch('/api/apk-files', {
         method: 'POST',
@@ -1963,46 +2029,59 @@ const WidgetSettings: React.FC<any> = (props) => {
         throw new Error(await getResponseErrorMessage(uploadRes, 'Failed to upload APK file'))
       }
 
-      const uploadedFile = await uploadRes.json()
-      const apkID = uploadedFile.doc.id
-
-      // 2. Update Global Settings
-      const currentApps = appDownloadSettings?.apps || []
-      const nextApps = [
-        ...currentApps.map((a) => ({
-          ...a,
-          apkFile: typeof a.apkFile === 'object' ? a.apkFile?.id : a.apkFile,
-        })),
-        {
-          appName: newAppName.trim(),
-          apkFile: apkID,
-          downloadURL: '', // Generated by backend hook
-          appKey: '', // Generated by backend hook
-        },
-      ]
-
-      const settingsRes = await fetch('/api/globals/app-download-settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apps: nextApps }),
-      })
-
-      if (!settingsRes.ok) {
-        throw new Error(
-          await getResponseErrorMessage(settingsRes, 'Failed to update app download settings'),
-        )
-      }
-
-      const updatedSettings = await settingsRes.json()
-      setAppDownloadSettings(updatedSettings)
-      setNewAppName('')
+      await refreshApkAndDownloadSettings()
+      setNewAppVersion('')
+      setNewAppForceUpdate(false)
+      setNewAppReleaseNotes('')
       setNewAppFile(null)
-      alert('App added successfully!')
+      alert(
+        `${selectedAppMeta?.label || selectedApkAppKey} (${version}) uploaded and linked for in-app updates!`,
+      )
     } catch (error) {
       console.error('App upload failed:', error)
-      alert(error instanceof Error ? error.message : 'Failed to add app')
+      alert(error instanceof Error ? error.message : 'Failed to upload app APK')
     } finally {
       setUploadingApp(false)
+    }
+  }
+
+  const handleSetApkActive = async (apkId: string) => {
+    setSwitchingApkId(apkId)
+    try {
+      const res = await fetch(`/api/apk-files/${apkId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isActive: true }),
+      })
+      if (!res.ok) {
+        throw new Error(await getResponseErrorMessage(res, 'Failed to activate APK build'))
+      }
+      await refreshApkAndDownloadSettings()
+    } catch (error) {
+      console.error('Failed to activate APK build:', error)
+      alert(error instanceof Error ? error.message : 'Failed to switch active APK build')
+    } finally {
+      setSwitchingApkId(null)
+    }
+  }
+
+  const handleDeleteApkBuild = async (apkId: string) => {
+    if (!confirm('Delete this APK build from storage?')) return
+
+    setSwitchingApkId(apkId)
+    try {
+      const res = await fetch(`/api/apk-files/${apkId}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) {
+        throw new Error(await getResponseErrorMessage(res, 'Failed to delete APK build'))
+      }
+      await refreshApkAndDownloadSettings()
+    } catch (error) {
+      console.error('Failed to delete APK build:', error)
+      alert(error instanceof Error ? error.message : 'Failed to delete APK build')
+    } finally {
+      setSwitchingApkId(null)
     }
   }
 
@@ -5842,7 +5921,7 @@ const WidgetSettings: React.FC<any> = (props) => {
           {activeWidget === 'app-downloads' && (
             <div className="widget-modal">
               <div className="modal-header">
-                <h2>App Downloads</h2>
+                <h2>App Downloads & APK Versions</h2>
                 <button className="close-btn" onClick={() => setActiveWidget(null)}>
                   <X size={20} />
                 </button>
@@ -5857,8 +5936,9 @@ const WidgetSettings: React.FC<any> = (props) => {
                     lineHeight: '1.5',
                   }}
                 >
-                  Download the latest compiled versions of our mobile applications. These links are
-                  always pointing to the most recent APK files.
+                  Select an application (Tracker, Billing, Branch, or Admin), enter its version
+                  (e.g. v7, v8), and upload the APK. Every app keeps one stable download &amp;
+                  in-app update link that automatically points to the active version.
                 </p>
 
                 <div className="configured-settings" style={{ borderTop: 'none', paddingTop: 0 }}>
@@ -5870,7 +5950,13 @@ const WidgetSettings: React.FC<any> = (props) => {
                       marginBottom: '1rem',
                     }}
                   >
-                    <h3 style={{ margin: 0 }}>Available Applications</h3>
+                    <h3 style={{ margin: 0 }}>Live App Update Links</h3>
+                    <a
+                      href="/admin/collections/apk-files"
+                      style={{ fontSize: '0.8rem', color: '#60a5fa', textDecoration: 'none' }}
+                    >
+                      Open APK Files Menu →
+                    </a>
                   </div>
 
                   {!appDownloadSettings?.apps || appDownloadSettings.apps.length === 0 ? (
@@ -5878,16 +5964,48 @@ const WidgetSettings: React.FC<any> = (props) => {
                   ) : (
                     <div className="configured-list">
                       {appDownloadSettings.apps.map((app, idx) => (
-                        <div className="configured-row" key={idx}>
+                        <div className="configured-row" key={app.appKey || idx}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            <span className="branch-name" style={{ fontSize: '1rem' }}>
-                              {app.appName}
-                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <span className="branch-name" style={{ fontSize: '1rem' }}>
+                                {app.appName}
+                              </span>
+                              {app.latestVersion && (
+                                <span
+                                  style={{
+                                    fontSize: '0.7rem',
+                                    fontWeight: 700,
+                                    padding: '2px 8px',
+                                    borderRadius: '999px',
+                                    background: 'rgba(34, 197, 94, 0.16)',
+                                    color: '#4ade80',
+                                    border: '1px solid rgba(34, 197, 94, 0.35)',
+                                  }}
+                                >
+                                  Live: {app.latestVersion}
+                                </span>
+                              )}
+                              {app.forceUpdate && (
+                                <span
+                                  style={{
+                                    fontSize: '0.68rem',
+                                    fontWeight: 700,
+                                    padding: '2px 6px',
+                                    borderRadius: '999px',
+                                    background: 'rgba(245, 158, 11, 0.16)',
+                                    color: '#fbbf24',
+                                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                                  }}
+                                >
+                                  Force
+                                </span>
+                              )}
+                            </div>
                             <span
                               style={{
                                 fontSize: '0.75rem',
                                 color: '#71717a',
-                                maxWidth: '200px',
+                                maxWidth: '280px',
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
@@ -5966,15 +6084,37 @@ const WidgetSettings: React.FC<any> = (props) => {
                       }}
                     >
                       <Upload size={18} />
-                      Add New App Build
+                      Upload New APK Version
                     </h4>
                     <div className="form-group">
-                      <label>App Name</label>
+                      <label>Select Application</label>
+                      <select
+                        value={selectedApkAppKey}
+                        onChange={(e) => setSelectedApkAppKey(e.target.value)}
+                        style={{
+                          width: '100%',
+                          background: '#09090b',
+                          border: '1px solid #27272a',
+                          borderRadius: '0.5rem',
+                          padding: '0.6rem 0.75rem',
+                          color: '#fff',
+                          marginBottom: '1rem',
+                        }}
+                      >
+                        {MANAGED_APK_APPS.map((app) => (
+                          <option key={app.key} value={app.key}>
+                            {app.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label>Version (e.g. v7, v8, 2.0.1)</label>
                       <input
                         type="text"
-                        value={newAppName}
-                        onChange={(e) => setNewAppName(e.target.value)}
-                        placeholder="e.g. Blackforest Branch App"
+                        value={newAppVersion}
+                        onChange={(e) => setNewAppVersion(e.target.value)}
+                        placeholder="e.g. v7 or v8"
                         style={{
                           width: '100%',
                           background: '#09090b',
@@ -5985,6 +6125,43 @@ const WidgetSettings: React.FC<any> = (props) => {
                           marginBottom: '1rem',
                         }}
                       />
+                    </div>
+                    <div className="form-group">
+                      <label>Release Notes (Optional)</label>
+                      <input
+                        type="text"
+                        value={newAppReleaseNotes}
+                        onChange={(e) => setNewAppReleaseNotes(e.target.value)}
+                        placeholder="e.g. Bug fixes and performance improvements"
+                        style={{
+                          width: '100%',
+                          background: '#09090b',
+                          border: '1px solid #27272a',
+                          borderRadius: '0.5rem',
+                          padding: '0.6rem 0.75rem',
+                          color: '#fff',
+                          marginBottom: '1rem',
+                        }}
+                      />
+                    </div>
+                    <div
+                      className="form-group"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        marginBottom: '1rem',
+                      }}
+                    >
+                      <input
+                        id="force-update-checkbox"
+                        type="checkbox"
+                        checked={newAppForceUpdate}
+                        onChange={(e) => setNewAppForceUpdate(e.target.checked)}
+                      />
+                      <label htmlFor="force-update-checkbox" style={{ margin: 0, cursor: 'pointer' }}>
+                        Force users on older versions to update
+                      </label>
                     </div>
                     <div className="form-group">
                       <label>APK File</label>
@@ -6003,19 +6180,102 @@ const WidgetSettings: React.FC<any> = (props) => {
                       className="btn btn-primary"
                       style={{ marginTop: '1rem', width: '100%' }}
                       onClick={handleUploadApp}
-                      disabled={uploadingApp || !newAppFile || !newAppName}
+                      disabled={uploadingApp || !newAppFile || !newAppVersion.trim()}
                     >
                       {uploadingApp ? (
                         <>
-                          <Loader2 className="animate-spin" size={16} /> Uploading & Saving...
+                          <Loader2 className="animate-spin" size={16} /> Uploading &amp; Linking...
                         </>
                       ) : (
                         <>
-                          <Plus size={16} /> Add App to Downloads
+                          <Plus size={16} /> Upload &amp; Set Live for{' '}
+                          {MANAGED_APK_APPS.find((a) => a.key === selectedApkAppKey)?.label ||
+                            selectedApkAppKey}
                         </>
                       )}
                     </button>
                   </div>
+
+                  {apkFileHistory.length > 0 && (
+                    <div style={{ marginTop: '2rem' }}>
+                      <h4 style={{ margin: '0 0 0.75rem 0', fontSize: '0.95rem', color: '#fff' }}>
+                        Uploaded APK Builds ({apkFileHistory.length})
+                      </h4>
+                      <div className="configured-list">
+                        {apkFileHistory.map((apk) => {
+                          const appLabel =
+                            MANAGED_APK_APPS.find((a) => a.key === apk.appKey)?.label ||
+                            apk.appKey ||
+                            'Unassigned'
+                          return (
+                            <div className="configured-row" key={apk.id}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  <span className="branch-name" style={{ fontSize: '0.9rem' }}>
+                                    {appLabel} — {apk.version || 'No version'}
+                                  </span>
+                                  {apk.isActive && (
+                                    <span
+                                      style={{
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        padding: '2px 7px',
+                                        borderRadius: '999px',
+                                        background: 'rgba(34, 197, 94, 0.16)',
+                                        color: '#4ade80',
+                                      }}
+                                    >
+                                      LIVE
+                                    </span>
+                                  )}
+                                </div>
+                                <span style={{ fontSize: '0.72rem', color: '#71717a' }}>
+                                  {apk.filename || 'APK file'}
+                                </span>
+                              </div>
+                              <div className="row-controls">
+                                {!apk.isActive && apk.appKey && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.72rem' }}
+                                    onClick={() => handleSetApkActive(apk.id)}
+                                    disabled={switchingApkId === apk.id}
+                                  >
+                                    {switchingApkId === apk.id ? 'Activating...' : 'Set Live'}
+                                  </button>
+                                )}
+                                {apk.versionDownloadURL && (
+                                  <a
+                                    href={apk.versionDownloadURL}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn btn-secondary"
+                                    style={{
+                                      padding: '0.35rem 0.65rem',
+                                      fontSize: '0.72rem',
+                                      textDecoration: 'none',
+                                    }}
+                                  >
+                                    <Download size={12} />
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  className="remove-row-btn"
+                                  style={{ padding: '0.35rem 0.6rem' }}
+                                  onClick={() => handleDeleteApkBuild(apk.id)}
+                                  disabled={switchingApkId === apk.id}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

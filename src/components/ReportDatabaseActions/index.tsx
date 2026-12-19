@@ -8,13 +8,27 @@ interface CollectionCount {
   count: number
 }
 
+interface DbSectionFieldsConfig {
+  title: string
+  badgeColor: string
+  enabledPath: string
+  allowEditPath: string
+  uriPath: string
+  selectAllReportsPath: string
+  selectedReportsPath: string
+  selectAllCollectionsPath: string
+  selectedCollectionsPath: string
+  fallbackUriPath?: string
+  showOpenDb2Button?: boolean
+}
+
 function maskMongoUriForDisplay(uri: string): string {
   const trimmed = uri.trim()
   if (!trimmed) return ''
   return trimmed.replace(/^(mongodb(?:\+srv)?:\/\/[^:/?#]+:)([^@]+)(@)/i, '$1****$3')
 }
 
-export const ReportDatabaseActions: React.FC = () => {
+const DbRoutingPanel: React.FC<{ config: DbSectionFieldsConfig }> = ({ config }) => {
   const [testing, setTesting] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -24,7 +38,8 @@ export const ReportDatabaseActions: React.FC = () => {
 
   let formEnabled = false
   let formAllowEdit = false
-  let formSecondDbUri = ''
+  let formUri = ''
+  let formFallbackUri = ''
   let formSelectAllReports = false
   let formSelectedReports: string[] = []
   let formSelectAllCollections = false
@@ -34,21 +49,25 @@ export const ReportDatabaseActions: React.FC = () => {
   try {
     const formValues = useFormFields(([fields, dispatch]) => ({
       dispatch,
-      enabled: Boolean(fields['enabled']?.value),
-      allowEdit: Boolean(fields['allowEdit']?.value),
-      secondDbUri: (fields['secondDbUri']?.value as string) || '',
-      selectAllReports: Boolean(fields['selectAllReports']?.value),
-      selectedReports: Array.isArray(fields['selectedReports']?.value)
-        ? (fields['selectedReports']?.value as string[])
+      enabled: Boolean(fields[config.enabledPath]?.value),
+      allowEdit: Boolean(fields[config.allowEditPath]?.value),
+      uri: (fields[config.uriPath]?.value as string) || '',
+      fallbackUri: config.fallbackUriPath
+        ? (fields[config.fallbackUriPath]?.value as string) || ''
+        : '',
+      selectAllReports: Boolean(fields[config.selectAllReportsPath]?.value),
+      selectedReports: Array.isArray(fields[config.selectedReportsPath]?.value)
+        ? (fields[config.selectedReportsPath]?.value as string[])
         : [],
-      selectAllCollections: Boolean(fields['selectAllCollections']?.value),
-      selectedCollections: Array.isArray(fields['selectedCollections']?.value)
-        ? (fields['selectedCollections']?.value as string[])
+      selectAllCollections: Boolean(fields[config.selectAllCollectionsPath]?.value),
+      selectedCollections: Array.isArray(fields[config.selectedCollectionsPath]?.value)
+        ? (fields[config.selectedCollectionsPath]?.value as string[])
         : [],
     }))
     formEnabled = formValues.enabled
     formAllowEdit = formValues.allowEdit
-    formSecondDbUri = formValues.secondDbUri
+    formUri = formValues.uri
+    formFallbackUri = formValues.fallbackUri
     formSelectAllReports = formValues.selectAllReports
     formSelectedReports = formValues.selectedReports
     formSelectAllCollections = formValues.selectAllCollections
@@ -58,6 +77,8 @@ export const ReportDatabaseActions: React.FC = () => {
     // Graceful fallback if rendered outside FormContext
   }
 
+  const effectiveUri = formUri.trim() || formFallbackUri.trim()
+
   const updateField = (path: string, value: unknown) => {
     if (dispatchFn) {
       dispatchFn({ type: 'UPDATE', path, value })
@@ -65,15 +86,15 @@ export const ReportDatabaseActions: React.FC = () => {
   }
 
   const handleToggleEditMode = () => {
-    updateField('allowEdit', !formAllowEdit)
+    updateField(config.allowEditPath, !formAllowEdit)
   }
 
   const handleToggleAllReports = () => {
     const nextVal = !formSelectAllReports
-    updateField('selectAllReports', nextVal)
+    updateField(config.selectAllReportsPath, nextVal)
     if (!nextVal && formSelectedReports.includes('all')) {
       updateField(
-        'selectedReports',
+        config.selectedReportsPath,
         formSelectedReports.filter((item) => item !== 'all'),
       )
     }
@@ -81,10 +102,10 @@ export const ReportDatabaseActions: React.FC = () => {
 
   const handleToggleAllCollections = () => {
     const nextVal = !formSelectAllCollections
-    updateField('selectAllCollections', nextVal)
+    updateField(config.selectAllCollectionsPath, nextVal)
     if (!nextVal && formSelectedCollections.includes('all')) {
       updateField(
-        'selectedCollections',
+        config.selectedCollectionsPath,
         formSelectedCollections.filter((item) => item !== 'all'),
       )
     }
@@ -101,7 +122,7 @@ export const ReportDatabaseActions: React.FC = () => {
       const res = await fetch('/api/test-report-second-db', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secondDbUri: formSecondDbUri }),
+        body: JSON.stringify({ secondDbUri: effectiveUri }),
       })
 
       const data = await res.json()
@@ -112,7 +133,7 @@ export const ReportDatabaseActions: React.FC = () => {
           `Connected successfully to "${data.dbName || 'unknown'}" (${formAllowEdit ? 'Read & Edit mode' : 'Read-Only mode'}).`,
         )
       } else {
-        setErrorMessage(data.error || 'Failed to connect to Second DB.')
+        setErrorMessage(data.error || 'Failed to connect to MongoDB.')
       }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Network/server error while testing connection.')
@@ -125,20 +146,20 @@ export const ReportDatabaseActions: React.FC = () => {
   const isAllCollectionsActive =
     formSelectAllCollections || formSelectedCollections.includes('all')
   const individualSelectedCollections = formSelectedCollections.filter((c) => c !== 'all')
-  const displayedUri = formSecondDbUri.trim()
+  const displayedUri = effectiveUri
     ? showFullUri
-      ? formSecondDbUri.trim()
-      : maskMongoUriForDisplay(formSecondDbUri)
-    : 'Not configured (enter Second DB MongoDB Connection String below)'
+      ? effectiveUri
+      : maskMongoUriForDisplay(effectiveUri)
+    : 'Not configured (enter MongoDB Connection String below)'
 
   return (
     <div
       style={{
-        marginBottom: '20px',
-        padding: '16px',
+        marginBottom: '16px',
+        padding: '14px 16px',
         borderRadius: '8px',
         border: '1px solid var(--theme-elevation-200)',
-        backgroundColor: 'var(--theme-elevation-50)',
+        backgroundColor: 'var(--theme-elevation-0)',
       }}
     >
       <div
@@ -152,7 +173,7 @@ export const ReportDatabaseActions: React.FC = () => {
       >
         <div>
           <div style={{ fontWeight: 600, fontSize: '14px', marginBottom: '4px' }}>
-            Second DB Routing Controls ({formAllowEdit ? 'Read & Edit' : 'Read-Only'})
+            {config.title} ({formAllowEdit ? 'Read & Edit' : 'Read-Only'})
           </div>
           <div style={{ fontSize: '12px', color: 'var(--theme-elevation-650)' }}>
             Status: <strong>{formEnabled ? 'Active' : 'Disabled'}</strong> | Mode:{' '}
@@ -228,15 +249,38 @@ export const ReportDatabaseActions: React.FC = () => {
               padding: '8px 14px',
               borderRadius: '6px',
               border: 'none',
-              backgroundColor: testing ? '#6b7280' : '#2563eb',
+              backgroundColor: testing ? '#6b7280' : config.badgeColor,
               color: '#ffffff',
               fontWeight: 500,
               fontSize: '13px',
               cursor: testing ? 'not-allowed' : 'pointer',
             }}
           >
-            {testing ? 'Testing Connection...' : 'Test Second DB Connection'}
+            {testing ? 'Testing Connection...' : 'Test Connection'}
           </button>
+
+          {config.showOpenDb2Button && (
+            <a
+              href="/db2/admin"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                padding: '8px 14px',
+                borderRadius: '6px',
+                border: '1px solid #0f766e',
+                backgroundColor: '#0f766e',
+                color: '#ffffff',
+                fontWeight: 600,
+                fontSize: '13px',
+                textDecoration: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+              }}
+            >
+              Open DB 2 Dashboard ↗
+            </a>
+          )}
         </div>
       </div>
 
@@ -247,7 +291,7 @@ export const ReportDatabaseActions: React.FC = () => {
             padding: '12px',
             borderRadius: '6px',
             border: '1px solid var(--theme-elevation-200)',
-            backgroundColor: 'var(--theme-elevation-0)',
+            backgroundColor: 'var(--theme-elevation-50)',
           }}
         >
           <div
@@ -261,9 +305,9 @@ export const ReportDatabaseActions: React.FC = () => {
             }}
           >
             <div style={{ fontSize: '12px', fontWeight: 600 }}>
-              Selected Collection Second DB URL Mapping
+              Selected Collection URL Mapping
             </div>
-            {formSecondDbUri.trim() && (
+            {effectiveUri && (
               <button
                 type="button"
                 onClick={() => setShowFullUri((prev) => !prev)}
@@ -272,7 +316,7 @@ export const ReportDatabaseActions: React.FC = () => {
                   fontSize: '11px',
                   borderRadius: '4px',
                   border: '1px solid var(--theme-elevation-300)',
-                  backgroundColor: 'var(--theme-elevation-50)',
+                  backgroundColor: 'var(--theme-elevation-0)',
                   cursor: 'pointer',
                 }}
               >
@@ -292,7 +336,7 @@ export const ReportDatabaseActions: React.FC = () => {
                   gap: '8px',
                   padding: '8px 10px',
                   borderRadius: '6px',
-                  backgroundColor: 'var(--theme-elevation-50)',
+                  backgroundColor: 'var(--theme-elevation-0)',
                   border: '1px solid var(--theme-elevation-200)',
                   fontSize: '12px',
                 }}
@@ -307,7 +351,7 @@ export const ReportDatabaseActions: React.FC = () => {
                   style={{
                     fontSize: '11px',
                     wordBreak: 'break-all',
-                    color: formSecondDbUri.trim() ? '#1d4ed8' : '#b45309',
+                    color: effectiveUri ? '#1d4ed8' : '#b45309',
                   }}
                 >
                   {displayedUri}
@@ -326,14 +370,20 @@ export const ReportDatabaseActions: React.FC = () => {
                   gap: '8px',
                   padding: '8px 10px',
                   borderRadius: '6px',
-                  backgroundColor: 'var(--theme-elevation-50)',
+                  backgroundColor: 'var(--theme-elevation-0)',
                   border: '1px solid var(--theme-elevation-200)',
                   fontSize: '12px',
                 }}
               >
                 <div>
                   <a
-                    href={`/admin/collections/${slug}`}
+                    href={
+                      config.showOpenDb2Button
+                        ? `/db2/admin/collections/${slug}`
+                        : `/admin/collections/${slug}`
+                    }
+                    target={config.showOpenDb2Button ? '_blank' : undefined}
+                    rel={config.showOpenDb2Button ? 'noopener noreferrer' : undefined}
                     style={{ fontWeight: 600, textDecoration: 'underline' }}
                   >
                     {slug}
@@ -346,7 +396,7 @@ export const ReportDatabaseActions: React.FC = () => {
                   style={{
                     fontSize: '11px',
                     wordBreak: 'break-all',
-                    color: formSecondDbUri.trim() ? '#1d4ed8' : '#b45309',
+                    color: effectiveUri ? '#1d4ed8' : '#b45309',
                   }}
                 >
                   {displayedUri}
@@ -415,7 +465,7 @@ export const ReportDatabaseActions: React.FC = () => {
                   padding: '6px 10px',
                   borderRadius: '6px',
                   border: '1px solid var(--theme-elevation-200)',
-                  backgroundColor: 'var(--theme-elevation-0)',
+                  backgroundColor: 'var(--theme-elevation-50)',
                   fontSize: '12px',
                   display: 'flex',
                   justifyContent: 'space-between',
@@ -431,3 +481,37 @@ export const ReportDatabaseActions: React.FC = () => {
     </div>
   )
 }
+
+export const ReportDatabaseActions: React.FC = () => (
+  <DbRoutingPanel
+    config={{
+      title: 'Second DB Routing Controls',
+      badgeColor: '#2563eb',
+      enabledPath: 'enabled',
+      allowEditPath: 'allowEdit',
+      uriPath: 'secondDbUri',
+      selectAllReportsPath: 'selectAllReports',
+      selectedReportsPath: 'selectedReports',
+      selectAllCollectionsPath: 'selectAllCollections',
+      selectedCollectionsPath: 'selectedCollections',
+    }}
+  />
+)
+
+export const CurrentDbActions: React.FC = () => (
+  <DbRoutingPanel
+    config={{
+      title: 'Current DB — MongoDB Read Mode (DB 2 Tab)',
+      badgeColor: '#0f766e',
+      enabledPath: 'currentDbEnabled',
+      allowEditPath: 'currentDbAllowEdit',
+      uriPath: 'currentDbUri',
+      fallbackUriPath: 'secondDbUri',
+      selectAllReportsPath: 'currentDbSelectAllReports',
+      selectedReportsPath: 'currentDbSelectedReports',
+      selectAllCollectionsPath: 'currentDbSelectAllCollections',
+      selectedCollectionsPath: 'currentDbSelectedCollections',
+      showOpenDb2Button: true,
+    }}
+  />
+)

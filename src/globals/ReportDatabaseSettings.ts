@@ -10,7 +10,7 @@ export const ReportDatabaseSettings: GlobalConfig = {
   admin: {
     group: 'Settings',
     description:
-      'Second DB routing for reports, Message Chat, and collections: enter a Second DB MongoDB connection string, choose individual or all reports/collections, and toggle Read-Only vs Read & Edit mode.',
+      'Configure Second DB routing for reports/collections and Current DB (MongoDB Read/Edit Mode) for the separate DB 2 dashboard tab.',
   },
   access: {
     read: () => true,
@@ -26,124 +26,245 @@ export const ReportDatabaseSettings: GlobalConfig = {
   },
   fields: [
     {
-      type: 'ui',
-      name: 'reportDbActions',
+      type: 'collapsible',
+      label: 'Second DB Routing Controls',
       admin: {
-        components: {
-          Field: '/components/ReportDatabaseActions/index.tsx#ReportDatabaseActions',
-        },
+        initCollapsed: false,
+        className: 'bf-db-box bf-db-box--second',
+        description:
+          'Routes selected reports and collections in the main dashboard to the Second DB.',
       },
-    },
-    {
-      type: 'row',
       fields: [
         {
-          name: 'enabled',
-          type: 'checkbox',
-          label: 'Enable Second DB Routing',
-          defaultValue: false,
+          type: 'ui',
+          name: 'reportDbActions',
           admin: {
-            width: '50%',
-            description:
-              'When enabled, selected reports and collections load data from the Second DB. Unselected items continue using the primary DB.',
+            components: {
+              Field: '/components/ReportDatabaseActions/index.tsx#ReportDatabaseActions',
+            },
           },
         },
         {
-          name: 'allowEdit',
-          type: 'checkbox',
-          label: 'Allow Read & Edit (Edit Mode)',
-          defaultValue: false,
+          type: 'row',
+          fields: [
+            {
+              name: 'enabled',
+              type: 'checkbox',
+              label: 'Enable Second DB Routing',
+              defaultValue: false,
+              admin: {
+                width: '50%',
+                description:
+                  'When enabled, selected reports and collections load data from the Second DB. Unselected items continue using the primary DB.',
+              },
+            },
+            {
+              name: 'allowEdit',
+              type: 'checkbox',
+              label: 'Allow Read & Edit (Edit Mode)',
+              defaultValue: false,
+              admin: {
+                width: '50%',
+                description:
+                  'Unchecked = Read-Only (edits blocked). Checked = Allows Read & Edit (create, update, delete) on the Second DB for selected reports and collections.',
+              },
+            },
+          ],
+        },
+        {
+          name: 'secondDbUri',
+          type: 'text',
+          label: 'Second DB MongoDB Connection String',
+          required: false,
           admin: {
-            width: '50%',
+            placeholder: 'mongodb+srv://user:pass@cluster.mongodb.net/second_db',
             description:
-              'Unchecked = Read-Only (edits blocked). Checked = Allows Read & Edit (create, update, delete) on the Second DB for selected reports and collections.',
+              'MongoDB URI of the second database used for selected reports and collections.',
+          },
+        },
+        {
+          type: 'row',
+          fields: [
+            {
+              name: 'selectAllReports',
+              type: 'checkbox',
+              label: 'Select All Reports (Includes Message Chat & All Reports)',
+              defaultValue: false,
+              admin: {
+                width: '100%',
+                description:
+                  'When checked, every report (including All Report, GST, Chef, Message Chat, Bill Summary, etc.) routes to the Second DB.',
+              },
+            },
+          ],
+        },
+        {
+          name: 'selectedReports',
+          type: 'select',
+          hasMany: true,
+          label: 'Select Reports to Show Data From Second DB',
+          required: false,
+          options: REPORT_SELECT_OPTIONS,
+          admin: {
+            description:
+              'Choose "All Reports (Select All)" or specific reports (including Message Chat, GST Report, Chef Report, All Report, etc.).',
+          },
+        },
+        {
+          type: 'row',
+          fields: [
+            {
+              name: 'selectAllCollections',
+              type: 'checkbox',
+              label: 'Select All Collections',
+              defaultValue: false,
+              admin: {
+                width: '100%',
+                description:
+                  'When checked, all collections route to the Second DB (read-only unless Allow Read & Edit is enabled).',
+              },
+            },
+          ],
+        },
+        {
+          name: 'selectedCollections',
+          type: 'select',
+          hasMany: true,
+          label: 'Select Collections (Individual or All)',
+          required: false,
+          options: [{ label: 'All Collections (Select All)', value: 'all' }],
+          admin: {
+            description:
+              'Choose "All Collections (Select All)" or individual collections. Selected collections route to and display the Second DB URL.',
           },
         },
       ],
     },
     {
-      name: 'secondDbUri',
-      type: 'text',
-      label: 'Second DB MongoDB Connection String',
-      required: false,
+      type: 'collapsible',
+      label: 'Current DB (MongoDB Read Mode — DB 2 Tab)',
       admin: {
-        placeholder: 'mongodb+srv://user:pass@cluster.mongodb.net/second_db',
+        initCollapsed: false,
+        className: 'bf-db-box bf-db-box--current',
         description:
-          'MongoDB URI of the second database used for selected reports and collections.',
+          'Configure another MongoDB connection string for the DB 2 menu item (opens in a new tab at /db2/admin so you can view & edit both DB 1 and DB 2 simultaneously).',
       },
-    },
-    {
-      type: 'row',
       fields: [
         {
-          name: 'selectAllReports',
-          type: 'checkbox',
-          label: 'Select All Reports (Includes Message Chat & All Reports)',
-          defaultValue: false,
+          type: 'ui',
+          name: 'currentDbActions',
           admin: {
-            width: '100%',
+            components: {
+              Field: '/components/ReportDatabaseActions/index.tsx#CurrentDbActions',
+            },
+          },
+        },
+        {
+          type: 'row',
+          fields: [
+            {
+              name: 'currentDbEnabled',
+              type: 'checkbox',
+              label: 'Enable DB 2 Dashboard (MongoDB Read Mode)',
+              defaultValue: true,
+              admin: {
+                width: '50%',
+                description:
+                  'When enabled, opening the DB 2 menu item shows the Payload dashboard connected to the MongoDB URL below in a new tab.',
+              },
+            },
+            {
+              name: 'currentDbAllowEdit',
+              type: 'checkbox',
+              label: 'Allow Read & Edit in DB 2 Tab (Edit Mode)',
+              defaultValue: false,
+              admin: {
+                width: '50%',
+                description:
+                  'Unchecked = Read-Only in DB 2 tab. Checked = Allows Read & Edit (create, update, delete) inside the DB 2 tab.',
+              },
+            },
+          ],
+        },
+        {
+          name: 'currentDbUri',
+          type: 'text',
+          label: 'DB 2 MongoDB Connection String (MongoDB Read/Edit Mode)',
+          required: false,
+          admin: {
+            placeholder: 'mongodb+srv://user:pass@cluster.mongodb.net/another_db',
             description:
-              'When checked, every report (including All Report, GST, Chef, Message Chat, Bill Summary, etc.) routes to the Second DB.',
+              'MongoDB connection string opened when you click DB 2 in Settings (falls back to Second DB URI above if left blank).',
+          },
+        },
+        {
+          type: 'row',
+          fields: [
+            {
+              name: 'currentDbSelectAllReports',
+              type: 'checkbox',
+              label: 'Select All Reports (DB 2 Tab)',
+              defaultValue: true,
+              admin: {
+                width: '100%',
+                description:
+                  'When checked, every report inside the DB 2 tab reads from the DB 2 MongoDB connection string.',
+              },
+            },
+          ],
+        },
+        {
+          name: 'currentDbSelectedReports',
+          type: 'select',
+          hasMany: true,
+          label: 'Select Reports to Show Data in DB 2 Tab',
+          required: false,
+          options: REPORT_SELECT_OPTIONS,
+          admin: {
+            description:
+              'Choose "All Reports (Select All)" or specific reports for the DB 2 tab.',
+          },
+        },
+        {
+          type: 'row',
+          fields: [
+            {
+              name: 'currentDbSelectAllCollections',
+              type: 'checkbox',
+              label: 'Select All Collections (DB 2 Tab)',
+              defaultValue: true,
+              admin: {
+                width: '100%',
+                description:
+                  'When checked, all collections inside the DB 2 tab load from the DB 2 MongoDB connection string.',
+              },
+            },
+          ],
+        },
+        {
+          name: 'currentDbSelectedCollections',
+          type: 'select',
+          hasMany: true,
+          label: 'Select Collections (Individual or All) in DB 2 Tab',
+          required: false,
+          options: [{ label: 'All Collections (Select All)', value: 'all' }],
+          admin: {
+            description:
+              'Choose "All Collections (Select All)" or individual collections to show in the DB 2 tab.',
           },
         },
       ],
-    },
-    {
-      name: 'selectedReports',
-      type: 'select',
-      hasMany: true,
-      label: 'Select Reports to Show Data From Second DB',
-      required: false,
-      options: REPORT_SELECT_OPTIONS,
-      admin: {
-        description:
-          'Choose "All Reports (Select All)" or specific reports (including Message Chat, GST Report, Chef Report, All Report, etc.).',
-      },
-    },
-    {
-      type: 'row',
-      fields: [
-        {
-          name: 'selectAllCollections',
-          type: 'checkbox',
-          label: 'Select All Collections',
-          defaultValue: false,
-          admin: {
-            width: '100%',
-            description:
-              'When checked, all collections route to the Second DB (read-only unless Allow Read & Edit is enabled).',
-          },
-        },
-      ],
-    },
-    {
-      name: 'selectedCollections',
-      type: 'select',
-      hasMany: true,
-      label: 'Select Collections (Individual or All)',
-      required: false,
-      options: [{ label: 'All Collections (Select All)', value: 'all' }],
-      admin: {
-        description:
-          'Choose "All Collections (Select All)" or individual collections. Selected collections route to and display the Second DB URL.',
-      },
     },
   ],
 }
 
 /**
  * Dynamically populates all registered Payload collections into ReportDatabaseSettings
- * so individual or all collections can be selected without manual option sync.
+ * so individual or all collections can be selected in both Second DB and Current DB boxes.
  */
 export function syncReportDatabaseCollectionOptions(
   collections: { slug: string; labels?: { singular?: string; plural?: string } }[],
 ): void {
-  const collectionsField = ReportDatabaseSettings.fields?.find(
-    (f) => 'name' in f && f.name === 'selectedCollections',
-  ) as { options?: Array<{ label: string; value: string }> } | undefined
-
-  if (!collectionsField) return
-
   const toLabel = (slug: string) =>
     slug
       .split('-')
@@ -164,8 +285,23 @@ export function syncReportDatabaseCollectionOptions(
     .map(([value, label]) => ({ label, value }))
     .sort((a, b) => a.label.localeCompare(b.label))
 
-  collectionsField.options = [
-    { label: 'All Collections (Select All)', value: 'all' },
-    ...sortedOptions,
-  ]
+  const nextOptions = [{ label: 'All Collections (Select All)', value: 'all' }, ...sortedOptions]
+
+  const findSelectField = (fields: any[], targetName: string): any => {
+    for (const f of fields || []) {
+      if (f && 'name' in f && f.name === targetName) return f
+      if (f && Array.isArray(f.fields)) {
+        const nested = findSelectField(f.fields, targetName)
+        if (nested) return nested
+      }
+    }
+    return undefined
+  }
+
+  for (const fieldName of ['selectedCollections', 'currentDbSelectedCollections']) {
+    const field = findSelectField(ReportDatabaseSettings.fields as any[], fieldName)
+    if (field) {
+      field.options = nextOptions
+    }
+  }
 }

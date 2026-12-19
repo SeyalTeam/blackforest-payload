@@ -13,11 +13,14 @@ type CategoryKey =
   | 'billing_table'
   | 'billing_counter'
   | 'chef_kitchen_volume'
+  | 'chef_kitchen_qty'
   | 'chef_new_products'
   | 'chef_stock_fulfillment'
   | 'chef_stock_volume'
+  | 'chef_stock_qty'
   | 'chef_stock_time'
   | 'chef_raw_material_usage'
+  | 'chef_recipe_variance'
   | 'return_orders'
   | 'hygiene'
   | 'reviews'
@@ -549,11 +552,11 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   chef_kitchen_volume: {
     key: 'chef_kitchen_volume',
     icon: '🍳',
-    title: 'Kitchen Order Production Value & Volume',
+    title: 'Kitchen Order Production Value (₹)',
     description:
-      'Evaluates the total sales value (₹) and dish volume of customer food items prepared by the chef against branch kitchen benchmarks and targets.',
+      'Evaluates the total sales value (₹) of customer food items prepared by the chef against branch kitchen value benchmarks.',
     formulaDisplay:
-      'Kitchen Benchmark = Total Branch Kitchen Output / Active Kitchen Chefs\nAchievement % = (Chef Prepared Value / Kitchen Benchmark) × 100\nMarks = min(Max Marks, (Achievement % / 100) × Max Marks)',
+      'Kitchen Value Benchmark = Total Branch Kitchen Output (₹) / Active Kitchen Chefs\nAchievement % = (Chef Prepared Value ₹ / Benchmark ₹) × 100\nMarks = min(Max Marks, (Achievement % / 100) × Max Marks)',
     formulaExplanation:
       'Aggregates all bill items marked prepared by the chef (excluding cancelled items). Performance is evaluated against the branch average kitchen output per chef (or admin monthly target). Exact unrounded score is awarded.',
     metricLabel: 'Kitchen Production Rate vs Benchmark (%)',
@@ -613,6 +616,43 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
       return {
         scenario: `Branch Kitchen produced ₹4,00,000 in food across 4 active chefs (Benchmark = ₹1,00,000). Chef prepared ₹96,500 across 185 dishes.`,
         calculation: `Benchmark = ₹4,00,000 / 4 = ₹1,00,000\nAchievement % = (₹96,500 / ₹1,00,000) × 100 = 96.5%\nMarks = (96.5 / 100) × ${maxMarks} = ${marks} Marks (🟢 Production Target Met)`,
+        finalMarks: marks,
+      }
+    },
+  },
+  chef_kitchen_qty: {
+    key: 'chef_kitchen_qty',
+    icon: '🍽️',
+    title: 'Kitchen Order Production Volume (Qty)',
+    description:
+      'Evaluates the total dish/unit quantity prepared by the Kitchen Chef against the branch average dish volume per active chef (or configured monthly volume target).',
+    formulaDisplay:
+      'Volume Benchmark = Branch Total Dishes Prepared / Active Kitchen Chefs\nAchievement % = (Chef Prepared Qty / Volume Benchmark) × 100\nMarks = min(Max Marks, (Achievement % / 100) × Max Marks)',
+    formulaExplanation:
+      'Sums item quantities across all non-cancelled KOT items where preparedBy matches the chef, and compares against branch average dish volume.',
+    metricLabel: 'Kitchen Dish Volume vs Benchmark (%)',
+    tiers: [
+      { threshold: '≥ 105.0% of Benchmark', score: 100, rating: '🌟 High Volume Producer', color: '#10b981', note: 'Top dish quantity throughput' },
+      { threshold: '95.0% – 104.99% of Benchmark', score: 95, rating: '🟢 Volume Target Met', color: '#22c55e', note: 'Meets expected dish volume' },
+      { threshold: '80.0% – 94.99% of Benchmark', score: 85, rating: '🟡 Moderate Volume', color: '#eab308', note: 'Slightly below branch dish average' },
+      { threshold: '< 80.0% of Benchmark', score: 65, rating: '🔴 Low Dish Volume', color: '#ef4444', note: 'Below expected preparation count' },
+    ],
+    roleNotes: [
+      {
+        role: 'Kitchen Chef',
+        badge: '🍽️ Dish Volume',
+        slaTarget: '100% of Branch Dish Volume Average',
+        criteria: 'Counts total units (item.quantity) prepared by the chef in billings.',
+      },
+    ],
+    example: (maxMarks: number) => {
+      const benchmark = 500
+      const actual = 480
+      const rate = Number(((actual / benchmark) * 100).toFixed(2))
+      const marks = Number(((rate / 100) * maxMarks).toFixed(2))
+      return {
+        scenario: `Branch kitchen average is 500 dishes per chef. Chef prepared 480 dishes.`,
+        calculation: `Achievement % = (480 / 500) × 100 = 96.0%\nMarks = (96.0 / 100) × ${maxMarks} = ${marks} Marks`,
         finalMarks: marks,
       }
     },
@@ -690,9 +730,9 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   chef_stock_volume: {
     key: 'chef_stock_volume',
     icon: '💰',
-    title: 'Stock Order Production Value & Volume',
+    title: 'Stock Order Production Value (₹)',
     description:
-      'Evaluates total stock production value (₹) prepared and dispatched by the chef for branch stock replenishment against production quotas.',
+      'Evaluates total stock production value (₹) prepared and dispatched by the chef for branch stock replenishment against production value quotas.',
     formulaDisplay:
       'Stock Benchmark = Total Stock Dispatched / Active Stock Chefs\nAchievement % = (Chef Stock Dispatched Value / Stock Benchmark) × 100\nMarks = min(Max Marks, (Achievement % / 100) × Max Marks)',
     formulaExplanation:
@@ -752,6 +792,43 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
       return {
         scenario: `Production quota = ₹2,50,000 for the period. Chef prepared and dispatched ₹2,42,000 in bulk stock orders.`,
         calculation: `Achievement % = (₹2,42,000 / ₹2,50,000) × 100 = 96.8%\nMarks = (96.8 / 100) × ${maxMarks} = ${marks} Marks (🟢 Production Target Met)`,
+        finalMarks: marks,
+      }
+    },
+  },
+  chef_stock_qty: {
+    key: 'chef_stock_qty',
+    icon: '📦',
+    title: 'Stock Order Production Volume (Units)',
+    description:
+      'Evaluates total stock order unit quantity (sendingQty) dispatched by the Stock Chef against the branch average units per Stock Chef (or configured monthly volume target).',
+    formulaDisplay:
+      'Volume Benchmark = Branch Total Stock Units Dispatched / Active Stock Chefs\nAchievement % = (Chef Units Dispatched / Volume Benchmark) × 100\nMarks = min(Max Marks, (Achievement % / 100) × Max Marks)',
+    formulaExplanation:
+      'Sums sendingQty across all stock-orders items handled by the chef and compares against branch average unit volume.',
+    metricLabel: 'Stock Dispatched Units vs Benchmark (%)',
+    tiers: [
+      { threshold: '≥ 105.0% of Benchmark', score: 100, rating: '🌟 High Unit Output', color: '#10b981', note: 'Top unit dispatch throughput' },
+      { threshold: '95.0% – 104.99% of Benchmark', score: 95, rating: '🟢 Volume Target Met', color: '#22c55e', note: 'Meets expected unit volume' },
+      { threshold: '80.0% – 94.99% of Benchmark', score: 85, rating: '🟡 Moderate Unit Output', color: '#eab308', note: 'Slightly below branch unit average' },
+      { threshold: '< 80.0% of Benchmark', score: 65, rating: '🔴 Low Unit Output', color: '#ef4444', note: 'Significant unit dispatch shortfall' },
+    ],
+    roleNotes: [
+      {
+        role: 'Stock Chef',
+        badge: '📦 Unit Volume',
+        slaTarget: '100% of Branch Stock Unit Average',
+        criteria: 'Counts total sendingQty from stock-orders dispatched by the chef.',
+      },
+    ],
+    example: (maxMarks: number) => {
+      const benchmark = 1000
+      const actual = 950
+      const rate = Number(((actual / benchmark) * 100).toFixed(2))
+      const marks = Number(((rate / 100) * maxMarks).toFixed(2))
+      return {
+        scenario: `Branch stock unit benchmark = 1,000 units. Chef dispatched 950 units.`,
+        calculation: `Achievement % = (950 / 1000) × 100 = 95.0%\nMarks = (95.0 / 100) × ${maxMarks} = ${marks} Marks`,
         finalMarks: marks,
       }
     },
@@ -881,45 +958,82 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   chef_raw_material_usage: {
     key: 'chef_raw_material_usage',
     icon: '🥣',
-    title: 'Raw Material Usage & Recipe Variance',
+    title: 'Raw Material Usage (Request vs Issued)',
     description:
-      'Scales standard Recipe ingredient quantities to actual Stock Order / Kitchen production volume and compares against Production Requests issued by Store Keeper.',
+      'Evaluates raw material request discipline and Store Keeper fulfillment accuracy in Production Requests (requested count vs approved/issued count).',
     formulaDisplay:
-      'Expected Qty = ∑ (Recipe Ingredient Qty × (Produced Qty / Recipe Yield Qty))\nActual Issued Qty = ∑ ProductionRequests (sendingCount or requestCount)\nIf Actual ≤ Expected → Score = 100\nIf Actual > Expected → Score = max(0, 100 - ((Actual - Expected) / Expected) × 100)',
+      'Request Accuracy % = (min(Requested Qty, Issued Qty) / max(Requested Qty, Issued Qty)) × 100\nMarks = (Accuracy % / 100) × Max Marks',
     formulaExplanation:
-      'Example: Recipe defines ingredients for 100 Puffs, and today’s Stock Order requires 10 Puffs (scale 0.10). Expected ingredients = 10% of recipe baseline. Using ≤ expected yields positive/full marks; exceeding expected reduces marks proportionally.',
-    metricLabel: 'Raw Material Usage Efficiency',
+      'Tracks ProductionRequests submitted by the chef and compares requested quantities (requestCount) against quantities actually issued by the Store Keeper (sendingCount).',
+    metricLabel: 'Raw Material Request-to-Issue Accuracy (%)',
+    tiers: [
+      { threshold: '≥ 95.0% Match', score: 100, rating: '🌟 Accurate Usage Planning', color: '#10b981', note: 'Requests match Store Keeper issued quantities' },
+      { threshold: '85.0% – 94.99% Match', score: 90, rating: '🟢 Good Request Discipline', color: '#22c55e', note: 'Minor variance in requested vs issued qty' },
+      { threshold: '70.0% – 84.99% Match', score: 75, rating: '🟡 Moderate Variance', color: '#eab308', note: 'Frequent adjustments needed by Store Keeper' },
+      { threshold: '< 70.0% Match', score: 50, rating: '🔴 Over/Under Requesting', color: '#ef4444', note: 'Large gap between requested and issued stock' },
+    ],
+    roleNotes: [
+      {
+        role: 'Kitchen & Stock Chef',
+        badge: '🥣 Store Request Control',
+        slaTarget: '100% Request-to-Issue Accuracy',
+        criteria: 'Compares ProductionRequests.requestCount vs sendingCount approved by Store Keeper.',
+      },
+    ],
+    example: (maxMarks: number) => {
+      const requested = 100
+      const issued = 96
+      const score = 96
+      const marks = Number(((score / 100) * maxMarks).toFixed(2))
+      return {
+        scenario: `Chef requested ${requested} units of raw material; Store Keeper approved & issued ${issued} units.`,
+        calculation: `Accuracy % = (96 / 100) × 100 = 96%\nMarks = (96 / 100) × ${maxMarks} = ${marks} Marks`,
+        finalMarks: marks,
+      }
+    },
+  },
+  chef_recipe_variance: {
+    key: 'chef_recipe_variance',
+    icon: '📐',
+    title: 'Recipe Variance (Actual vs Scaled Recipe)',
+    description:
+      'Scales standard Recipe ingredient quantities to actual Stock Order / Kitchen production volume and penalizes excess consumption/waste.',
+    formulaDisplay:
+      'Expected Qty = ∑ (Recipe Ingredient Qty × (Produced Qty / Recipe Yield Qty))\nActual Consumed Qty = ∑ ProductionRequests (sendingCount or requestCount)\nIf Actual ≤ Expected → Score = 100\nIf Actual > Expected → Score = max(0, 100 - ((Actual - Expected) / Expected) × 100)',
+    formulaExplanation:
+      'Example: Recipe defines ingredients for 100 Puffs, and today’s Stock Order requires 10 Puffs (scale 0.10). Expected ingredients = 10% of recipe baseline. Using ≤ expected yields 100 marks; exceeding expected deducts marks proportionally.',
+    metricLabel: 'Recipe Variance Efficiency',
     tiers: [
       {
-        threshold: 'Actual ≤ 100% of Expected',
+        threshold: 'Actual ≤ 100% of Scaled Recipe',
         score: 100,
-        rating: '🌟 Optimal / Within Baseline',
+        rating: '🌟 Optimal / Zero Waste',
         color: '#10b981',
         note: 'Zero excess usage; within or below scaled recipe requirement',
       },
       {
-        threshold: '100.1% – 110% of Expected',
+        threshold: '100.1% – 110% of Scaled Recipe',
         score: 90,
         rating: '🟢 Minor Variance (≤10% excess)',
         color: '#22c55e',
         note: 'Slight excess over recipe baseline',
       },
       {
-        threshold: '110.1% – 125% of Expected',
+        threshold: '110.1% – 125% of Scaled Recipe',
         score: 75,
         rating: '🟡 Moderate Over-Usage',
         color: '#eab308',
         note: '10%–25% excess raw material consumption',
       },
       {
-        threshold: '125.1% – 140% of Expected',
+        threshold: '125.1% – 140% of Scaled Recipe',
         score: 60,
         rating: '🟠 High Wastage Alert',
         color: '#f97316',
         note: '25%–40% excess over recipe baseline',
       },
       {
-        threshold: '> 140% of Expected',
+        threshold: '> 140% of Scaled Recipe',
         score: 40,
         rating: '🔴 Critical Wastage',
         color: '#ef4444',
@@ -929,20 +1043,20 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
     roleNotes: [
       {
         role: 'Kitchen & Stock Chef',
-        badge: '🥣 Inventory & Recipe Control',
-        slaTarget: 'Actual Issued ≤ Scaled Recipe Requirement',
+        badge: '📐 Recipe Baseline Control',
+        slaTarget: 'Actual Consumed ≤ Scaled Recipe Requirement',
         criteria:
           'Scales Recipes.ingredients by (StockOrders/Billings produced qty ÷ Recipes.yieldQuantity) and compares against ProductionRequests.',
       },
     ],
     example: (maxMarks: number) => {
-      const expected = 10 // e.g. scaled for 10 puffs
-      const actual = 12 // requested/issued 12 kg
-      const excessPct = ((actual - expected) / expected) * 100 // 20%
-      const score = 100 - excessPct // 80
+      const expected = 10
+      const actual = 12
+      const excessPct = ((actual - expected) / expected) * 100
+      const score = 100 - excessPct
       const marks = Number(((score / 100) * maxMarks).toFixed(2))
       return {
-        scenario: `Recipe needs 100 kg for 100 puffs; today's Stock Order is 10 puffs → scaled requirement = 10 kg. Chef requested/used 12 kg (+2 kg excess).`,
+        scenario: `Recipe needs 100 kg for 100 puffs; today's Stock Order is 10 puffs → scaled requirement = 10 kg. Chef used 12 kg (+2 kg excess).`,
         calculation: `Excess % = ((12 - 10) / 10) × 100 = 20%\nScore = 100 - 20 = 80\nMarks = (80 / 100) × ${maxMarks} = ${marks} Marks`,
         finalMarks: marks,
       }

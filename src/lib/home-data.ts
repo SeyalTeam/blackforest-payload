@@ -1919,3 +1919,63 @@ export async function getProductsPageData(
     getMenuCacheVersion(),
   );
 }
+
+async function buildSearchProducts(
+  query: string,
+  branchId: string,
+): Promise<Product[]> {
+  const normalizedQuery = readText(query);
+  if (!normalizedQuery) return [];
+
+  const branchMeta = await fetchBranchMeta(branchId);
+  const params = new URLSearchParams();
+  params.set("where[name][contains]", normalizedQuery);
+  params.set("limit", "40");
+  params.set("depth", "2");
+  if (branchMeta.companyId) {
+    params.set("where[company][contains]", branchMeta.companyId);
+  }
+
+  const decoded = await fetchJson(`/products?${params.toString()}`);
+  const products: Product[] = [];
+  const seen = new Set<string>();
+
+  for (const rawProduct of toArray(decoded)) {
+    const product = normalizeProduct(rawProduct, branchId);
+    if (!product || seen.has(product.id)) continue;
+    seen.add(product.id);
+    products.push(product);
+  }
+
+  const hydrated = await hydrateProducts(products.slice(0, 24), branchId);
+  const queryLower = normalizedQuery.toLowerCase();
+
+  return hydrated.sort((a, b) => {
+    const stockDiff = (a.isOutOfStock ? 1 : 0) - (b.isOutOfStock ? 1 : 0);
+    if (stockDiff !== 0) return stockDiff;
+
+    const aStarts = a.name.toLowerCase().startsWith(queryLower) ? 0 : 1;
+    const bStarts = b.name.toLowerCase().startsWith(queryLower) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+
+    return a.name.localeCompare(b.name);
+  });
+}
+
+const getCachedSearchProducts = unstable_cache(
+  async (queryLower: string, branchId: string, _menuVersion: number) =>
+    buildSearchProducts(queryLower, branchId),
+  ["search-products-v1"],
+  { revalidate: 10 },
+);
+
+export async function searchProductsForBranch(
+  query: string,
+  inputBranchId?: string,
+): Promise<Product[]> {
+  const normalizedQuery = readText(query).toLowerCase();
+  if (!normalizedQuery) return [];
+
+  const branchId = readText(inputBranchId) || DEFAULT_BRANCH_ID;
+  return getCachedSearchProducts(normalizedQuery, branchId, getMenuCacheVersion());
+}

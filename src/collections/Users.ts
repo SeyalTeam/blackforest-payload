@@ -71,6 +71,7 @@ const EMPLOYEE_LINKED_ROLES = [
   'manager',
   'account',
   'watcher',
+  'ai',
 ] as const
 
 const canManageChefDetails = (role?: string | null): boolean =>
@@ -133,6 +134,7 @@ export const Users: CollectionConfig = {
         { label: 'Driver', value: 'driver' },
         { label: 'Store Keeper', value: 'store_keeper' },
         { label: 'Watcher', value: 'watcher' }, // CCTV monitoring team
+        { label: 'AI', value: 'ai' },
       ],
       defaultValue: 'admin',
       required: true,
@@ -160,6 +162,7 @@ export const Users: CollectionConfig = {
         { label: 'Driver', value: 'driver' },
         { label: 'Store Keeper', value: 'store_keeper' },
         { label: 'Watcher', value: 'watcher' },
+        { label: 'AI', value: 'ai' },
       ],
       required: false,
       admin: {

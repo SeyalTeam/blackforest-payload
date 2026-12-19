@@ -10,10 +10,15 @@ export type MessagingAudience = 'admins' | 'staff'
 export type MessagingReceiptStatus = 'sent' | 'delivered' | 'read'
 
 const ADMIN_MESSAGE_ROLES = new Set(['admin', 'superadmin'])
+const DASHBOARD_SEND_ROLES = new Set(['account', 'admin', 'superadmin'])
 const DEFAULT_DASHBOARD_CHAT_ROLES = new Set(['account', 'watcher'])
 
 export const isCoreAdminMessagingRole = (role?: string | null): boolean => {
   return Boolean(role && ADMIN_MESSAGE_ROLES.has(role))
+}
+
+export const canSendDashboardMessage = (user: MessagingUser | null | undefined): boolean => {
+  return Boolean(user?.role && DASHBOARD_SEND_ROLES.has(user.role))
 }
 
 export const hasDashboardChatAccess = (user: MessagingUser | null | undefined): boolean => {

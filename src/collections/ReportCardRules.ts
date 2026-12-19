@@ -119,12 +119,15 @@ export const ReportCardRules: CollectionConfig = {
             { label: '🍽️ Table Service & Billing Accuracy', value: 'billing' },
             { label: '🍽️ Table Order Billing & Revenue', value: 'billing_table' },
             { label: '🛍️ Counter / Non-Table KOT Billing', value: 'billing_counter' },
-            { label: '🍳 Kitchen Order Production Value & Volume', value: 'chef_kitchen_volume' },
+            { label: '🍳 Kitchen Order Production Value (₹)', value: 'chef_kitchen_volume' },
+            { label: '🍽️ Kitchen Order Production Volume (Qty)', value: 'chef_kitchen_qty' },
             { label: '🆕 New Product Introduction & Reach', value: 'chef_new_products' },
             { label: '📦 Stock Order Fulfillment & Accuracy SLA', value: 'chef_stock_fulfillment' },
-            { label: '💰 Stock Order Production Value & Volume', value: 'chef_stock_volume' },
+            { label: '💰 Stock Order Production Value (₹)', value: 'chef_stock_volume' },
+            { label: '📦 Stock Order Production Volume (Units)', value: 'chef_stock_qty' },
             { label: '⏰ Stock Order Production / Confirm Time SLA', value: 'chef_stock_time' },
-            { label: '🥣 Raw Material Usage & Recipe Variance', value: 'chef_raw_material_usage' },
+            { label: '🥣 Raw Material Usage (Request vs Issued)', value: 'chef_raw_material_usage' },
+            { label: '📐 Recipe Variance (Actual vs Scaled Recipe)', value: 'chef_recipe_variance' },
             { label: '↩️ Return Order Value Deduction SLA', value: 'return_orders' },
             { label: '⭐ Grooming, Hygiene & Cleanliness', value: 'hygiene' },
             { label: '💬 Customer Feedback & Reviews', value: 'reviews' },
@@ -149,6 +152,18 @@ export const ReportCardRules: CollectionConfig = {
             'chef_stock_volume',
             'chef_new_products',
           ].includes(data?.category),
+      },
+    },
+    {
+      name: 'monthlyVolumeTarget',
+      type: 'number',
+      label: 'Monthly Production Volume Target (Qty / Units) (Optional)',
+      min: 0,
+      admin: {
+        description:
+          'Optional fixed monthly dish/unit quantity target. If left empty, benchmark defaults to Branch Average Quantity per active chef.',
+        condition: (data) =>
+          ['chef_kitchen_qty', 'chef_stock_qty'].includes(data?.category),
       },
     },
     {

@@ -157,14 +157,59 @@ async function isRequestFromAppKeyExemptBranch(
   return false;
 }
 
+function hasDb2Referer(request: NextRequest): boolean {
+  if (request.headers.get("x-bf-db-mode") === "db2") return true;
+  const referer = request.headers.get("referer");
+  if (!referer) return false;
+  try {
+    const refPath = new URL(referer).pathname;
+    return refPath === "/db2" || refPath.startsWith("/db2/");
+  } catch {
+    return referer.includes("/db2/");
+  }
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  if (pathname.startsWith("/api/")) {
+  if (pathname === "/db2" || pathname === "/db2/") {
+    const targetUrl = request.nextUrl.clone();
+    targetUrl.pathname = "/admin";
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-bf-db-mode", "db2");
+    return NextResponse.rewrite(targetUrl, { request: { headers: requestHeaders } });
+  }
+
+  if (pathname.startsWith("/db2/admin")) {
+    const targetUrl = request.nextUrl.clone();
+    targetUrl.pathname = pathname.replace(/^\/db2/, "") || "/admin";
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-bf-db-mode", "db2");
+    return NextResponse.rewrite(targetUrl, { request: { headers: requestHeaders } });
+  }
+
+  const isDb2ApiAlias = pathname.startsWith("/db2/api/");
+  const effectivePathname = isDb2ApiAlias ? pathname.replace(/^\/db2/, "") : pathname;
+
+  if (effectivePathname.startsWith("/api/")) {
     // 1. Handle CORS preflight
     if (request.method === "OPTIONS") {
       return handleOptions(request);
     }
+
+    const requestHeaders = new Headers(request.headers);
+    if (isDb2ApiAlias || hasDb2Referer(request)) {
+      requestHeaders.set("x-bf-db-mode", "db2");
+    }
+
+    const nextOrRewrite = () => {
+      if (isDb2ApiAlias) {
+        const targetUrl = request.nextUrl.clone();
+        targetUrl.pathname = effectivePathname;
+        return NextResponse.rewrite(targetUrl, { request: { headers: requestHeaders } });
+      }
+      return NextResponse.next({ request: { headers: requestHeaders } });
+    };
 
     // 2. Allow Payload Admin panel internal / trusted admin requests
     const hasAdminToken = request.cookies.has("payload-token");
@@ -181,15 +226,16 @@ export async function middleware(request: NextRequest) {
       referer.includes("theblackforestcakes.com") ||
       referer.includes("vseyal.com") ||
       referer.includes("/admin") ||
+      referer.includes("/db2/") ||
       referer.includes("localhost") ||
       referer.includes("127.0.0.1");
 
     const isPayloadInternalEndpoint =
-      pathname.startsWith("/api/payload-preferences") ||
-      pathname === "/api/users/me" ||
-      pathname.startsWith("/api/users/me/") ||
-      pathname.startsWith("/api/graphql") ||
-      pathname.startsWith("/api/access");
+      effectivePathname.startsWith("/api/payload-preferences") ||
+      effectivePathname === "/api/users/me" ||
+      effectivePathname.startsWith("/api/users/me/") ||
+      effectivePathname.startsWith("/api/graphql") ||
+      effectivePathname.startsWith("/api/access");
 
     if (
       hasAdminToken ||
@@ -197,13 +243,13 @@ export async function middleware(request: NextRequest) {
       isTrustedAdminOrigin ||
       isTrustedAdminReferer
     ) {
-      return NextResponse.next();
+      return nextOrRewrite();
     }
 
     // 3. Allow public customer table ordering and app download endpoints
-    const isExempt = PUBLIC_EXEMPT_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+    const isExempt = PUBLIC_EXEMPT_PREFIXES.some((prefix) => effectivePathname.startsWith(prefix));
     if (isExempt) {
-      return NextResponse.next();
+      return nextOrRewrite();
     }
 
     // 4. Verify App Secret Key Header or Authenticated Bearer Token
@@ -216,17 +262,17 @@ export async function middleware(request: NextRequest) {
     const hasBearer = Boolean(request.headers.get("authorization")?.startsWith("Bearer "));
 
     if (hasAppKey) {
-      return NextResponse.next();
+      return nextOrRewrite();
     }
 
     // Check if this branch has App Key enforcement disabled (Legacy Mode allowed)
-    const isBranchExempt = await isRequestFromAppKeyExemptBranch(request, pathname);
+    const isBranchExempt = await isRequestFromAppKeyExemptBranch(request, effectivePathname);
     if (isBranchExempt) {
-      return NextResponse.next();
+      return nextOrRewrite();
     }
 
     // Login endpoint ALWAYS strictly requires the App Key unless branch is exempt
-    if (pathname === "/api/users/login" || pathname === "/api/v1/users/login") {
+    if (effectivePathname === "/api/users/login" || effectivePathname === "/api/v1/users/login") {
       return NextResponse.json(
         {
           error: "Forbidden: Unauthorized application.",
@@ -257,6 +303,6 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/api/:path*"],
+  matcher: ["/api/:path*", "/db2", "/db2/:path*"],
 };
 

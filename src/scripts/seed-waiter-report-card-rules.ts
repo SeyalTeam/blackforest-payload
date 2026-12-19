@@ -60,11 +60,19 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '🍳 Kitchen Order Production Value & Volume',
+    title: '🍳 Kitchen Order Production Value (₹)',
     enabled: true,
     roles: ['chef', 'kitchen'],
     role: 'chef',
     category: 'chef_kitchen_volume',
+    maxMarks: 100,
+  },
+  {
+    title: '🍽️ Kitchen Order Production Volume (Qty)',
+    enabled: true,
+    roles: ['chef', 'kitchen'],
+    role: 'chef',
+    category: 'chef_kitchen_qty',
     maxMarks: 100,
   },
   {
@@ -76,11 +84,19 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '💰 Stock Order Production Value & Volume',
+    title: '💰 Stock Order Production Value (₹)',
     enabled: true,
     roles: ['chef', 'kitchen', 'store_keeper'],
     role: 'chef',
     category: 'chef_stock_volume',
+    maxMarks: 100,
+  },
+  {
+    title: '📦 Stock Order Production Volume (Units)',
+    enabled: true,
+    roles: ['chef', 'kitchen', 'store_keeper'],
+    role: 'chef',
+    category: 'chef_stock_qty',
     maxMarks: 100,
   },
   {
@@ -110,11 +126,19 @@ const WAITER_RULES_SEED = [
     stockCutoffTime: '10:00',
   },
   {
-    title: '🥣 Raw Material Usage & Recipe Variance',
+    title: '🥣 Raw Material Usage (Request vs Issued)',
     enabled: true,
     roles: ['chef', 'kitchen'],
     role: 'chef',
     category: 'chef_raw_material_usage',
+    maxMarks: 100,
+  },
+  {
+    title: '📐 Recipe Variance (Actual vs Scaled Recipe)',
+    enabled: true,
+    roles: ['chef', 'kitchen'],
+    role: 'chef',
+    category: 'chef_recipe_variance',
     maxMarks: 100,
   },
   {

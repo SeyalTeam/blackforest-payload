@@ -236,6 +236,63 @@ export type Rule14ChefRawMaterialUsageResult = {
   score: number // Out of 100
   maxMarks?: number
   marks?: number
+  totalRequestsCount: number
+  trackedMaterialsCount: number
+  matchedMaterialsCount: number
+  adjustedMaterialsCount: number
+  requestedTotalQty: number
+  issuedTotalQty: number
+  varianceTotalQty: number
+  accuracyPercent: number
+  ratingLabel: string
+}
+
+export type Rule16ChefKitchenQtyResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number // Out of 100
+  maxMarks?: number
+  marks?: number
+  totalItemsPrepared: number
+  totalQtyPrepared: number
+  branchTotalQty: number
+  branchBenchmarkQty: number
+  companyTotalQty: number
+  overallTotalQty: number
+  branchSharePercent: number
+  companySharePercent: number
+  overallSharePercent: number
+  achievementPercent: number
+  alertTag: string
+  ratingLabel: string
+}
+
+export type Rule17ChefStockQtyResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number // Out of 100
+  maxMarks?: number
+  marks?: number
+  totalOrdersDispatched: number
+  totalDispatchedQty: number
+  branchTotalQty: number
+  branchBenchmarkQty: number
+  companyTotalQty: number
+  overallTotalQty: number
+  branchSharePercent: number
+  companySharePercent: number
+  overallSharePercent: number
+  achievementPercent: number
+  alertTag: string
+  ratingLabel: string
+}
+
+export type Rule18ChefRecipeVarianceResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number // Out of 100
+  maxMarks?: number
+  marks?: number
   trackedMaterialsCount: number
   overUsedMaterialsCount: number
   withinLimitMaterialsCount: number
@@ -322,6 +379,9 @@ export type EmployeeReportCardData = {
   rule13ChefStockTime?: Rule13ChefStockTimeResult
   rule14ChefRawMaterialUsage?: Rule14ChefRawMaterialUsageResult
   rule15ReturnOrders?: Rule15ReturnOrdersResult
+  rule16ChefKitchenQty?: Rule16ChefKitchenQtyResult
+  rule17ChefStockQty?: Rule17ChefStockQtyResult
+  rule18ChefRecipeVariance?: Rule18ChefRecipeVarianceResult
   overallScore: number
   totalScore?: number
   totalMaxMarks?: number
@@ -1893,15 +1953,21 @@ export async function calculateReportCardData(
   }
 
   // ---------------------------------------------------------------------------
-  // RULE 8: Kitchen Order Production Value & Volume (chef_kitchen_volume)
+  // RULE 8: Kitchen Order Production Value (chef_kitchen_volume)
   // RULE 9: Stock Order Fulfillment & Accuracy SLA (chef_stock_fulfillment)
-  // RULE 10: Stock Order Production Value & Volume (chef_stock_volume)
+  // RULE 10: Stock Order Production Value (chef_stock_volume)
+  // RULE 16: Kitchen Order Production Volume (chef_kitchen_qty)
+  // RULE 17: Stock Order Production Volume (chef_stock_qty)
   // ---------------------------------------------------------------------------
   let empKitchenItemsCount = 0
+  let empKitchenTotalQty = 0
   let empKitchenPreparedValue = 0
   let branchKitchenOutput = 0
   let companyKitchenOutput = 0
   let overallKitchenOutput = 0
+  let branchKitchenTotalQty = 0
+  let companyKitchenTotalQty = 0
+  let overallKitchenTotalQty = 0
   let activeKitchenChefsCount = 1
 
   let empStockOrdersCount = 0
@@ -1915,6 +1981,9 @@ export async function calculateReportCardData(
   let branchStockSendingAmount = 0
   let companyStockSendingAmount = 0
   let overallStockSendingAmount = 0
+  let branchStockSendingQty = 0
+  let companyStockSendingQty = 0
+  let overallStockSendingQty = 0
   let activeStockChefsCount = 1
 
   const strUserId = resolvedUserId ? String(resolvedUserId) : ''
@@ -1933,6 +2002,7 @@ export async function calculateReportCardData(
             isUser: boolean
           }
           totalOutput: number
+          totalQty: number
           dishCount: number
         }> = await BillingModel.aggregate([
           {
@@ -1952,6 +2022,7 @@ export async function calculateReportCardData(
               branch: { $toString: '$branch' },
               company: { $toString: '$company' },
               preparedBy: { $toString: '$items.preparedBy' },
+              itemQty: { $ifNull: ['$items.quantity', 1] },
               itemVal: {
                 $cond: [
                   { $gt: ['$items.finalLineTotal', 0] },
@@ -1986,6 +2057,7 @@ export async function calculateReportCardData(
                 },
               },
               totalOutput: { $sum: '$itemVal' },
+              totalQty: { $sum: '$itemQty' },
               dishCount: { $sum: 1 },
             },
           },
@@ -1996,17 +2068,22 @@ export async function calculateReportCardData(
           const rBranch = row._id?.branch
           const rCompany = row._id?.company
           const val = row.totalOutput || 0
+          const qty = row.totalQty || 0
           const cnt = row.dishCount || 0
 
           overallKitchenOutput += val
+          overallKitchenTotalQty += qty
           if (strBranchId && rBranch === strBranchId) {
             branchKitchenOutput += val
+            branchKitchenTotalQty += qty
           }
           if (strCompanyId && rCompany === strCompanyId) {
             companyKitchenOutput += val
+            companyKitchenTotalQty += qty
           }
           if (isUser) {
             empKitchenItemsCount += cnt
+            empKitchenTotalQty += qty
             empKitchenPreparedValue += val
           }
         }
@@ -2101,18 +2178,22 @@ export async function calculateReportCardData(
           const rBranch = row._id?.branch
           const rCompany = row._id?.company
           const val = row.totalSendingAmount || 0
+          const sQty = row.totalSendingQty || 0
 
           overallStockSendingAmount += val
+          overallStockSendingQty += sQty
           if (strBranchId && rBranch === strBranchId) {
             branchStockSendingAmount += val
+            branchStockSendingQty += sQty
           }
           if (strCompanyId && rCompany === strCompanyId) {
             companyStockSendingAmount += val
+            companyStockSendingQty += sQty
           }
           if (isUser) {
             empStockItemsCount += row.itemCount || 0
             empStockRequiredQty += row.totalRequiredQty || 0
-            empStockSendingQty += row.totalSendingQty || 0
+            empStockSendingQty += sQty
             empStockDifferenceQty += row.totalDifferenceQty || 0
             empStockDifferenceAmount += row.totalDifferenceAmount || 0
             empStockSendingAmount += val
@@ -2207,7 +2288,7 @@ export async function calculateReportCardData(
   }
 
   const rule8Result: Rule8ChefKitchenVolumeResult = {
-    ruleTitle: kitchenConfigRule?.title || '🍳 Kitchen Order Production Value & Volume',
+    ruleTitle: kitchenConfigRule?.title || '🍳 Kitchen Order Production Value (₹)',
     score: rule8Score,
     totalItemsPrepared: empKitchenItemsCount,
     totalOutputValue: empKitchenPreparedValue,
@@ -2221,6 +2302,79 @@ export async function calculateReportCardData(
     achievementPercent: kitchenAchievementPercent,
     alertTag: kitchenAlertTag,
     ratingLabel: kitchenRatingLabel,
+  }
+
+  // ---------------------------------------------------------------------------
+  // Evaluate Rule 16: Kitchen Order Production Volume (Qty / Dishes)
+  // ---------------------------------------------------------------------------
+  const kitchenQtyConfigRule = getConfiguredRule('chef_kitchen_qty')
+  const kitchenQtyConfiguredTarget =
+    typeof (kitchenQtyConfigRule as any)?.monthlyVolumeTarget === 'number' &&
+    (kitchenQtyConfigRule as any).monthlyVolumeTarget > 0
+      ? (kitchenQtyConfigRule as any).monthlyVolumeTarget
+      : 0
+  const branchKitchenBenchmarkQty =
+    kitchenQtyConfiguredTarget > 0
+      ? Math.round(kitchenQtyConfiguredTarget * periodScale)
+      : Math.round(branchKitchenTotalQty / Math.max(1, activeKitchenChefsCount))
+
+  const rawKitchenQtyAchievement =
+    branchKitchenBenchmarkQty > 0 && empKitchenTotalQty > 0
+      ? (empKitchenTotalQty / branchKitchenBenchmarkQty) * 100
+      : 0
+  const kitchenQtyAchievementPercent = Number(rawKitchenQtyAchievement.toFixed(2))
+  const rule16Score = Math.min(100, Math.max(0, kitchenQtyAchievementPercent))
+
+  const kitchenQtyBranchShare =
+    branchKitchenTotalQty > 0
+      ? Number(((empKitchenTotalQty / branchKitchenTotalQty) * 100).toFixed(2))
+      : 0
+  const kitchenQtyCompanyShare =
+    companyKitchenTotalQty > 0
+      ? Number(((empKitchenTotalQty / companyKitchenTotalQty) * 100).toFixed(2))
+      : 0
+  const kitchenQtyOverallShare =
+    overallKitchenTotalQty > 0
+      ? Number(((empKitchenTotalQty / overallKitchenTotalQty) * 100).toFixed(2))
+      : 0
+
+  let kitchenQtyAlertTag = '🟢 Volume Target Met'
+  let kitchenQtyRatingLabel = '🟢 Volume Target Met'
+  if (kitchenQtyAchievementPercent >= 105) {
+    kitchenQtyAlertTag = '🌟 Star Dish Volume'
+    kitchenQtyRatingLabel = '🌟 Star Dish Volume (+5% above qty benchmark)'
+  } else if (kitchenQtyAchievementPercent >= 95) {
+    kitchenQtyAlertTag = '🟢 Volume Target Met'
+    kitchenQtyRatingLabel = '🟢 Volume Target Met (Balanced dish volume)'
+  } else if (kitchenQtyAchievementPercent >= 80) {
+    kitchenQtyAlertTag = '🟡 Moderate Volume'
+    kitchenQtyRatingLabel = '🟡 Moderate Volume (Within 20% of qty benchmark)'
+  } else if (kitchenQtyAchievementPercent >= 65) {
+    kitchenQtyAlertTag = '🟠 Below Volume Benchmark'
+    kitchenQtyRatingLabel = '🟠 Below Volume Benchmark'
+  } else if (empKitchenTotalQty === 0) {
+    kitchenQtyAlertTag = '⚪ No Dishes Prepared'
+    kitchenQtyRatingLabel = '⚪ No Kitchen Dishes Prepared'
+  } else {
+    kitchenQtyAlertTag = '🔴 Critical Volume Shortfall'
+    kitchenQtyRatingLabel = '🔴 Critical Volume Shortfall (Major qty deficit)'
+  }
+
+  const rule16Result: Rule16ChefKitchenQtyResult = {
+    ruleTitle: kitchenQtyConfigRule?.title || '🍽️ Kitchen Order Production Volume (Qty)',
+    score: rule16Score,
+    totalItemsPrepared: empKitchenItemsCount,
+    totalQtyPrepared: empKitchenTotalQty,
+    branchTotalQty: branchKitchenTotalQty,
+    branchBenchmarkQty: branchKitchenBenchmarkQty,
+    companyTotalQty: companyKitchenTotalQty,
+    overallTotalQty: overallKitchenTotalQty,
+    branchSharePercent: kitchenQtyBranchShare,
+    companySharePercent: kitchenQtyCompanyShare,
+    overallSharePercent: kitchenQtyOverallShare,
+    achievementPercent: kitchenQtyAchievementPercent,
+    alertTag: kitchenQtyAlertTag,
+    ratingLabel: kitchenQtyRatingLabel,
   }
 
   // ---------------------------------------------------------------------------
@@ -2336,7 +2490,7 @@ export async function calculateReportCardData(
   }
 
   const rule10Result: Rule10ChefStockVolumeResult = {
-    ruleTitle: stockVolConfigRule?.title || '💰 Stock Order Production Value & Volume',
+    ruleTitle: stockVolConfigRule?.title || '💰 Stock Order Production Value (₹)',
     score: rule10Score,
     totalOrdersDispatched: empStockOrdersCount,
     totalDispatchedValue: empStockSendingAmount,
@@ -2350,6 +2504,79 @@ export async function calculateReportCardData(
     achievementPercent: stockVolAchievementPercent,
     alertTag: stockVolAlertTag,
     ratingLabel: stockVolRatingLabel,
+  }
+
+  // ---------------------------------------------------------------------------
+  // Evaluate Rule 17: Stock Order Production Volume (Dispatched Units)
+  // ---------------------------------------------------------------------------
+  const stockQtyConfigRule = getConfiguredRule('chef_stock_qty')
+  const stockQtyConfiguredTarget =
+    typeof (stockQtyConfigRule as any)?.monthlyVolumeTarget === 'number' &&
+    (stockQtyConfigRule as any).monthlyVolumeTarget > 0
+      ? (stockQtyConfigRule as any).monthlyVolumeTarget
+      : 0
+  const branchStockBenchmarkQty =
+    stockQtyConfiguredTarget > 0
+      ? Math.round(stockQtyConfiguredTarget * periodScale)
+      : Math.round(branchStockSendingQty / Math.max(1, activeStockChefsCount))
+
+  const rawStockQtyAchievement =
+    branchStockBenchmarkQty > 0 && empStockSendingQty > 0
+      ? (empStockSendingQty / branchStockBenchmarkQty) * 100
+      : 0
+  const stockQtyAchievementPercent = Number(rawStockQtyAchievement.toFixed(2))
+  const rule17Score = Math.min(100, Math.max(0, stockQtyAchievementPercent))
+
+  const stockQtyBranchShare =
+    branchStockSendingQty > 0
+      ? Number(((empStockSendingQty / branchStockSendingQty) * 100).toFixed(2))
+      : 0
+  const stockQtyCompanyShare =
+    companyStockSendingQty > 0
+      ? Number(((empStockSendingQty / companyStockSendingQty) * 100).toFixed(2))
+      : 0
+  const stockQtyOverallShare =
+    overallStockSendingQty > 0
+      ? Number(((empStockSendingQty / overallStockSendingQty) * 100).toFixed(2))
+      : 0
+
+  let stockQtyAlertTag = '🟢 Unit Volume Met'
+  let stockQtyRatingLabel = '🟢 Unit Volume Met'
+  if (stockQtyAchievementPercent >= 105) {
+    stockQtyAlertTag = '🌟 Star Stock Unit Producer'
+    stockQtyRatingLabel = '🌟 Star Stock Unit Producer (+5% above unit quota)'
+  } else if (stockQtyAchievementPercent >= 95) {
+    stockQtyAlertTag = '🟢 Unit Volume Met'
+    stockQtyRatingLabel = '🟢 Unit Volume Met (Balanced stock unit volume)'
+  } else if (stockQtyAchievementPercent >= 80) {
+    stockQtyAlertTag = '🟡 Moderate Unit Volume'
+    stockQtyRatingLabel = '🟡 Moderate Unit Volume (Within 20% of unit quota)'
+  } else if (stockQtyAchievementPercent >= 65) {
+    stockQtyAlertTag = '🟠 Below Unit Quota'
+    stockQtyRatingLabel = '🟠 Below Unit Quota'
+  } else if (empStockSendingQty === 0) {
+    stockQtyAlertTag = '⚪ No Stock Units Dispatched'
+    stockQtyRatingLabel = '⚪ No Stock Units Dispatched'
+  } else {
+    stockQtyAlertTag = '🔴 Critical Unit Shortfall'
+    stockQtyRatingLabel = '🔴 Critical Unit Shortfall (Major unit deficit)'
+  }
+
+  const rule17Result: Rule17ChefStockQtyResult = {
+    ruleTitle: stockQtyConfigRule?.title || '📦 Stock Order Production Volume (Units)',
+    score: rule17Score,
+    totalOrdersDispatched: empStockOrdersCount,
+    totalDispatchedQty: empStockSendingQty,
+    branchTotalQty: branchStockSendingQty,
+    branchBenchmarkQty: branchStockBenchmarkQty,
+    companyTotalQty: companyStockSendingQty,
+    overallTotalQty: overallStockSendingQty,
+    branchSharePercent: stockQtyBranchShare,
+    companySharePercent: stockQtyCompanyShare,
+    overallSharePercent: stockQtyOverallShare,
+    achievementPercent: stockQtyAchievementPercent,
+    alertTag: stockQtyAlertTag,
+    ratingLabel: stockQtyRatingLabel,
   }
 
   // ---------------------------------------------------------------------------
@@ -2786,6 +3013,16 @@ export async function calculateReportCardData(
   let rmProducedItemsCount = 0
   let rmHasRequests = false
 
+  // Rule 14 (Request vs Issued) counters from ProductionRequests
+  let rmUsageRequestsCount = 0
+  let rmUsageMaterialsCount = 0
+  let rmUsageMatchedCount = 0
+  let rmUsageAdjustedCount = 0
+  let rmUsageRequestedTotal = 0
+  let rmUsageIssuedTotal = 0
+  let rmUsageProcessedReqTotal = 0
+  let rmUsageVarianceTotal = 0
+
   if (resolvedUserId && (isChef || lowerRole === 'kitchen' || lowerRole === 'store_keeper')) {
     try {
       const producedQtyByProduct = new Map<string, number>()
@@ -2906,6 +3143,7 @@ export async function calculateReportCardData(
       const actualByMatId = new Map<string, number>()
       const reqRawMatIds = new Set<string>()
       const reqDocs = prodRequestsRes.docs || []
+      rmUsageRequestsCount = reqDocs.length
       for (const pr of reqDocs as any[]) {
         const list = Array.isArray(pr.rawMaterialsList) ? pr.rawMaterialsList : []
         for (const row of list) {
@@ -2915,12 +3153,28 @@ export async function calculateReportCardData(
               ? row.rawMaterial
               : row.rawMaterial?.id || (row.rawMaterial as any)?._id
           if (!rmId) continue
-          const usedQty =
-            typeof row.sendingCount === 'number' && row.sendingCount > 0
-              ? row.sendingCount
-              : typeof row.requestCount === 'number' && row.requestCount > 0
-                ? row.requestCount
-                : 0
+          const reqQty =
+            typeof row.requestCount === 'number' && row.requestCount > 0 ? row.requestCount : 0
+          const issQty =
+            typeof row.sendingCount === 'number' && row.sendingCount > 0 ? row.sendingCount : 0
+
+          if (reqQty > 0 || issQty > 0) {
+            rmUsageMaterialsCount += 1
+            rmUsageRequestedTotal += reqQty
+            if (issQty > 0) {
+              rmUsageIssuedTotal += issQty
+              rmUsageProcessedReqTotal += reqQty
+              const diff = Math.abs(issQty - reqQty)
+              rmUsageVarianceTotal += diff
+              if (diff <= Math.max(0.01, reqQty * 0.05)) {
+                rmUsageMatchedCount += 1
+              } else {
+                rmUsageAdjustedCount += 1
+              }
+            }
+          }
+
+          const usedQty = issQty > 0 ? issQty : reqQty
           if (usedQty > 0) {
             rmHasRequests = true
             const idStr = String(rmId)
@@ -3093,41 +3347,87 @@ export async function calculateReportCardData(
     }
   }
 
+  rmUsageRequestedTotal = Number(rmUsageRequestedTotal.toFixed(2))
+  rmUsageIssuedTotal = Number(rmUsageIssuedTotal.toFixed(2))
+  rmUsageVarianceTotal = Number(rmUsageVarianceTotal.toFixed(2))
+
+  let rmUsageAccuracyPercent = 0
+  let rule14Score = 0
+  let ratingLabel14 = '⚪ No Raw Material Requests'
+
+  if (rmUsageMaterialsCount > 0) {
+    if (rmUsageIssuedTotal > 0) {
+      const variancePct =
+        rmUsageProcessedReqTotal > 0
+          ? (rmUsageVarianceTotal / rmUsageProcessedReqTotal) * 100
+          : rmUsageVarianceTotal > 0
+            ? 100
+            : 0
+      rmUsageAccuracyPercent = Math.max(0, Number((100 - variancePct).toFixed(2)))
+      rule14Score = rmUsageAccuracyPercent
+      if (rule14Score >= 98) ratingLabel14 = '🌟 Exact Request vs Issue Match'
+      else if (rule14Score >= 90) ratingLabel14 = '🟢 High Issue Alignment (≥90%)'
+      else if (rule14Score >= 75) ratingLabel14 = '🟡 Moderate Request Variance'
+      else if (rule14Score >= 60) ratingLabel14 = '🟠 Frequent Store Adjustments'
+      else ratingLabel14 = '🔴 High Request Mismatch'
+    } else {
+      rmUsageAccuracyPercent = 100
+      rule14Score = 100
+      ratingLabel14 = '🟡 Pending Store Issue Approval'
+    }
+  }
+
+  const rmUsageConfigRule = getConfiguredRule('chef_raw_material_usage')
+  const rule14Result: Rule14ChefRawMaterialUsageResult = {
+    ruleTitle: rmUsageConfigRule?.title || '🥣 Raw Material Usage (Request vs Issued)',
+    score: rule14Score,
+    totalRequestsCount: rmUsageRequestsCount,
+    trackedMaterialsCount: rmUsageMaterialsCount,
+    matchedMaterialsCount: rmUsageMatchedCount,
+    adjustedMaterialsCount: rmUsageAdjustedCount,
+    requestedTotalQty: rmUsageRequestedTotal,
+    issuedTotalQty: rmUsageIssuedTotal,
+    varianceTotalQty: rmUsageVarianceTotal,
+    accuracyPercent: rmUsageAccuracyPercent,
+    ratingLabel: ratingLabel14,
+  }
+
+  // Rule 18: Recipe Variance (Actual vs Scaled Recipe)
   rmExpectedTotal = Number(rmExpectedTotal.toFixed(2))
   rmActualTotal = Number(rmActualTotal.toFixed(2))
   rmExcessTotal = Number(rmExcessTotal.toFixed(2))
 
   let rmExcessPercent = 0
-  let rule14Score = 0
-  let ratingLabel14 = '⚪ No Raw Material Usage Data'
+  let rule18Score = 0
+  let ratingLabel18 = '⚪ No Recipe Variance Data'
 
   if (rmHasRequests) {
     if (rmExpectedTotal > 0) {
       rmExcessPercent = Number(((rmExcessTotal / rmExpectedTotal) * 100).toFixed(2))
       if (rmExcessTotal <= 0) {
-        rule14Score = 100
-        ratingLabel14 = '🌟 Optimal / Zero Waste'
+        rule18Score = 100
+        ratingLabel18 = '🌟 Optimal / Zero Waste'
       } else {
-        rule14Score = Math.max(0, Number((100 - rmExcessPercent).toFixed(2)))
-        if (rule14Score >= 90) ratingLabel14 = '🟢 Minor Variance (≤10% excess)'
-        else if (rule14Score >= 75) ratingLabel14 = '🟡 Moderate Over-Usage'
-        else if (rule14Score >= 60) ratingLabel14 = '🟠 High Wastage Alert'
-        else ratingLabel14 = '🔴 Critical Wastage'
+        rule18Score = Math.max(0, Number((100 - rmExcessPercent).toFixed(2)))
+        if (rule18Score >= 90) ratingLabel18 = '🟢 Minor Variance (≤10% excess)'
+        else if (rule18Score >= 75) ratingLabel18 = '🟡 Moderate Over-Usage'
+        else if (rule18Score >= 60) ratingLabel18 = '🟠 High Wastage Alert'
+        else ratingLabel18 = '🔴 Critical Wastage'
       }
     } else {
       rmExcessPercent = 100
-      rule14Score = 50
-      ratingLabel14 = '🟠 Unmatched Production Output'
+      rule18Score = 50
+      ratingLabel18 = '🟠 Unmatched Production Output'
     }
   } else if (rmExpectedTotal > 0) {
-    rule14Score = 100
-    ratingLabel14 = '🟢 Within Baseline (No Extra Request)'
+    rule18Score = 100
+    ratingLabel18 = '🟢 Within Recipe Baseline (No Extra Request)'
   }
 
-  const rmUsageConfigRule = getConfiguredRule('chef_raw_material_usage')
-  const rule14Result: Rule14ChefRawMaterialUsageResult = {
-    ruleTitle: rmUsageConfigRule?.title || '🥣 Raw Material Usage & Recipe Variance',
-    score: rule14Score,
+  const recipeVarianceConfigRule = getConfiguredRule('chef_recipe_variance')
+  const rule18Result: Rule18ChefRecipeVarianceResult = {
+    ruleTitle: recipeVarianceConfigRule?.title || '📐 Recipe Variance (Actual vs Scaled Recipe)',
+    score: rule18Score,
     trackedMaterialsCount: rmTrackedCount,
     overUsedMaterialsCount: rmOverUsedCount,
     withinLimitMaterialsCount: rmWithinLimitCount,
@@ -3136,7 +3436,7 @@ export async function calculateReportCardData(
     excessTotalQty: rmExcessTotal,
     excessPercent: rmExcessPercent,
     producedItemsCount: rmProducedItemsCount,
-    ratingLabel: ratingLabel14,
+    ratingLabel: ratingLabel18,
   }
 
   // ---------------------------------------------------------------------------
@@ -3438,10 +3738,13 @@ export async function calculateReportCardData(
   }
 
   const newChefCategories = new Set([
+    'chef_kitchen_qty',
+    'chef_stock_qty',
     'reviews',
     'chef_new_products',
     'chef_stock_time',
     'chef_raw_material_usage',
+    'chef_recipe_variance',
     'return_orders',
   ])
 
@@ -3472,15 +3775,20 @@ export async function calculateReportCardData(
   } else if (isChef) {
     if (isKitchenChef) {
       activeRuleScores.push(rule5Result.score, rule8Result.score)
+      if (!isRuleExplicitlyDisabled('chef_kitchen_qty')) activeRuleScores.push(rule16Result.score)
       if (!isRuleExplicitlyDisabled('reviews')) activeRuleScores.push(rule11Result.score)
       if (!isRuleExplicitlyDisabled('chef_new_products')) activeRuleScores.push(rule12Result.score)
     }
     if (isStockChef) {
       activeRuleScores.push(rule9Result.score, rule10Result.score)
+      if (!isRuleExplicitlyDisabled('chef_stock_qty')) activeRuleScores.push(rule17Result.score)
       if (!isRuleExplicitlyDisabled('chef_stock_time')) activeRuleScores.push(rule13Result.score)
     }
     if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('chef_raw_material_usage')) {
       activeRuleScores.push(rule14Result.score)
+    }
+    if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('chef_recipe_variance')) {
+      activeRuleScores.push(rule18Result.score)
     }
     if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('return_orders')) {
       activeRuleScores.push(rule15Result.score)
@@ -3672,8 +3980,27 @@ export async function calculateReportCardData(
       maxMarks: c8.maxMarks,
       score: c8.score,
       ratingLabel: rule8Result.ratingLabel,
-      summary: `₹${rule8Result.totalOutputValue.toLocaleString('en-IN')} prepared across ${rule8Result.totalItemsPrepared} dishes (${rule8Result.branchSharePercent}% of kitchen) • ${rule8Result.alertTag}`,
+      summary: `₹${rule8Result.totalOutputValue.toLocaleString('en-IN')} value prepared (${rule8Result.branchSharePercent}% of kitchen) • ${rule8Result.alertTag}`,
       details: rule8Result,
+    })
+  }
+
+  if (isKitchenChef && isRuleActive('chef_kitchen_qty', true)) {
+    const c16 = computeRuleScoreAndMax('chef_kitchen_qty', rule16Result.score, rule16Result.ruleTitle)
+    rule16Result.maxMarks = c16.maxMarks
+    rule16Result.marks = c16.score
+    rule16Result.ruleTitle = c16.title
+    if (c16.id) rule16Result.ruleId = c16.id
+
+    rulesList.push({
+      id: c16.id || 'rule-chef-kitchen-qty',
+      title: c16.title,
+      category: 'chef_kitchen_qty',
+      maxMarks: c16.maxMarks,
+      score: c16.score,
+      ratingLabel: rule16Result.ratingLabel,
+      summary: `${rule16Result.totalQtyPrepared} qty prepared across ${rule16Result.totalItemsPrepared} dishes (${rule16Result.branchSharePercent}% of kitchen) • ${rule16Result.alertTag}`,
+      details: rule16Result,
     })
   }
 
@@ -3710,8 +4037,27 @@ export async function calculateReportCardData(
       maxMarks: c10.maxMarks,
       score: c10.score,
       ratingLabel: rule10Result.ratingLabel,
-      summary: `₹${rule10Result.totalDispatchedValue.toLocaleString('en-IN')} dispatched across ${rule10Result.totalOrdersDispatched} orders (${rule10Result.branchSharePercent}% of stock) • ${rule10Result.alertTag}`,
+      summary: `₹${rule10Result.totalDispatchedValue.toLocaleString('en-IN')} value dispatched (${rule10Result.branchSharePercent}% of stock) • ${rule10Result.alertTag}`,
       details: rule10Result,
+    })
+  }
+
+  if (isStockChef && isRuleActive('chef_stock_qty', true)) {
+    const c17 = computeRuleScoreAndMax('chef_stock_qty', rule17Result.score, rule17Result.ruleTitle)
+    rule17Result.maxMarks = c17.maxMarks
+    rule17Result.marks = c17.score
+    rule17Result.ruleTitle = c17.title
+    if (c17.id) rule17Result.ruleId = c17.id
+
+    rulesList.push({
+      id: c17.id || 'rule-chef-stock-qty',
+      title: c17.title,
+      category: 'chef_stock_qty',
+      maxMarks: c17.maxMarks,
+      score: c17.score,
+      ratingLabel: rule17Result.ratingLabel,
+      summary: `${rule17Result.totalDispatchedQty} units dispatched across ${rule17Result.totalOrdersDispatched} orders (${rule17Result.branchSharePercent}% of stock) • ${rule17Result.alertTag}`,
+      details: rule17Result,
     })
   }
 
@@ -3802,12 +4148,40 @@ export async function calculateReportCardData(
       score: c14.score,
       ratingLabel: rule14Result.ratingLabel,
       summary:
-        rule14Result.actualUsedTotalQty > 0
-          ? `Used ${rule14Result.actualUsedTotalQty} vs ${rule14Result.expectedTotalQty} expected (${rule14Result.excessTotalQty > 0 ? `+${rule14Result.excessTotalQty} excess / ${rule14Result.excessPercent}%` : 'Within recipe baseline'})`
-          : rule14Result.expectedTotalQty > 0
-            ? `Expected ${rule14Result.expectedTotalQty} (0 extra requests)`
+        rule14Result.issuedTotalQty > 0
+          ? `Requested ${rule14Result.requestedTotalQty} vs ${rule14Result.issuedTotalQty} issued (${rule14Result.accuracyPercent}% match)`
+          : rule14Result.requestedTotalQty > 0
+            ? `Requested ${rule14Result.requestedTotalQty} (Pending Store Issue)`
             : '0 raw material requests recorded',
       details: rule14Result,
+    })
+  }
+
+  if ((isKitchenChef || isStockChef) && isRuleActive('chef_recipe_variance', true)) {
+    const c18 = computeRuleScoreAndMax(
+      'chef_recipe_variance',
+      rule18Result.score,
+      rule18Result.ruleTitle,
+    )
+    rule18Result.maxMarks = c18.maxMarks
+    rule18Result.marks = c18.score
+    rule18Result.ruleTitle = c18.title
+    if (c18.id) rule18Result.ruleId = c18.id
+
+    rulesList.push({
+      id: c18.id || 'rule-chef-recipe-variance',
+      title: c18.title,
+      category: 'chef_recipe_variance',
+      maxMarks: c18.maxMarks,
+      score: c18.score,
+      ratingLabel: rule18Result.ratingLabel,
+      summary:
+        rule18Result.actualUsedTotalQty > 0
+          ? `Used ${rule18Result.actualUsedTotalQty} vs ${rule18Result.expectedTotalQty} scaled recipe (${rule18Result.excessTotalQty > 0 ? `+${rule18Result.excessTotalQty} excess / ${rule18Result.excessPercent}%` : 'Within recipe baseline'})`
+          : rule18Result.expectedTotalQty > 0
+            ? `Expected ${rule18Result.expectedTotalQty} from recipes (0 extra requests)`
+            : '0 recipe variance data recorded',
+      details: rule18Result,
     })
   }
 
@@ -3851,12 +4225,15 @@ export async function calculateReportCardData(
     'billing_table',
     'billing_counter',
     'chef_kitchen_volume',
+    'chef_kitchen_qty',
     'chef_stock_fulfillment',
     'chef_stock_volume',
+    'chef_stock_qty',
     'reviews',
     'chef_new_products',
     'chef_stock_time',
     'chef_raw_material_usage',
+    'chef_recipe_variance',
     'return_orders',
   ])
 
@@ -4442,6 +4819,9 @@ export async function calculateReportCardData(
     rule13ChefStockTime: rule13Result,
     rule14ChefRawMaterialUsage: rule14Result,
     rule15ReturnOrders: rule15Result,
+    rule16ChefKitchenQty: rule16Result,
+    rule17ChefStockQty: rule17Result,
+    rule18ChefRecipeVariance: rule18Result,
     overallScore,
     totalScore,
     totalMaxMarks,

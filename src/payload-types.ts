@@ -229,6 +229,7 @@ export interface Config {
     'messages-chat': MessagesChat;
     'kot-time': KotTime;
     'chef-settings': ChefSetting;
+    'db2-dashboard': Db2Dashboard;
   };
   globalsSelect: {
     'database-sync-settings': DatabaseSyncSettingsSelect<false> | DatabaseSyncSettingsSelect<true>;
@@ -279,6 +280,7 @@ export interface Config {
     'messages-chat': MessagesChatSelect<false> | MessagesChatSelect<true>;
     'kot-time': KotTimeSelect<false> | KotTimeSelect<true>;
     'chef-settings': ChefSettingsSelect<false> | ChefSettingsSelect<true>;
+    'db2-dashboard': Db2DashboardSelect<false> | Db2DashboardSelect<true>;
   };
   locale: null;
   user: User & {
@@ -674,7 +676,8 @@ export interface User {
     | 'supervisor'
     | 'driver'
     | 'store_keeper'
-    | 'watcher';
+    | 'watcher'
+    | 'ai';
   /**
    * Optional secondary roles for staff who work across multiple apps (e.g. Waiter + Chef, or Cashier + Waiter) under one Employee & Attendance record.
    */
@@ -694,6 +697,7 @@ export interface User {
         | 'driver'
         | 'store_keeper'
         | 'watcher'
+        | 'ai'
       )[]
     | null;
   isKitchen?: boolean | null;
@@ -926,7 +930,8 @@ export interface Employee {
     | 'kitchen'
     | 'store_keeper'
     | 'account'
-    | 'watcher';
+    | 'watcher'
+    | 'ai';
   aadhaarPhoto?: (string | null) | Media;
   photo?: (string | null) | Media;
   updatedAt: string;
@@ -2887,11 +2892,42 @@ export interface Punchin {
   createdAt: string;
 }
 /**
+ * Choose an application (Tracker, Billing, Branch, Admin), specify its version (e.g. v7, v8), and upload the APK. The active build automatically updates that app’s live download & in-app update link.
+ *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "apk-files".
  */
 export interface ApkFile {
   id: string;
+  /**
+   * Select which Blackforest app this APK belongs to.
+   */
+  appKey: 'tracker' | 'billing' | 'branch' | 'admin';
+  /**
+   * Version tag for this build (e.g. v7, v8). Newer versions prompt in-app updates.
+   */
+  version: string;
+  /**
+   * When checked, this APK becomes the live download & in-app update target for the selected app.
+   */
+  isActive?: boolean | null;
+  /**
+   * When checked, users on older versions are required to update before continuing.
+   */
+  forceUpdate?: boolean | null;
+  /**
+   * Optional minimum version. Versions below this are blocked (defaults to this version when Force Update is checked).
+   */
+  minVersion?: string | null;
+  releaseNotes?: string | null;
+  /**
+   * Always serves the currently active build for this application.
+   */
+  downloadURL?: string | null;
+  /**
+   * Direct link to download this specific version.
+   */
+  versionDownloadURL?: string | null;
   prefix?: string | null;
   updatedAt: string;
   createdAt: string;
@@ -3163,8 +3199,15 @@ export interface ReportCardRule {
     | 'billing_table'
     | 'billing_counter'
     | 'chef_kitchen_volume'
+    | 'chef_kitchen_qty'
+    | 'chef_new_products'
     | 'chef_stock_fulfillment'
     | 'chef_stock_volume'
+    | 'chef_stock_qty'
+    | 'chef_stock_time'
+    | 'chef_raw_material_usage'
+    | 'chef_recipe_variance'
+    | 'return_orders'
     | 'hygiene'
     | 'reviews'
     | 'general';
@@ -3172,6 +3215,14 @@ export interface ReportCardRule {
    * Optional fixed ₹ sales quota for this rule. If left empty, benchmark defaults to Branch Average Sales per staff.
    */
   monthlySalesTarget?: number | null;
+  /**
+   * Optional fixed monthly dish/unit quantity target. If left empty, benchmark defaults to Branch Average Quantity per active chef.
+   */
+  monthlyVolumeTarget?: number | null;
+  /**
+   * Daily cutoff time (24h HH:mm IST, e.g. 10:00) by which Stock Chef must prepare & confirm stock orders.
+   */
+  stockCutoffTime?: string | null;
   /**
    * Maximum achievable score for this metric (e.g. 100). The formula below scales dynamically to this value.
    */
@@ -5054,6 +5105,14 @@ export interface PunchinSelect<T extends boolean = true> {
  * via the `definition` "apk-files_select".
  */
 export interface ApkFilesSelect<T extends boolean = true> {
+  appKey?: T;
+  version?: T;
+  isActive?: T;
+  forceUpdate?: T;
+  minVersion?: T;
+  releaseNotes?: T;
+  downloadURL?: T;
+  versionDownloadURL?: T;
   prefix?: T;
   updatedAt?: T;
   createdAt?: T;
@@ -5197,6 +5256,8 @@ export interface ReportCardRulesSelect<T extends boolean = true> {
   role?: T;
   category?: T;
   monthlySalesTarget?: T;
+  monthlyVolumeTarget?: T;
+  stockCutoffTime?: T;
   maxMarks?: T;
   updatedAt?: T;
   createdAt?: T;
@@ -5255,9 +5316,9 @@ export interface DatabaseSyncSetting {
    */
   targetDbUri?: string | null;
   /**
-   * Determines whether already synced records should be skipped or updated
+   * Smart Upsert updates status/amounts from DB 2 without downgrading Paid/Verified bills already updated in DB 1.
    */
-  syncMode?: ('insert_only' | 'upsert') | null;
+  syncMode?: ('upsert' | 'insert_only') | null;
   /**
    * Ensures uploaded raw material images and attachments are preserved in DB1
    */
@@ -5310,7 +5371,7 @@ export interface DatabaseSyncSetting {
   createdAt?: string | null;
 }
 /**
- * Second DB routing for reports, Message Chat, and collections: enter a Second DB MongoDB connection string, choose individual or all reports/collections, and toggle Read-Only vs Read & Edit mode.
+ * Configure Second DB routing for reports/collections and Current DB (MongoDB Read/Edit Mode) for the separate DB 2 dashboard tab.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "report-database-settings".
@@ -5383,6 +5444,125 @@ export interface ReportDatabaseSetting {
    * Choose "All Collections (Select All)" or individual collections. Selected collections route to and display the Second DB URL.
    */
   selectedCollections?:
+    | (
+        | 'all'
+        | 'apk-files'
+        | 'attendance'
+        | 'bank-statements'
+        | 'billing-customers'
+        | 'billings'
+        | 'branches'
+        | 'cakes'
+        | 'call-logs'
+        | 'categories'
+        | 'cctv-reports'
+        | 'closing-entries'
+        | 'companies'
+        | 'customers'
+        | 'dealer-billings'
+        | 'dealer-orders'
+        | 'dealers'
+        | 'departments'
+        | 'employees'
+        | 'expenses'
+        | 'instock-entries'
+        | 'kitchens'
+        | 'manager-closing-replies'
+        | 'media'
+        | 'message-attachments'
+        | 'message-receipts'
+        | 'message-threads'
+        | 'messages'
+        | 'production-requests'
+        | 'products'
+        | 'punchin'
+        | 'raw-material-billings'
+        | 'raw-material-categories'
+        | 'raw-material-dealers'
+        | 'raw-material-instock-entries'
+        | 'raw-materials'
+        | 'recipe-videos'
+        | 'recipes'
+        | 'report-card-rules'
+        | 'return-orders'
+        | 'reviews'
+        | 'stock-alerts'
+        | 'stock-orders'
+        | 'tables'
+        | 'task-columns'
+        | 'task-completions'
+        | 'task-photo-audits'
+        | 'tasks'
+        | 'users'
+        | 'waiter-calls'
+      )[]
+    | null;
+  /**
+   * When enabled, opening the DB 2 menu item shows the Payload dashboard connected to the MongoDB URL below in a new tab.
+   */
+  currentDbEnabled?: boolean | null;
+  /**
+   * Unchecked = Read-Only in DB 2 tab. Checked = Allows Read & Edit (create, update, delete) inside the DB 2 tab.
+   */
+  currentDbAllowEdit?: boolean | null;
+  /**
+   * MongoDB connection string opened when you click DB 2 in Settings (falls back to Second DB URI above if left blank).
+   */
+  currentDbUri?: string | null;
+  /**
+   * When checked, every report inside the DB 2 tab reads from the DB 2 MongoDB connection string.
+   */
+  currentDbSelectAllReports?: boolean | null;
+  /**
+   * Choose "All Reports (Select All)" or specific reports for the DB 2 tab.
+   */
+  currentDbSelectedReports?:
+    | (
+        | 'all'
+        | 'all-report'
+        | 'attendance'
+        | 'branch-billing'
+        | 'gst-report'
+        | 'time-wise'
+        | 'category-wise'
+        | 'product-wise'
+        | 'product-time'
+        | 'chef-report'
+        | 'closing-entry'
+        | 'waiter-wise'
+        | 'inventory'
+        | 'stock-order'
+        | 'afterstock-customer'
+        | 'instock-entry'
+        | 'accounts-bills'
+        | 'bill-summary'
+        | 'bank-statement-upload'
+        | 'other-products-inventory'
+        | 'raw-material-inventory'
+        | 'raw-material-billing'
+        | 'review'
+        | 'expense'
+        | 'dealer'
+        | 'return-order'
+        | 'report-card'
+        | 'report-graph'
+        | 'tally-export'
+        | 'dashboard'
+        | 'checking'
+        | 'messages-chat'
+        | 'work-tasks'
+        | 'work-gps'
+        | 'cctv-reports'
+      )[]
+    | null;
+  /**
+   * When checked, all collections inside the DB 2 tab load from the DB 2 MongoDB connection string.
+   */
+  currentDbSelectAllCollections?: boolean | null;
+  /**
+   * Choose "All Collections (Select All)" or individual collections to show in the DB 2 tab.
+   */
+  currentDbSelectedCollections?:
     | (
         | 'all'
         | 'apk-files'
@@ -7059,12 +7239,22 @@ export interface CustomerOfferSetting {
 export interface AppDownloadSetting {
   id: string;
   /**
-   * Add each app with name + APK upload. Every app gets a stable download URL you can share with teammates.
+   * Add or update each app with name, version, and APK upload. Every app keeps a stable download URL.
    */
   apps?:
     | {
         appName: string;
         apkFile?: (string | null) | ApkFile;
+        /**
+         * e.g. v7, v8, or 2.0.1
+         */
+        latestVersion?: string | null;
+        /**
+         * Optional minimum version below which users are forced to update.
+         */
+        minVersion?: string | null;
+        forceUpdate?: boolean | null;
+        releaseNotes?: string | null;
         /**
          * Share this link with teammates for this app.
          */
@@ -7250,6 +7440,7 @@ export interface MenuSetting {
               | 'closing-entry-report'
               | 'customer-offer-settings'
               | 'database-sync-settings'
+              | 'db2-dashboard'
               | 'expense-report'
               | 'factory-settings'
               | 'gst-report'
@@ -7385,6 +7576,17 @@ export interface ChefSetting {
   createdAt?: string | null;
 }
 /**
+ * Opens the Payload dashboard connected to DB 2 in a new browser tab.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "db2-dashboard".
+ */
+export interface Db2Dashboard {
+  id: string;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "database-sync-settings_select".
  */
@@ -7415,6 +7617,13 @@ export interface ReportDatabaseSettingsSelect<T extends boolean = true> {
   selectedReports?: T;
   selectAllCollections?: T;
   selectedCollections?: T;
+  currentDbEnabled?: T;
+  currentDbAllowEdit?: T;
+  currentDbUri?: T;
+  currentDbSelectAllReports?: T;
+  currentDbSelectedReports?: T;
+  currentDbSelectAllCollections?: T;
+  currentDbSelectedCollections?: T;
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;
@@ -8182,6 +8391,10 @@ export interface AppDownloadSettingsSelect<T extends boolean = true> {
     | {
         appName?: T;
         apkFile?: T;
+        latestVersion?: T;
+        minVersion?: T;
+        forceUpdate?: T;
+        releaseNotes?: T;
         downloadURL?: T;
         appKey?: T;
         id?: T;
@@ -8305,6 +8518,15 @@ export interface ChefSettingsSelect<T extends boolean = true> {
         stockCategories?: T;
         id?: T;
       };
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "db2-dashboard_select".
+ */
+export interface Db2DashboardSelect<T extends boolean = true> {
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;

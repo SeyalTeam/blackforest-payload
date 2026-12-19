@@ -157,6 +157,9 @@ export default function MessageChat() {
   const [threads, setThreads] = useState<MessageThread[]>([])
   const [selectedThread, setSelectedThread] = useState<MessageThread | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [selectedAssistant, setSelectedAssistant] = useState<'Maya' | 'Sarah' | null>(null)
+  const [currentUserRole, setCurrentUserRole] = useState<string>('')
+  const [userRoleLoaded, setUserRoleLoaded] = useState(false)
   const [liveVerificationByRecordKey, setLiveVerificationByRecordKey] = useState<Record<string, any>>({})
   const [searchQuery, setSearchQuery] = useState('')
   const [inputText, setInputText] = useState('')
@@ -778,7 +781,7 @@ export default function MessageChat() {
 
     try {
       const res = await fetch(
-        '/api/messages?where[thread][equals]=' + threadId + '&sort=seq&limit=200&depth=2',
+        '/api/messages?where[thread][equals]=' + threadId + '&sort=seq&limit=200&depth=1',
         {
           headers: { 'Content-Type': 'application/json', 'x-report-source': 'messages-chat' },
         },
@@ -797,9 +800,30 @@ export default function MessageChat() {
     }
   }, [fetchRejectionCardStatuses])
 
+  const canSendFromDashboard =
+    !userRoleLoaded || ['account', 'admin', 'superadmin'].includes(currentUserRole)
+
+  const getThreadAssistant = useCallback((thread: MessageThread): 'Maya' | 'Sarah' => {
+    const staffUser = resolveUser(thread.staffUser)
+    const role = (staffUser?.role || '').trim().toLowerCase().replace(/[\s_]+/g, '')
+    return role === 'chef' || role === 'kitchen' ? 'Maya' : 'Sarah'
+  }, [])
+
   // Initial load
   useEffect(() => {
     fetchThreads()
+    fetch('/api/users/me', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const role = data?.user?.role
+        if (typeof role === 'string') {
+          setCurrentUserRole(role.trim().toLowerCase())
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        setUserRoleLoaded(true)
+      })
   }, [fetchThreads])
 
   // Load messages & mark read when thread changes
@@ -835,15 +859,19 @@ export default function MessageChat() {
   // Filtered threads list:
   // - When NOT searching: show messaged participants only
   // - When SEARCHING: search across ALL participants (including unmessaged staff/employees) to message new persons
+  // - When Maya or Sarah is selected: restrict threads to Chef/Kitchen (Maya) or other roles (Sarah)
   const filteredThreads = useMemo(() => {
     const hasSearch = searchQuery.trim().length > 0
+    const roleScoped = selectedAssistant
+      ? threads.filter((t) => getThreadAssistant(t) === selectedAssistant)
+      : threads
 
     if (!hasSearch) {
-      return threads.filter((t) => Boolean(t.lastMessageAt || t.lastMessageText))
+      return roleScoped.filter((t) => Boolean(t.lastMessageAt || t.lastMessageText))
     }
 
     const q = searchQuery.toLowerCase().trim()
-    return threads.filter((t) => {
+    return roleScoped.filter((t) => {
       const pName = (t.participantName || '').toLowerCase()
       const emp = resolveEmployee(t.employee)
       const empName = (emp?.name || '').toLowerCase()
@@ -862,7 +890,14 @@ export default function MessageChat() {
         lastText.includes(q)
       )
     })
-  }, [threads, searchQuery])
+  }, [threads, searchQuery, selectedAssistant, getThreadAssistant])
+
+  useEffect(() => {
+    if (!selectedAssistant || !selectedThread) return
+    if (getThreadAssistant(selectedThread) !== selectedAssistant) {
+      setSelectedThread(filteredThreads[0] || null)
+    }
+  }, [selectedAssistant, selectedThread, filteredThreads, getThreadAssistant])
 
   // Handle File Selection
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -875,10 +910,16 @@ export default function MessageChat() {
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
     if (!selectedThread?.id) return
+    if (!canSendFromDashboard) {
+      setErrorMsg('Only Account, Admin, and Superadmin roles can send messages from the dashboard.')
+      return
+    }
 
     const textToSend = inputText.trim()
     const fileToSend = selectedFile
     if (!textToSend && !fileToSend) return
+
+    const sendAsAssistant = Boolean(selectedAssistant)
 
     // Immediately clear input fields for instant UI responsiveness
     setInputText('')
@@ -891,7 +932,7 @@ export default function MessageChat() {
       id: tempMsgId,
       thread: selectedThread.id,
       seq: messages.length + 1,
-      senderRole: 'admin',
+      senderRole: sendAsAssistant ? 'ai' : currentUserRole || 'admin',
       recipientAudience: 'staff',
       messageType: fileToSend
         ? fileToSend.type.startsWith('video/')
@@ -899,6 +940,7 @@ export default function MessageChat() {
           : 'image'
         : 'text',
       text: textToSend,
+      metadata: selectedAssistant ? { assistantName: selectedAssistant } : null,
       createdAt: new Date().toISOString(),
     }
 
@@ -938,6 +980,13 @@ export default function MessageChat() {
         thread: selectedThread.id,
         text: textToSend,
         recipientAudience: 'staff',
+      }
+
+      if (sendAsAssistant && selectedAssistant) {
+        payloadBody.metadata = {
+          assistantName: selectedAssistant,
+          sendAsAssistant: true,
+        }
       }
 
       if (attachmentId) {
@@ -985,6 +1034,7 @@ export default function MessageChat() {
     if (clean === 'admin') return 'Admin'
     if (clean === 'account') return 'Account'
     if (clean === 'watcher') return 'Watcher'
+    if (clean === 'ai') return 'AI'
     if (clean === 'store_keeper') return 'Store Keeper'
     if (clean === 'staff') return 'Staff'
     if (clean === 'cashier') return 'Cashier'
@@ -1085,15 +1135,70 @@ export default function MessageChat() {
     return 0
   }
 
+  const visibleMessages = useMemo(() => {
+    if (!selectedAssistant) return messages
+    return messages.filter((msg) => {
+      if (msg.recipientAudience === 'admins') return true
+      const msgAssistant =
+        msg.metadata?.assistantName ||
+        (selectedThread ? getThreadAssistant(selectedThread) : null)
+      return msgAssistant === selectedAssistant
+    })
+  }, [messages, selectedAssistant, selectedThread, getThreadAssistant])
+
   return (
     <div className="whatsapp-chat-container">
-      {/* Left Sidebar - Conversation Threads List */}
-      <div className="chat-sidebar">
-        <div className="sidebar-header">
+      {/* Full-Width Top Header */}
+      <div className="chat-top-header">
+        <div className="header-left-group">
           <div className="header-title">
             <MessageSquare size={22} />
             <span>Message Chat</span>
           </div>
+
+          <div className="assistant-switcher" role="group" aria-label="Assistant mode">
+            {(['Maya', 'Sarah'] as const).map((assistant) => {
+              const isActive = selectedAssistant === assistant
+              return (
+                <button
+                  key={assistant}
+                  type="button"
+                  className={
+                    'assistant-pill ' +
+                    assistant.toLowerCase() +
+                    (isActive ? ' active' : '')
+                  }
+                  onClick={() =>
+                    setSelectedAssistant((prev) => (prev === assistant ? null : assistant))
+                  }
+                  title={
+                    isActive
+                      ? `Showing & sending as ${assistant} (click to show all)`
+                      : `Filter & send messages as ${assistant}`
+                  }
+                >
+                  <span className="assistant-avatar-dot">{assistant[0]}</span>
+                  <span className="assistant-name">{assistant}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="header-right-group">
+          {selectedAssistant && (
+            <div className={'active-assistant-banner ' + selectedAssistant.toLowerCase()}>
+              <span>Sending &amp; showing: <strong>{selectedAssistant}</strong></span>
+              <button
+                type="button"
+                className="clear-assistant-btn"
+                onClick={() => setSelectedAssistant(null)}
+                title="Show all messages"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
           <button
             type="button"
             className={'refresh-btn' + (refreshing ? ' spinning' : '')}
@@ -1103,6 +1208,11 @@ export default function MessageChat() {
             <RefreshCw size={17} />
           </button>
         </div>
+      </div>
+
+      <div className="chat-main-layout">
+      {/* Left Sidebar - Conversation Threads List */}
+      <div className="chat-sidebar">
 
         {/* Search Input */}
         <div className="sidebar-search">
@@ -1243,17 +1353,31 @@ export default function MessageChat() {
             <div className="messages-viewport">
               {loadingMessages ? (
                 <div className="no-messages-selected">Loading message history...</div>
-              ) : messages.length === 0 ? (
+              ) : visibleMessages.length === 0 ? (
                 <div className="no-messages-selected">
                   <MessageSquare size={36} />
-                  <h3>No messages in this conversation yet</h3>
-                  <p>Send a message below to start chatting.</p>
+                  <h3>
+                    {selectedAssistant
+                      ? `No messages from ${selectedAssistant} yet`
+                      : 'No messages in this conversation yet'}
+                  </h3>
+                  <p>
+                    {selectedAssistant
+                      ? `Send a message below as ${selectedAssistant}, or click ${selectedAssistant} again to view all messages.`
+                      : 'Send a message below to start chatting.'}
+                  </p>
                 </div>
               ) : (
-                messages.map((msg) => {
+                visibleMessages.map((msg) => {
                   const sender = resolveUser(msg.senderUser)
-                  const senderName = sender?.name || sender?.email || 'User'
-                  const isOutgoing = msg.recipientAudience === 'staff' // Sent from Admin to Staff
+                  const isOutgoing = msg.recipientAudience === 'staff' // Sent from Admin/Accounts to Staff
+                  const assistantSender =
+                    (msg.senderRole === 'ai' || msg.messageType === 'report_rejection') &&
+                    (msg.metadata?.assistantName === 'Maya' ||
+                      msg.metadata?.assistantName === 'Sarah')
+                      ? msg.metadata.assistantName
+                      : null
+                  const senderName = assistantSender || sender?.name || sender?.email || 'User'
                   const attachmentObj = typeof msg.attachment === 'object' ? (msg.attachment as Attachment) : null
 
                   return (
@@ -1264,8 +1388,19 @@ export default function MessageChat() {
                       <div className="chat-bubble">
                         <div className="sender-header">
                           <span className="sender-name">{senderName}</span>
-                          <span className="role-inline-text">
-                            {formatRoleLabel(msg.senderRole)}
+                          <span
+                            className={
+                              'role-inline-text' +
+                              (assistantSender
+                                ? ' assistant-badge ' + assistantSender.toLowerCase()
+                                : '')
+                            }
+                          >
+                            {msg.senderRole === 'ai'
+                              ? 'AI'
+                              : assistantSender
+                                ? 'Assistant'
+                                : formatRoleLabel(msg.senderRole)}
                           </span>
                         </div>
 
@@ -1408,6 +1543,7 @@ export default function MessageChat() {
             </div>
 
             {/* Chat Input Bar */}
+            {canSendFromDashboard ? (
             <form className="chat-input-bar" onSubmit={handleSendMessage}>
               {selectedFile && (
                 <div className="attachment-preview-bar">
@@ -1452,7 +1588,11 @@ export default function MessageChat() {
                 <textarea
                   className="chat-textarea"
                   rows={1}
-                  placeholder="Type a message..."
+                  placeholder={
+                    selectedAssistant
+                      ? `Type a message as ${selectedAssistant}...`
+                      : 'Type a message...'
+                  }
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   onKeyDown={(e) => {
@@ -1473,6 +1613,19 @@ export default function MessageChat() {
                 </button>
               </div>
             </form>
+            ) : (
+              <div
+                className="chat-input-bar"
+                style={{
+                  padding: '12px 16px',
+                  textAlign: 'center',
+                  color: '#94a3b8',
+                  fontSize: '0.85rem',
+                }}
+              >
+                Read-only view: only Account, Admin, and Superadmin roles can send messages from the dashboard.
+              </div>
+            )}
           </>
         ) : (
           <div className="no-messages-selected" style={{ margin: 'auto' }}>
@@ -1483,6 +1636,7 @@ export default function MessageChat() {
             </p>
           </div>
         )}
+      </div>
       </div>
 
       {/* Active Call Modal Overlay */}

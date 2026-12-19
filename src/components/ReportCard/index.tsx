@@ -734,6 +734,7 @@ export default function ReportCardDashboard() {
           !chefAssignment.isKitchen &&
           (r.category === 'kot_time' ||
             r.category === 'chef_kitchen_volume' ||
+            r.category === 'chef_kitchen_qty' ||
             r.category === 'reviews' ||
             r.category === 'chef_new_products')
         ) {
@@ -743,6 +744,7 @@ export default function ReportCardDashboard() {
           !chefAssignment.isStock &&
           (r.category === 'chef_stock_fulfillment' ||
             r.category === 'chef_stock_volume' ||
+            r.category === 'chef_stock_qty' ||
             r.category === 'chef_stock_time')
         ) {
           return false
@@ -854,11 +856,20 @@ export default function ReportCardDashboard() {
             },
             {
               id: 'def-8',
-              title: '🍳 Kitchen Order Production Value & Volume',
+              title: '🍳 Kitchen Order Production Value (₹)',
               enabled: true,
               roles: ['chef', 'kitchen'],
               role: 'chef',
               category: 'chef_kitchen_volume',
+              maxMarks: 100,
+            },
+            {
+              id: 'def-16',
+              title: '🍽️ Kitchen Order Production Volume (Qty)',
+              enabled: true,
+              roles: ['chef', 'kitchen'],
+              role: 'chef',
+              category: 'chef_kitchen_qty',
               maxMarks: 100,
             },
             {
@@ -894,11 +905,20 @@ export default function ReportCardDashboard() {
             },
             {
               id: 'def-10',
-              title: '💰 Stock Order Production Value & Volume',
+              title: '💰 Stock Order Production Value (₹)',
               enabled: true,
               roles: ['chef', 'kitchen', 'store_keeper'],
               role: 'chef',
               category: 'chef_stock_volume',
+              maxMarks: 100,
+            },
+            {
+              id: 'def-17',
+              title: '📦 Stock Order Production Volume (Units)',
+              enabled: true,
+              roles: ['chef', 'kitchen', 'store_keeper'],
+              role: 'chef',
+              category: 'chef_stock_qty',
               maxMarks: 100,
             },
             {
@@ -916,11 +936,20 @@ export default function ReportCardDashboard() {
           rulesList.push(
             {
               id: 'def-14',
-              title: '🥣 Raw Material Usage & Recipe Variance',
+              title: '🥣 Raw Material Usage (Request vs Issued)',
               enabled: true,
               roles: ['chef', 'kitchen'],
               role: 'chef',
               category: 'chef_raw_material_usage',
+              maxMarks: 100,
+            },
+            {
+              id: 'def-18',
+              title: '📐 Recipe Variance (Actual vs Scaled Recipe)',
+              enabled: true,
+              roles: ['chef', 'kitchen'],
+              role: 'chef',
+              category: 'chef_recipe_variance',
               maxMarks: 100,
             },
             {
@@ -1210,6 +1239,58 @@ export default function ReportCardDashboard() {
         }
       }
 
+      // Use real Rule 16 Kitchen Qty data if category is chef_kitchen_qty
+      if (rule.category === 'chef_kitchen_qty' && activeReportData?.rule16ChefKitchenQty) {
+        return {
+          ...rule,
+          score: activeReportData.rule16ChefKitchenQty.score,
+          callSpeedDetails: null,
+          attendanceDetails: null,
+          tasksDetails: null,
+          billingDetails: null,
+          kotTimeDetails: null,
+          billingTableDetails: null,
+          billingCounterDetails: null,
+          kitchenVolumeDetails: null,
+          kitchenQtyDetails: activeReportData.rule16ChefKitchenQty,
+          stockFulfillmentDetails: null,
+          stockVolumeDetails: null,
+          stockQtyDetails: null,
+          reviewsDetails: null,
+          newProductsDetails: null,
+          stockTimeDetails: null,
+          rawMaterialUsageDetails: null,
+          recipeVarianceDetails: null,
+          returnOrdersDetails: null,
+        }
+      }
+
+      // Use real Rule 17 Stock Qty data if category is chef_stock_qty
+      if (rule.category === 'chef_stock_qty' && activeReportData?.rule17ChefStockQty) {
+        return {
+          ...rule,
+          score: activeReportData.rule17ChefStockQty.score,
+          callSpeedDetails: null,
+          attendanceDetails: null,
+          tasksDetails: null,
+          billingDetails: null,
+          kotTimeDetails: null,
+          billingTableDetails: null,
+          billingCounterDetails: null,
+          kitchenVolumeDetails: null,
+          kitchenQtyDetails: null,
+          stockFulfillmentDetails: null,
+          stockVolumeDetails: null,
+          stockQtyDetails: activeReportData.rule17ChefStockQty,
+          reviewsDetails: null,
+          newProductsDetails: null,
+          stockTimeDetails: null,
+          rawMaterialUsageDetails: null,
+          recipeVarianceDetails: null,
+          returnOrdersDetails: null,
+        }
+      }
+
       // Use real Rule 14 Raw Material Usage data if category is chef_raw_material_usage
       if (rule.category === 'chef_raw_material_usage' && activeReportData?.rule14ChefRawMaterialUsage) {
         return {
@@ -1223,12 +1304,41 @@ export default function ReportCardDashboard() {
           billingTableDetails: null,
           billingCounterDetails: null,
           kitchenVolumeDetails: null,
+          kitchenQtyDetails: null,
           stockFulfillmentDetails: null,
           stockVolumeDetails: null,
+          stockQtyDetails: null,
           reviewsDetails: null,
           newProductsDetails: null,
           stockTimeDetails: null,
           rawMaterialUsageDetails: activeReportData.rule14ChefRawMaterialUsage,
+          recipeVarianceDetails: null,
+          returnOrdersDetails: null,
+        }
+      }
+
+      // Use real Rule 18 Recipe Variance data if category is chef_recipe_variance
+      if (rule.category === 'chef_recipe_variance' && activeReportData?.rule18ChefRecipeVariance) {
+        return {
+          ...rule,
+          score: activeReportData.rule18ChefRecipeVariance.score,
+          callSpeedDetails: null,
+          attendanceDetails: null,
+          tasksDetails: null,
+          billingDetails: null,
+          kotTimeDetails: null,
+          billingTableDetails: null,
+          billingCounterDetails: null,
+          kitchenVolumeDetails: null,
+          kitchenQtyDetails: null,
+          stockFulfillmentDetails: null,
+          stockVolumeDetails: null,
+          stockQtyDetails: null,
+          reviewsDetails: null,
+          newProductsDetails: null,
+          stockTimeDetails: null,
+          rawMaterialUsageDetails: null,
+          recipeVarianceDetails: activeReportData.rule18ChefRecipeVariance,
           returnOrdersDetails: null,
         }
       }
@@ -1422,7 +1532,8 @@ export default function ReportCardDashboard() {
         if (isKitchenChef) {
           ruleScores.push(
             { key: 'kot_time', label: 'KOT Prep', score: kotTimeScore },
-            { key: 'chef_kitchen_volume', label: 'Kitchen Output', score: kitchenVolumeScore },
+            { key: 'chef_kitchen_volume', label: 'Kitchen Value', score: kitchenVolumeScore },
+            { key: 'chef_kitchen_qty', label: 'Kitchen Volume (Qty)', score: kitchenVolumeScore },
             { key: 'reviews', label: 'Reviews', score: 100 },
             { key: 'chef_new_products', label: 'New Products', score: 0 },
           )
@@ -1430,13 +1541,15 @@ export default function ReportCardDashboard() {
         if (isStockChef) {
           ruleScores.push(
             { key: 'chef_stock_fulfillment', label: 'Stock Fulfillment', score: stockFulfillmentScore },
-            { key: 'chef_stock_volume', label: 'Stock Production', score: stockVolumeScore },
+            { key: 'chef_stock_volume', label: 'Stock Value', score: stockVolumeScore },
+            { key: 'chef_stock_qty', label: 'Stock Volume (Units)', score: stockVolumeScore },
             { key: 'chef_stock_time', label: 'Stock Time SLA', score: 85 },
           )
         }
         if (isKitchenChef || isStockChef) {
           ruleScores.push(
             { key: 'chef_raw_material_usage', label: 'Raw Material Usage', score: 90 },
+            { key: 'chef_recipe_variance', label: 'Recipe Variance', score: 90 },
             { key: 'return_orders', label: 'Return Orders', score: 96 },
           )
         }
@@ -2455,6 +2568,35 @@ export default function ReportCardDashboard() {
                           </div>
                         </div>
                       )}
+                      {(rule as any).kitchenQtyDetails && (
+                        <div
+                          style={{
+                            marginTop: '0.45rem',
+                            fontSize: '0.82rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.25rem',
+                          }}
+                        >
+                          <div style={{ color: '#c2410c', fontWeight: 600 }}>
+                            🍽️ Kitchen Volume: {(rule as any).kitchenQtyDetails.totalQtyPrepared} qty prepared across {(rule as any).kitchenQtyDetails.totalItemsPrepared} dishes • Target: {(rule as any).kitchenQtyDetails.branchBenchmarkQty} qty ({(rule as any).kitchenQtyDetails.achievementPercent}% achieved)
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', fontSize: '0.75rem', marginTop: '0.1rem' }}>
+                            <span style={{ backgroundColor: '#fff7ed', color: '#c2410c', padding: '0.15rem 0.45rem', borderRadius: '4px', border: '1px solid #fed7aa' }}>
+                              🏢 Branch: {(rule as any).kitchenQtyDetails.branchSharePercent}% of {(rule as any).kitchenQtyDetails.branchTotalQty} qty
+                            </span>
+                            <span style={{ backgroundColor: '#eff6ff', color: '#1e40af', padding: '0.15rem 0.45rem', borderRadius: '4px', border: '1px solid #bfdbfe' }}>
+                              🏛️ Company: {(rule as any).kitchenQtyDetails.companySharePercent}% of {(rule as any).kitchenQtyDetails.companyTotalQty} qty
+                            </span>
+                            <span style={{ backgroundColor: '#f5f3ff', color: '#5b21b6', padding: '0.15rem 0.45rem', borderRadius: '4px', border: '1px solid #ddd6fe' }}>
+                              🌐 Overall: {(rule as any).kitchenQtyDetails.overallSharePercent}% of {(rule as any).kitchenQtyDetails.overallTotalQty} qty
+                            </span>
+                            <span style={{ fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', backgroundColor: '#fef3c7', color: '#92400e' }}>
+                              {(rule as any).kitchenQtyDetails.alertTag}
+                            </span>
+                          </div>
+                        </div>
+                      )}
                       {(rule as any).stockFulfillmentDetails && (
                         <div
                           style={{
@@ -2512,6 +2654,35 @@ export default function ReportCardDashboard() {
                           </div>
                         </div>
                       )}
+                      {(rule as any).stockQtyDetails && (
+                        <div
+                          style={{
+                            marginTop: '0.45rem',
+                            fontSize: '0.82rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.25rem',
+                          }}
+                        >
+                          <div style={{ color: '#0d9488', fontWeight: 600 }}>
+                            📦 Stock Volume: {(rule as any).stockQtyDetails.totalDispatchedQty} units dispatched across {(rule as any).stockQtyDetails.totalOrdersDispatched} orders • Quota: {(rule as any).stockQtyDetails.branchBenchmarkQty} units ({(rule as any).stockQtyDetails.achievementPercent}% achieved)
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', fontSize: '0.75rem', marginTop: '0.1rem' }}>
+                            <span style={{ backgroundColor: '#f0fdfa', color: '#0f766e', padding: '0.15rem 0.45rem', borderRadius: '4px', border: '1px solid #99f6e4' }}>
+                              🏢 Branch: {(rule as any).stockQtyDetails.branchSharePercent}% of {(rule as any).stockQtyDetails.branchTotalQty} units
+                            </span>
+                            <span style={{ backgroundColor: '#eff6ff', color: '#1e40af', padding: '0.15rem 0.45rem', borderRadius: '4px', border: '1px solid #bfdbfe' }}>
+                              🏛️ Company: {(rule as any).stockQtyDetails.companySharePercent}% of {(rule as any).stockQtyDetails.companyTotalQty} units
+                            </span>
+                            <span style={{ backgroundColor: '#f5f3ff', color: '#5b21b6', padding: '0.15rem 0.45rem', borderRadius: '4px', border: '1px solid #ddd6fe' }}>
+                              🌐 Overall: {(rule as any).stockQtyDetails.overallSharePercent}% of {(rule as any).stockQtyDetails.overallTotalQty} units
+                            </span>
+                            <span style={{ fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', backgroundColor: '#fef3c7', color: '#92400e' }}>
+                              {(rule as any).stockQtyDetails.alertTag}
+                            </span>
+                          </div>
+                        </div>
+                      )}
                       {(rule as any).reviewsDetails && (
                         <span
                           className="rule-detail-subtext"
@@ -2562,14 +2733,30 @@ export default function ReportCardDashboard() {
                           className="rule-detail-subtext"
                           style={{
                             fontSize: '0.82rem',
-                            color: (rule as any).rawMaterialUsageDetails.excessTotalQty > 0 ? '#dc2626' : '#059669',
+                            color: (rule as any).rawMaterialUsageDetails.varianceTotalQty > 0 ? '#d97706' : '#059669',
                             fontWeight: 500,
                             marginTop: '0.2rem',
                           }}
                         >
-                          🥣 Raw Material Usage: {(rule as any).rawMaterialUsageDetails.actualUsedTotalQty} used vs {(rule as any).rawMaterialUsageDetails.expectedTotalQty} scaled recipe expected
-                          {(rule as any).rawMaterialUsageDetails.excessTotalQty > 0
-                            ? ` (+${(rule as any).rawMaterialUsageDetails.excessTotalQty} excess / ${(rule as any).rawMaterialUsageDetails.excessPercent}% penalty)`
+                          🥣 Raw Material Usage:{' '}
+                          {(rule as any).rawMaterialUsageDetails.issuedTotalQty > 0
+                            ? `Requested ${(rule as any).rawMaterialUsageDetails.requestedTotalQty} vs ${(rule as any).rawMaterialUsageDetails.issuedTotalQty} issued (${(rule as any).rawMaterialUsageDetails.accuracyPercent}% match)`
+                            : `Requested ${(rule as any).rawMaterialUsageDetails.requestedTotalQty} (Pending Store Issue)`}
+                        </span>
+                      )}
+                      {(rule as any).recipeVarianceDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: (rule as any).recipeVarianceDetails.excessTotalQty > 0 ? '#dc2626' : '#059669',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          📐 Recipe Variance: {(rule as any).recipeVarianceDetails.actualUsedTotalQty} used vs {(rule as any).recipeVarianceDetails.expectedTotalQty} scaled recipe expected
+                          {(rule as any).recipeVarianceDetails.excessTotalQty > 0
+                            ? ` (+${(rule as any).recipeVarianceDetails.excessTotalQty} excess / ${(rule as any).recipeVarianceDetails.excessPercent}% penalty)`
                             : ' (Optimal / Zero Waste)'}
                         </span>
                       )}

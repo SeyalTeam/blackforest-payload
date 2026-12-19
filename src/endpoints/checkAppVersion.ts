@@ -1,26 +1,29 @@
 import type { PayloadHandler, PayloadRequest } from 'payload'
-import { enforceMinAppVersion } from '../utilities/appVersionGuard'
+import { resolveAppVersionStatus } from '../utilities/appVersionGuard'
 
 /**
- * GET /api/check-app-version
+ * GET /api/check-app-version?appKey=tracker
  *
- * The Flutter app calls this endpoint on startup and in the heartbeat to
- * check whether its version is still supported.
+ * The Flutter apps call this endpoint on startup, in heartbeats, and from
+ * the in-app Settings -> App Update menu to check for new APK releases.
  *
- * - No X-App-Version header  → 200 { allowed: true }  (non-app clients always pass)
- * - Version >= minVersion     → 200 { allowed: true }
- * - Version <  minVersion     → 426 { error, message, clientVersion, minVersion }
+ * - Version <  minVersion     → 426 { error: 'app_version_outdated', allowed: false, downloadUrl, latestVersion, ... }
+ * - Version >= minVersion     → 200 { allowed: true, hasUpdate, latestVersion, downloadUrl, ... }
  */
 export const checkAppVersionHandler: PayloadHandler = async (
   req: PayloadRequest,
 ): Promise<Response> => {
-  const blocked = await enforceMinAppVersion(req)
-  if (blocked) return blocked
+  const status = await resolveAppVersionStatus(req)
 
-  const clientVersion = req.headers.get('x-app-version')?.trim() ?? null
+  if (!status.allowed) {
+    return Response.json(
+      {
+        error: 'app_version_outdated',
+        ...status,
+      },
+      { status: 426 },
+    )
+  }
 
-  return Response.json({
-    allowed: true,
-    clientVersion,
-  })
+  return Response.json(status)
 }
