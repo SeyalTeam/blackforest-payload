@@ -15,16 +15,22 @@ export const DatabaseSyncActions: React.FC = () => {
   let formSourceDbUri: string | undefined
   let formTargetDbUri: string | undefined
   let formCollections: string[] | undefined
+  let formSyncMode: 'insert_only' | 'upsert' | undefined
+  let formSyncMedia: boolean | undefined
 
   try {
     const formValues = useFormFields(([fields]) => ({
       sourceDbUri: fields['sourceDbUri']?.value as string,
       targetDbUri: fields['targetDbUri']?.value as string,
       collections: fields['collections']?.value as string[],
+      syncMode: fields['syncMode']?.value as 'insert_only' | 'upsert' | undefined,
+      syncMedia: fields['syncMedia']?.value as boolean | undefined,
     }))
     formSourceDbUri = formValues.sourceDbUri
     formTargetDbUri = formValues.targetDbUri
     formCollections = formValues.collections
+    formSyncMode = formValues.syncMode
+    formSyncMedia = formValues.syncMedia
   } catch {
     // If rendered outside FormContext, fall back gracefully
   }
@@ -40,6 +46,8 @@ export const DatabaseSyncActions: React.FC = () => {
       if (formSourceDbUri) payloadBody.sourceDbUri = formSourceDbUri
       if (formTargetDbUri) payloadBody.targetDbUri = formTargetDbUri
       if (formCollections && formCollections.length > 0) payloadBody.collections = formCollections
+      if (formSyncMode) payloadBody.syncMode = formSyncMode
+      if (typeof formSyncMedia === 'boolean') payloadBody.syncMedia = formSyncMedia
 
       const res = await fetch('/api/trigger-database-sync', {
         method: 'POST',
@@ -257,8 +265,8 @@ export const DatabaseSyncActions: React.FC = () => {
                 <th style={{ padding: '8px 12px', borderBottom: '1px solid #cbd5e1' }}>Collection</th>
                 <th style={{ padding: '8px 12px', borderBottom: '1px solid #cbd5e1' }}>DB 2 Total</th>
                 <th style={{ padding: '8px 12px', borderBottom: '1px solid #cbd5e1' }}>DB 1 Before</th>
-                <th style={{ padding: '8px 12px', borderBottom: '1px solid #cbd5e1' }}>Newly Added</th>
-                <th style={{ padding: '8px 12px', borderBottom: '1px solid #cbd5e1' }}>Skipped (Existing)</th>
+                <th style={{ padding: '8px 12px', borderBottom: '1px solid #cbd5e1' }}>Newly Added / Updated</th>
+                <th style={{ padding: '8px 12px', borderBottom: '1px solid #cbd5e1' }}>Skipped / Preserved</th>
                 <th style={{ padding: '8px 12px', borderBottom: '1px solid #cbd5e1' }}>DB 1 Total Now</th>
               </tr>
             </thead>
@@ -272,11 +280,22 @@ export const DatabaseSyncActions: React.FC = () => {
                         ({d.matchedCollection})
                       </span>
                     )}
+                    {d.errors && (
+                      <div style={{ fontSize: '11px', color: '#b45309', marginTop: '2px' }}>
+                        {d.errors}
+                      </div>
+                    )}
                   </td>
                   <td style={{ padding: '8px 12px' }}>{d.sourceCount}</td>
                   <td style={{ padding: '8px 12px' }}>{d.targetCountBefore}</td>
-                  <td style={{ padding: '8px 12px', color: '#16a34a', fontWeight: 600 }}>+{d.inserted}</td>
-                  <td style={{ padding: '8px 12px', color: '#64748b' }}>{d.skipped}</td>
+                  <td style={{ padding: '8px 12px', color: '#16a34a', fontWeight: 600 }}>
+                    +{d.inserted}
+                    {d.updated > 0 ? ` (${d.updated} upd)` : ''}
+                  </td>
+                  <td style={{ padding: '8px 12px', color: '#64748b' }}>
+                    {d.skipped}
+                    {d.conflicts > 0 ? ` (${d.conflicts} dup)` : ''}
+                  </td>
                   <td style={{ padding: '8px 12px', fontWeight: 600 }}>{d.targetCountAfter}</td>
                 </tr>
               ))}
