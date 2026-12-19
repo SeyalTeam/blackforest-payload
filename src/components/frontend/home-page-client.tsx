@@ -44,8 +44,8 @@ import {
 import { applySectionPrice } from "@/lib/price-utils";
 
 const HOME_CACHE_KEY_PREFIX = "blackforest-order-web-home-data-v4:";
-const HOME_CACHE_TTL_MS = 90 * 1000;
-const HOME_REFRESH_INTERVAL_MS = 30_000;
+const HOME_CACHE_TTL_MS = 15 * 1000;
+const HOME_REFRESH_INTERVAL_MS = 5_000;
 const FAVORITE_ORDER_KEY_PREFIX = "blackforest-order-web-favorite-categories-order-v1:";
 const FAVORITE_PRODUCT_ORDER_KEY_PREFIX =
   "blackforest-order-web-favorite-products-order-v1:";
@@ -348,7 +348,7 @@ function writeCachedHomeData(branchId: string, data: HomePageData) {
 
 async function fetchHomeDataForBranch(targetBranchId: string) {
   const suffix = targetBranchId ? `?branchId=${encodeURIComponent(targetBranchId)}` : "";
-  const response = await fetch(`/api/home-data${suffix}`);
+  const response = await fetch(`/api/home-data${suffix}`, { cache: "no-store" });
   if (!response.ok) {
     throw new Error("Failed to load homepage data");
   }
@@ -526,9 +526,9 @@ export default function HomePageClient({
 
       if (cachedData || initialDataForBranch) {
         setIsLoading(false);
-        return;
+      } else {
+        setIsLoading(true);
       }
-      setIsLoading(true);
 
       try {
         const payload = await fetchHomeDataForBranch(branchId);
@@ -597,13 +597,18 @@ export default function HomePageClient({
         void refreshHomeData();
       }
     };
+    const handleWindowFocus = () => {
+      void refreshHomeData();
+    };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
 
     return () => {
       isDisposed = true;
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
     };
   }, [branchId]);
 

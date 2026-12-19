@@ -11,6 +11,7 @@ import type {
 } from "@/lib/order-types";
 
 import { resolveApiTokenForBranch } from "@/lib/api-token";
+import { getMenuCacheVersion } from "@/utilities/menuCache";
 import { getPublicServerURL } from "@/utilities/serverUrl";
 import {
   isPointInsideGeofence,
@@ -584,7 +585,7 @@ async function fetchInventorySnapshotsByProduct(
 
         try {
           const response = await fetch(`${API_BASE}/reports/inventory?${params.toString()}`, {
-            next: { revalidate: 300 },
+            next: { revalidate: 10 },
             signal: AbortSignal.timeout(INVENTORY_FETCH_TIMEOUT_MS),
           });
 
@@ -967,7 +968,7 @@ async function fetchJson(path: string, overrideBranchId?: string) {
   try {
     const response = await fetch(`${API_BASE}${path}`, {
       headers,
-      next: { revalidate: 5 },
+      cache: "no-store",
     });
 
     if (!response.ok) {
@@ -1796,20 +1797,23 @@ async function buildHomePageData(branchId: string): Promise<HomePageData> {
 }
 
 const getCachedHomePageData = unstable_cache(
-  async (branchId: string) => buildHomePageData(branchId),
-  ["home-page-data-v4"],
-  { revalidate: 120 },
+  async (branchId: string, _menuVersion: number) => buildHomePageData(branchId),
+  ["home-page-data-v5"],
+  { revalidate: 15 },
 );
 
 export async function getHomePageData(inputBranchId?: string): Promise<HomePageData> {
   const branchId = readText(inputBranchId) || DEFAULT_BRANCH_ID;
-  return getCachedHomePageData(branchId);
+  return getCachedHomePageData(branchId, getMenuCacheVersion());
 }
 
 export async function getCategoriesPageData(
   inputBranchId?: string,
 ): Promise<CategoriesPageData> {
-  return getCachedCategoriesPageData(readText(inputBranchId) || DEFAULT_BRANCH_ID);
+  return getCachedCategoriesPageData(
+    readText(inputBranchId) || DEFAULT_BRANCH_ID,
+    getMenuCacheVersion(),
+  );
 }
 
 async function buildCategoriesPageData(
@@ -1836,9 +1840,9 @@ async function buildCategoriesPageData(
 }
 
 const getCachedCategoriesPageData = unstable_cache(
-  async (branchId: string) => buildCategoriesPageData(branchId),
-  ["categories-page-data-v3"],
-  { revalidate: 60 },
+  async (branchId: string, _menuVersion: number) => buildCategoriesPageData(branchId),
+  ["categories-page-data-v4"],
+  { revalidate: 30 },
 );
 
 async function buildProductsPageData(
@@ -1886,10 +1890,14 @@ async function buildProductsPageData(
 }
 
 const getCachedProductsPageData = unstable_cache(
-  async (categoryId: string, branchId: string, categoryName: string) =>
-    buildProductsPageData(categoryId, branchId, categoryName),
-  ["products-page-data-v1"],
-  { revalidate: 20 },
+  async (
+    categoryId: string,
+    branchId: string,
+    categoryName: string,
+    _menuVersion: number,
+  ) => buildProductsPageData(categoryId, branchId, categoryName),
+  ["products-page-data-v2"],
+  { revalidate: 10 },
 );
 
 export async function getProductsPageData(
@@ -1904,5 +1912,10 @@ export async function getProductsPageData(
 
   const branchId = readText(inputBranchId) || DEFAULT_BRANCH_ID;
   const categoryName = readText(inputCategoryName);
-  return getCachedProductsPageData(normalizedCategoryId, branchId, categoryName);
+  return getCachedProductsPageData(
+    normalizedCategoryId,
+    branchId,
+    categoryName,
+    getMenuCacheVersion(),
+  );
 }

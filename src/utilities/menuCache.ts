@@ -1,9 +1,22 @@
 import { Payload } from 'payload'
 
+const MENU_CACHE_VERSION_KEY = '__bfMenuCacheVersion'
+
+const globalCacheState = globalThis as typeof globalThis & {
+  [MENU_CACHE_VERSION_KEY]?: number
+}
+
 let cachedMenu: {
   products: Record<string, any>[]
   categories: Record<string, any>[]
 } | null = null
+
+export const getMenuCacheVersion = (): number => {
+  if (typeof globalCacheState[MENU_CACHE_VERSION_KEY] !== 'number') {
+    globalCacheState[MENU_CACHE_VERSION_KEY] = 1
+  }
+  return globalCacheState[MENU_CACHE_VERSION_KEY]
+}
 
 export const getCachedMenu = async (payload: Payload) => {
   if (cachedMenu) {
@@ -41,4 +54,5 @@ export const getCachedMenu = async (payload: Payload) => {
 export const invalidateMenuCache = () => {
   console.log('[Cache] Invalidation hook triggered! Clearing menu cache.')
   cachedMenu = null
+  globalCacheState[MENU_CACHE_VERSION_KEY] = getMenuCacheVersion() + 1
 }

@@ -8,7 +8,7 @@ export async function GET(request: NextRequest) {
     const payload = await getHomePageData(branchId);
     return Response.json(payload, {
       headers: {
-        "Cache-Control": "public, max-age=5, stale-while-revalidate=30",
+        "Cache-Control": "no-store",
         ...corsHeaders(request),
       },
     });
