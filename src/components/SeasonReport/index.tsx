@@ -1156,94 +1156,36 @@ export default function SeasonReport() {
               )}
             </table>
           </div>
-        </div>
-
-        {/* Right Total Summary Card */}
-        <aside className="summary-card" aria-label="Total Summary">
-          <div className="summary-head">
-            <h3><TrendingUp size={16} /> Total Summary</h3>
-            {activeScopeLabel && <span className="summary-scope-pill">{activeScopeLabel}</span>}
-          </div>
-
-          <div className="summary-section">
-            <span className="summary-section-label">Last Season</span>
-            <div className="summary-box-grid">
-              <div className="sum-box sum-lavender">
-                <span className="sum-label">Production</span>
-                <strong className="sum-val">{fmtNum(lsProd)} <small>Units</small></strong>
-                <span className="sum-sub">{fmtAmt(lsProdAmt)}</span>
-              </div>
-              <div className="sum-box sum-rose">
-                <span className="sum-label">Sales</span>
-                <strong className="sum-val">{fmtNum(lsSales)} <small>Units</small></strong>
-                <span className="sum-sub">{fmtAmt(lsSalesAmt)}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="summary-section">
-            <span className="summary-section-label">This Year Targets</span>
-            <div className="summary-box-grid">
-              <div className="sum-box sum-sky">
-                <span className="sum-label">Prod. Target</span>
-                <strong className="sum-val">{fmtNum(totalProdTarget)} <small>Units</small></strong>
-              </div>
-              <div className="sum-box sum-indigo">
-                <span className="sum-label">Sales Target</span>
-                <strong className="sum-val">{fmtNum(totalSalesTarget)} <small>Units</small></strong>
-              </div>
-            </div>
-          </div>
-
-          <div className="summary-section">
-            <span className="summary-section-label">This Year Actuals</span>
-            <div className="summary-box-grid">
-              <div className="sum-box sum-teal">
-                <div className="sum-top">
-                  <span className="sum-label">Production</span>
-                  <span className="sum-badge">{prodTargetPct}%</span>
-                </div>
-                <strong className="sum-val">{fmtNum(tyProd)} <small>Units</small></strong>
-                <span className="sum-sub">{fmtAmt(tyProdAmt)}</span>
-              </div>
-              <div className="sum-box sum-mint">
-                <div className="sum-top">
-                  <span className="sum-label">Sales</span>
-                  <span className="sum-badge">{salesTargetPct}%</span>
-                </div>
-                <strong className="sum-val">{fmtNum(tySales)} <small>Units</small></strong>
-                <span className="sum-sub">{fmtAmt(tySalesAmt)}</span>
-              </div>
-            </div>
-          </div>
 
           {isEditingTargets && (
             <div className="db-entry-box">
               <h4><Database size={14} /> Database Connections</h4>
-              <label className="db-input-group">
-                <span>Last Season DB URL</span>
-                <input
-                  type="text"
-                  value={lastSeasonDbUri}
-                  onChange={(e) => setLastSeasonDbUri(e.target.value)}
-                  placeholder="mongodb+srv://... (Leave blank for no data)"
-                />
-              </label>
-              <label className="db-input-group">
-                <span>This Year DB URL</span>
-                <input
-                  type="text"
-                  value={thisYearDbUri}
-                  onChange={(e) => setThisYearDbUri(e.target.value)}
-                  placeholder="mongodb+srv://... (Leave blank for no data)"
-                />
-              </label>
-              <button type="button" className="btn-apply-db" onClick={handleApplyAndSaveDbs} disabled={loading || saving}>
-                <RefreshCw size={13} className={loading ? 'spin' : ''} /> {saving ? 'Saving...' : 'Apply & Save DBs'}
-              </button>
+              <div className="db-inputs-row">
+                <label className="db-input-group">
+                  <span>Last Season DB URL</span>
+                  <input
+                    type="text"
+                    value={lastSeasonDbUri}
+                    onChange={(e) => setLastSeasonDbUri(e.target.value)}
+                    placeholder="mongodb+srv://... (Leave blank for no data)"
+                  />
+                </label>
+                <label className="db-input-group">
+                  <span>This Year DB URL</span>
+                  <input
+                    type="text"
+                    value={thisYearDbUri}
+                    onChange={(e) => setThisYearDbUri(e.target.value)}
+                    placeholder="mongodb+srv://... (Leave blank for no data)"
+                  />
+                </label>
+                <button type="button" className="btn-apply-db" onClick={handleApplyAndSaveDbs} disabled={loading || saving}>
+                  <RefreshCw size={13} className={loading ? 'spin' : ''} /> {saving ? 'Saving...' : 'Apply & Save DBs'}
+                </button>
+              </div>
             </div>
           )}
-        </aside>
+        </div>
       </div>
     </div>
   )
