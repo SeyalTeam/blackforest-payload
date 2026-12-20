@@ -159,7 +159,7 @@ export type FinancialStreamTheme = {
 }
 
 export type FinancialStreamItem = {
-  id: 'sales' | 'expense' | 'stock_order' | 'return_order' | 'salary' | 'other_products'
+  id: 'profit' | 'expense' | 'stock_order' | 'return_order' | 'salary' | 'other_products'
   name: string
   code: string
   amount: number
@@ -946,32 +946,40 @@ export default function AllReport() {
     return [...withSales].sort((a, b) => b.totalAmount - a.totalAmount)[0]
   }, [displayedHourlyPoints])
 
-  // 6 Financial Streams: Sales, Expense, Stock Order, Return Order, Salary, Other Products
+  // 6 Financial Streams: Profit (Sales minus all outflows), Expense, Stock Order, Other Products, Return Order, Salary
+  const totalOutflows =
+    (totals.totalExpenses || 0) +
+    (totals.totalStockOrderReceivedAmount || 0) +
+    (totals.totalReturns || 0) +
+    (totals.totalSalary || 0) +
+    (totals.totalDealerBillingAmount || 0)
+  const netProfit = (totals.totalAmount || 0) - totalOutflows
+
   const financialStreams: FinancialStreamItem[] = useMemo(() => {
-    const salesAmt = totals.totalAmount || 0
     const expenseAmt = totals.totalExpenses || 0
     const stockOrderAmt = totals.totalStockOrderReceivedAmount || 0
     const returnAmt = totals.totalReturns || 0
     const salaryAmt = totals.totalSalary || 0
     const otherProductAmt = totals.totalDealerBillingAmount || 0
+    const profitAmt = Math.max(0, netProfit)
 
     const totalFlow =
-      salesAmt + expenseAmt + stockOrderAmt + returnAmt + salaryAmt + otherProductAmt
+      profitAmt + expenseAmt + stockOrderAmt + returnAmt + salaryAmt + otherProductAmt
 
     const rawStreams: Array<{
-      id: 'sales' | 'expense' | 'stock_order' | 'return_order' | 'salary' | 'other_products'
+      id: 'profit' | 'expense' | 'stock_order' | 'return_order' | 'salary' | 'other_products'
       name: string
       code: string
       amount: number
       theme: FinancialStreamTheme
     }> = [
       {
-        id: 'sales',
-        name: 'Sales',
-        code: 'SALE',
-        amount: salesAmt,
+        id: 'profit',
+        name: 'Profit',
+        code: 'PRFT',
+        amount: profitAmt,
         theme: {
-          name: 'Emerald Sales',
+          name: 'Emerald Profit',
           bg: 'rgba(5, 150, 105, 0.04)',
           activeBg: 'rgba(5, 150, 105, 0.16)',
           border: '#10b981',
@@ -1059,7 +1067,7 @@ export default function AllReport() {
       }
     })
   }, [
-    totals.totalAmount,
+    netProfit,
     totals.totalExpenses,
     totals.totalStockOrderReceivedAmount,
     totals.totalReturns,
@@ -1362,12 +1370,12 @@ export default function AllReport() {
     })
 
     let orderedSlices: FinancialStreamItem[]
-    if (byId.sales && byId.return_order && byId.expense && !byId.stock_order && !byId.other_products) {
+    if (byId.profit && byId.return_order && byId.expense && !byId.stock_order && !byId.other_products) {
       // If neither stock order nor other products exist to separate return_order & expense, place salary between them
-      orderedSlices = [byId.sales, byId.return_order, byId.salary, byId.expense].filter(Boolean)
+      orderedSlices = [byId.profit, byId.return_order, byId.salary, byId.expense].filter(Boolean)
     } else {
       const template = [
-        'sales',
+        'profit',
         'return_order',
         'stock_order',
         'expense',
@@ -1733,7 +1741,7 @@ export default function AllReport() {
           </div>
         </div>
 
-        {/* RIGHT CARD: FINANCIAL ALLOCATION (SALES, EXPENSE, STOCK ORDER, RETURN ORDER, SALARY) */}
+        {/* RIGHT CARD: FINANCIAL ALLOCATION (PROFIT, EXPENSE, STOCK ORDER, RETURN ORDER, SALARY, OTHER PRODUCTS) */}
         <div className="ar-card ar-card-allocation">
           {/* Header */}
           <div className="ar-card-header">
@@ -1975,7 +1983,7 @@ export default function AllReport() {
                               fontSize="12.5"
                               fontFamily="inherit"
                             >
-                              {activeSl.percentage}% of Flow · Click to Reset
+                              {activeSl.percentage}% of {netProfit >= 0 && totals.totalAmount > 0 ? 'Sales' : 'Outflow'} · Click to Reset
                             </text>
                           </>
                         )
@@ -1993,7 +2001,7 @@ export default function AllReport() {
                           letterSpacing="0.08em"
                           fontFamily="inherit"
                         >
-                          FINANCIAL FLOW
+                          {netProfit >= 0 && totals.totalAmount > 0 ? 'TOTAL SALES' : 'TOTAL OUTFLOW'}
                         </text>
 
                         {/* Middle Amount: Formatted INR in Black, sized so it never collides */}
@@ -2015,12 +2023,14 @@ export default function AllReport() {
                           x={cx}
                           y={cy + 36}
                           textAnchor="middle"
-                          fill="#64748b"
+                          fill={netProfit < 0 ? '#dc2626' : '#64748b'}
                           fontWeight="700"
                           fontSize="12.5"
                           fontFamily="inherit"
                         >
-                          {activeStreamSlices.length > 0
+                          {netProfit < 0
+                            ? `Loss: ${formatINR(Math.abs(netProfit))}`
+                            : activeStreamSlices.length > 0
                             ? `${activeStreamSlices.length} Active Stream${activeStreamSlices.length > 1 ? 's' : ''}`
                             : '6 Financial Streams'}
                         </text>
@@ -2055,7 +2065,7 @@ export default function AllReport() {
                   </button>
                 </div>
               ) : (
-                <span>Click any slice to focus · Total 6 operational streams</span>
+                <span>Click any slice to focus · Profit &amp; 5 operational cost streams</span>
               )}
             </div>
           </div>

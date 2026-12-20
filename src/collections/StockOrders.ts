@@ -461,17 +461,25 @@ const StockOrders: CollectionConfig = {
 
             // Set timestamps and handle skipped steps
             if (operation === 'create') {
-              if (item.requiredQty > 0) item.requiredDate = now
+              if (item.requiredQty > 0) {
+                item.requiredDate = now
+                if (req.user) item.requiredUpdatedBy = req.user.id
+              }
               if (item.sendingQty > 0) item.sendingDate = now
               if (item.confirmedQty > 0) item.confirmedDate = now
               if (item.pickedQty > 0) item.pickedDate = now
-              if (item.receivedQty > 0) item.receivedDate = now
+              if (item.receivedQty > 0) {
+                item.receivedDate = now
+                if (req.user) item.receivedUpdatedBy = req.user.id
+              }
 
               // FORCE status to ordered
               item.status = 'ordered'
             } else if (operation === 'update') {
-              if (item.requiredQty !== originalItem?.requiredQty && item.requiredQty > 0)
+              if (item.requiredQty !== originalItem?.requiredQty && item.requiredQty > 0) {
                 item.requiredDate = now
+                if (req.user) item.requiredUpdatedBy = req.user.id
+              }
 
               // Logic for automation based on Chef's update (sendingQty)
               if (item.sendingQty !== originalItem?.sendingQty && item.sendingQty > 0) {
@@ -523,6 +531,7 @@ const StockOrders: CollectionConfig = {
                 }
                 if (item.receivedQty !== originalItem?.receivedQty && item.receivedQty > 0) {
                   item.receivedDate = now
+                  if (req.user) item.receivedUpdatedBy = req.user.id
                   item.status = 'received'
                 }
               }
@@ -592,6 +601,13 @@ const StockOrders: CollectionConfig = {
           label: 'Required Date',
           type: 'date',
           admin: { readOnly: true, date: { pickerAppearance: 'dayAndTime' } },
+        },
+        {
+          name: 'requiredUpdatedBy',
+          label: 'Updated By',
+          type: 'relationship',
+          relationTo: 'users',
+          admin: { readOnly: true },
         },
 
         // Sending
@@ -691,6 +707,13 @@ const StockOrders: CollectionConfig = {
           label: 'Received Date',
           type: 'date',
           admin: { readOnly: true, date: { pickerAppearance: 'dayAndTime' } },
+        },
+        {
+          name: 'receivedUpdatedBy',
+          label: 'Updated By',
+          type: 'relationship',
+          relationTo: 'users',
+          admin: { readOnly: true },
         },
 
         // Difference

@@ -162,7 +162,6 @@ import {
   ReportDatabaseSettings,
   syncReportDatabaseCollectionOptions,
 } from './globals/ReportDatabaseSettings'
-import { Db2DashboardGlobal } from './globals/Db2Dashboard'
 import { triggerDatabaseSyncHandler } from './endpoints/triggerDatabaseSync'
 import { testReportSecondDbHandler } from './endpoints/testReportSecondDb'
 import { createCollectionSecondDbHook, withReportSecondDb } from './utilities/reportSecondDb'
@@ -687,7 +686,6 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     MessagesChatGlobal,
     KotTimeGlobal,
     ChefSettingsGlobal,
-    Db2DashboardGlobal,
   ]
 
   // All Collections
@@ -772,7 +770,6 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       beforeNavLinks: [
         '/components/AdminCollapsedNavBehavior/index.tsx#default',
         '/components/AdminCollectionsNavLink/index.tsx#default',
-        '/components/Db2NavBridge/index.tsx#default',
       ],
     },
   },

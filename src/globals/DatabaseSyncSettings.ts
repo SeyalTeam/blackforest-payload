@@ -78,22 +78,20 @@ export const DatabaseSyncSettings: GlobalConfig = {
           name: 'syncMode',
           type: 'select',
           label: 'Sync Strategy / Duplicate Handling',
-          defaultValue: 'upsert',
+          defaultValue: 'insert_only',
           options: [
-            {
-              label:
-                'Smart Upsert (Insert new, update changed records, preserve Paid & Verified records in DB 1)',
-              value: 'upsert',
-            },
             {
               label: 'Only New Records (Skip existing - Do NOT overwrite already synced data)',
               value: 'insert_only',
             },
+            {
+              label: 'Upsert (Insert new and update modified records)',
+              value: 'upsert',
+            },
           ],
           admin: {
             width: '50%',
-            description:
-              'Smart Upsert updates status/amounts from DB 2 without downgrading Paid/Verified bills already updated in DB 1.',
+            description: 'Determines whether already synced records should be skipped or updated',
           },
         },
         {

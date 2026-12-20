@@ -229,7 +229,6 @@ export interface Config {
     'messages-chat': MessagesChat;
     'kot-time': KotTime;
     'chef-settings': ChefSetting;
-    'db2-dashboard': Db2Dashboard;
   };
   globalsSelect: {
     'database-sync-settings': DatabaseSyncSettingsSelect<false> | DatabaseSyncSettingsSelect<true>;
@@ -280,7 +279,6 @@ export interface Config {
     'messages-chat': MessagesChatSelect<false> | MessagesChatSelect<true>;
     'kot-time': KotTimeSelect<false> | KotTimeSelect<true>;
     'chef-settings': ChefSettingsSelect<false> | ChefSettingsSelect<true>;
-    'db2-dashboard': Db2DashboardSelect<false> | Db2DashboardSelect<true>;
   };
   locale: null;
   user: User & {
@@ -5371,7 +5369,7 @@ export interface DatabaseSyncSetting {
   createdAt?: string | null;
 }
 /**
- * Configure Second DB routing for reports/collections and Current DB (MongoDB Read/Edit Mode) for the separate DB 2 dashboard tab.
+ * Second DB routing for reports, Message Chat, and collections: enter a Second DB MongoDB connection string, choose individual or all reports/collections, and toggle Read-Only vs Read & Edit mode.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "report-database-settings".
@@ -5444,125 +5442,6 @@ export interface ReportDatabaseSetting {
    * Choose "All Collections (Select All)" or individual collections. Selected collections route to and display the Second DB URL.
    */
   selectedCollections?:
-    | (
-        | 'all'
-        | 'apk-files'
-        | 'attendance'
-        | 'bank-statements'
-        | 'billing-customers'
-        | 'billings'
-        | 'branches'
-        | 'cakes'
-        | 'call-logs'
-        | 'categories'
-        | 'cctv-reports'
-        | 'closing-entries'
-        | 'companies'
-        | 'customers'
-        | 'dealer-billings'
-        | 'dealer-orders'
-        | 'dealers'
-        | 'departments'
-        | 'employees'
-        | 'expenses'
-        | 'instock-entries'
-        | 'kitchens'
-        | 'manager-closing-replies'
-        | 'media'
-        | 'message-attachments'
-        | 'message-receipts'
-        | 'message-threads'
-        | 'messages'
-        | 'production-requests'
-        | 'products'
-        | 'punchin'
-        | 'raw-material-billings'
-        | 'raw-material-categories'
-        | 'raw-material-dealers'
-        | 'raw-material-instock-entries'
-        | 'raw-materials'
-        | 'recipe-videos'
-        | 'recipes'
-        | 'report-card-rules'
-        | 'return-orders'
-        | 'reviews'
-        | 'stock-alerts'
-        | 'stock-orders'
-        | 'tables'
-        | 'task-columns'
-        | 'task-completions'
-        | 'task-photo-audits'
-        | 'tasks'
-        | 'users'
-        | 'waiter-calls'
-      )[]
-    | null;
-  /**
-   * When enabled, opening the DB 2 menu item shows the Payload dashboard connected to the MongoDB URL below in a new tab.
-   */
-  currentDbEnabled?: boolean | null;
-  /**
-   * Unchecked = Read-Only in DB 2 tab. Checked = Allows Read & Edit (create, update, delete) inside the DB 2 tab.
-   */
-  currentDbAllowEdit?: boolean | null;
-  /**
-   * MongoDB connection string opened when you click DB 2 in Settings (falls back to Second DB URI above if left blank).
-   */
-  currentDbUri?: string | null;
-  /**
-   * When checked, every report inside the DB 2 tab reads from the DB 2 MongoDB connection string.
-   */
-  currentDbSelectAllReports?: boolean | null;
-  /**
-   * Choose "All Reports (Select All)" or specific reports for the DB 2 tab.
-   */
-  currentDbSelectedReports?:
-    | (
-        | 'all'
-        | 'all-report'
-        | 'attendance'
-        | 'branch-billing'
-        | 'gst-report'
-        | 'time-wise'
-        | 'category-wise'
-        | 'product-wise'
-        | 'product-time'
-        | 'chef-report'
-        | 'closing-entry'
-        | 'waiter-wise'
-        | 'inventory'
-        | 'stock-order'
-        | 'afterstock-customer'
-        | 'instock-entry'
-        | 'accounts-bills'
-        | 'bill-summary'
-        | 'bank-statement-upload'
-        | 'other-products-inventory'
-        | 'raw-material-inventory'
-        | 'raw-material-billing'
-        | 'review'
-        | 'expense'
-        | 'dealer'
-        | 'return-order'
-        | 'report-card'
-        | 'report-graph'
-        | 'tally-export'
-        | 'dashboard'
-        | 'checking'
-        | 'messages-chat'
-        | 'work-tasks'
-        | 'work-gps'
-        | 'cctv-reports'
-      )[]
-    | null;
-  /**
-   * When checked, all collections inside the DB 2 tab load from the DB 2 MongoDB connection string.
-   */
-  currentDbSelectAllCollections?: boolean | null;
-  /**
-   * Choose "All Collections (Select All)" or individual collections to show in the DB 2 tab.
-   */
-  currentDbSelectedCollections?:
     | (
         | 'all'
         | 'apk-files'
@@ -7440,7 +7319,6 @@ export interface MenuSetting {
               | 'closing-entry-report'
               | 'customer-offer-settings'
               | 'database-sync-settings'
-              | 'db2-dashboard'
               | 'expense-report'
               | 'factory-settings'
               | 'gst-report'
@@ -7576,17 +7454,6 @@ export interface ChefSetting {
   createdAt?: string | null;
 }
 /**
- * Opens the Payload dashboard connected to DB 2 in a new browser tab.
- *
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "db2-dashboard".
- */
-export interface Db2Dashboard {
-  id: string;
-  updatedAt?: string | null;
-  createdAt?: string | null;
-}
-/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "database-sync-settings_select".
  */
@@ -7617,13 +7484,6 @@ export interface ReportDatabaseSettingsSelect<T extends boolean = true> {
   selectedReports?: T;
   selectAllCollections?: T;
   selectedCollections?: T;
-  currentDbEnabled?: T;
-  currentDbAllowEdit?: T;
-  currentDbUri?: T;
-  currentDbSelectAllReports?: T;
-  currentDbSelectedReports?: T;
-  currentDbSelectAllCollections?: T;
-  currentDbSelectedCollections?: T;
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;
@@ -8518,15 +8378,6 @@ export interface ChefSettingsSelect<T extends boolean = true> {
         stockCategories?: T;
         id?: T;
       };
-  updatedAt?: T;
-  createdAt?: T;
-  globalType?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "db2-dashboard_select".
- */
-export interface Db2DashboardSelect<T extends boolean = true> {
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;

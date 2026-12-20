@@ -84,25 +84,7 @@ export interface CachedSettings {
   selectedReports: Set<string>
   selectAllCollections: boolean
   selectedCollections: Set<string>
-  // Current DB (MongoDB Read / Edit Mode for DB 2 Tab)
-  currentDbEnabled: boolean
-  currentDbAllowEdit: boolean
-  currentDbUri: string
-  currentDbSelectAllReports: boolean
-  currentDbSelectedReports: Set<string>
-  currentDbSelectAllCollections: boolean
-  currentDbSelectedCollections: Set<string>
   fetchedAt: number
-}
-
-export interface EffectiveDbRoutingConfig {
-  enabled: boolean
-  allowEdit: boolean
-  uri: string
-  selectAllReports: boolean
-  selectedReports: Set<string>
-  selectAllCollections: boolean
-  selectedCollections: Set<string>
 }
 
 interface CachedSecondaryInstance {
@@ -114,8 +96,8 @@ interface CachedSecondaryInstance {
 
 const SETTINGS_CACHE_TTL_MS = 5000
 let settingsCache: CachedSettings | null = null
-const secondaryCacheByUri = new Map<string, CachedSecondaryInstance>()
-const pendingSecondaryByUri = new Map<string, Promise<CachedSecondaryInstance>>()
+let secondaryCache: CachedSecondaryInstance | null = null
+let pendingSecondaryConnect: { uri: string; promise: Promise<CachedSecondaryInstance> } | null = null
 
 export function invalidateReportDatabaseSettingsCache(): void {
   settingsCache = null
@@ -132,11 +114,6 @@ export function maskMongoUri(uri: string): string {
   return trimmed.replace(/^(mongodb(?:\+srv)?:\/\/[^:/?#]+:)([^@]+)(@)/i, '$1****$3')
 }
 
-function toStringSet(raw: unknown): Set<string> {
-  if (!Array.isArray(raw)) return new Set<string>()
-  return new Set<string>(raw.filter((item): item is string => typeof item === 'string' && item.length > 0))
-}
-
 export async function getReportDatabaseSettings(payload: Payload): Promise<CachedSettings> {
   const now = Date.now()
   if (settingsCache && now - settingsCache.fetchedAt < SETTINGS_CACHE_TTL_MS) {
@@ -151,28 +128,28 @@ export async function getReportDatabaseSettings(payload: Payload): Promise<Cache
       context: { skipSecondDb: true },
     })) as Record<string, any> | null
 
+    const enabled = Boolean(doc?.enabled)
+    const allowEdit = Boolean(doc?.allowEdit)
     const secondDbUri = typeof doc?.secondDbUri === 'string' ? doc.secondDbUri.trim() : ''
-    const currentDbUri = typeof doc?.currentDbUri === 'string' ? doc.currentDbUri.trim() : ''
+    const selectAllReports = Boolean(doc?.selectAllReports)
+    const rawReports = Array.isArray(doc?.selectedReports) ? doc.selectedReports : []
+    const selectedReports = new Set<string>(
+      rawReports.filter((item): item is string => typeof item === 'string' && item.length > 0),
+    )
+    const selectAllCollections = Boolean(doc?.selectAllCollections)
+    const rawCollections = Array.isArray(doc?.selectedCollections) ? doc.selectedCollections : []
+    const selectedCollections = new Set<string>(
+      rawCollections.filter((item): item is string => typeof item === 'string' && item.length > 0),
+    )
 
     settingsCache = {
-      enabled: Boolean(doc?.enabled),
-      allowEdit: Boolean(doc?.allowEdit),
+      enabled,
+      allowEdit,
       secondDbUri,
-      selectAllReports: Boolean(doc?.selectAllReports),
-      selectedReports: toStringSet(doc?.selectedReports),
-      selectAllCollections: Boolean(doc?.selectAllCollections),
-      selectedCollections: toStringSet(doc?.selectedCollections),
-      currentDbEnabled: doc?.currentDbEnabled === undefined ? true : Boolean(doc?.currentDbEnabled),
-      currentDbAllowEdit: Boolean(doc?.currentDbAllowEdit),
-      currentDbUri,
-      currentDbSelectAllReports:
-        doc?.currentDbSelectAllReports === undefined ? true : Boolean(doc?.currentDbSelectAllReports),
-      currentDbSelectedReports: toStringSet(doc?.currentDbSelectedReports),
-      currentDbSelectAllCollections:
-        doc?.currentDbSelectAllCollections === undefined
-          ? true
-          : Boolean(doc?.currentDbSelectAllCollections),
-      currentDbSelectedCollections: toStringSet(doc?.currentDbSelectedCollections),
+      selectAllReports,
+      selectedReports,
+      selectAllCollections,
+      selectedCollections,
       fetchedAt: now,
     }
   } catch {
@@ -184,13 +161,6 @@ export async function getReportDatabaseSettings(payload: Payload): Promise<Cache
       selectedReports: new Set<string>(),
       selectAllCollections: false,
       selectedCollections: new Set<string>(),
-      currentDbEnabled: true,
-      currentDbAllowEdit: false,
-      currentDbUri: '',
-      currentDbSelectAllReports: true,
-      currentDbSelectedReports: new Set<string>(),
-      currentDbSelectAllCollections: true,
-      currentDbSelectedCollections: new Set<string>(),
       fetchedAt: now,
     }
   }
@@ -198,112 +168,42 @@ export async function getReportDatabaseSettings(payload: Payload): Promise<Cache
   return settingsCache
 }
 
-type HeaderReadable =
-  | { headers?: Headers | { get?: (name: string) => string | null } }
-  | Headers
-  | null
-  | undefined
-
-function readHeaderValue(source: HeaderReadable, name: string): string | null {
-  try {
-    if (!source) return null
-    const hdrs = ('headers' in source ? source.headers : source) as
-      | { get?: (key: string) => string | null }
-      | null
-      | undefined
-    if (!hdrs || typeof hdrs.get !== 'function') return null
-    const val = hdrs.get(name)
-    return typeof val === 'string' && val.trim().length > 0 ? val.trim() : null
-  } catch {
-    return null
-  }
-}
-
-export function isDb2TabRequest(source?: HeaderReadable): boolean {
-  const modeHeader = readHeaderValue(source, 'x-bf-db-mode')
-  if (modeHeader === 'db2') return true
-
-  const nextUrl = readHeaderValue(source, 'next-url') || readHeaderValue(source, 'x-invoke-path')
-  if (nextUrl && (nextUrl === '/db2' || nextUrl.startsWith('/db2/'))) return true
-
-  const referer = readHeaderValue(source, 'referer')
-  if (referer) {
-    try {
-      const refPath = new URL(referer).pathname
-      if (refPath === '/db2' || refPath.startsWith('/db2/')) {
-        return true
-      }
-    } catch {
-      if (referer.includes('/db2/')) return true
-    }
-  }
-
-  return false
-}
-
-export function resolveEffectiveRoutingConfig(
-  settings: CachedSettings,
-  isDb2Tab = false,
-): EffectiveDbRoutingConfig {
-  if (isDb2Tab) {
-    return {
-      enabled: settings.currentDbEnabled,
-      allowEdit: settings.currentDbAllowEdit,
-      uri: settings.currentDbUri || settings.secondDbUri,
-      selectAllReports: settings.currentDbSelectAllReports,
-      selectedReports: settings.currentDbSelectedReports,
-      selectAllCollections: settings.currentDbSelectAllCollections,
-      selectedCollections: settings.currentDbSelectedCollections,
-    }
-  }
-
-  return {
-    enabled: settings.enabled,
-    allowEdit: settings.allowEdit,
-    uri: settings.secondDbUri,
-    selectAllReports: settings.selectAllReports,
-    selectedReports: settings.selectedReports,
-    selectAllCollections: settings.selectAllCollections,
-    selectedCollections: settings.selectedCollections,
-  }
-}
-
 export function isReportRoutedToSecondDb(
   settings: CachedSettings,
   reportKey: string,
-  isDb2Tab = false,
 ): boolean {
-  const cfg = resolveEffectiveRoutingConfig(settings, isDb2Tab)
-  if (!cfg.enabled || !cfg.uri) return false
-  return cfg.selectAllReports || cfg.selectedReports.has('all') || cfg.selectedReports.has(reportKey)
+  if (!settings.enabled || !settings.secondDbUri) return false
+  return (
+    settings.selectAllReports ||
+    settings.selectedReports.has('all') ||
+    settings.selectedReports.has(reportKey)
+  )
 }
 
 export function isCollectionRoutedToSecondDb(
   settings: CachedSettings,
   collectionSlug: string,
   headerReportSource?: string | null,
-  isDb2Tab = false,
 ): boolean {
-  const cfg = resolveEffectiveRoutingConfig(settings, isDb2Tab)
-  if (!cfg.enabled || !cfg.uri) return false
+  if (!settings.enabled || !settings.secondDbUri) return false
   if (EXCLUDED_COLLECTION_SLUGS.has(collectionSlug)) return false
 
   if (
-    cfg.selectAllCollections ||
-    cfg.selectedCollections.has('all') ||
-    cfg.selectedCollections.has(collectionSlug)
+    settings.selectAllCollections ||
+    settings.selectedCollections.has('all') ||
+    settings.selectedCollections.has(collectionSlug)
   ) {
     return true
   }
 
-  if (headerReportSource && isReportRoutedToSecondDb(settings, headerReportSource, isDb2Tab)) {
+  if (headerReportSource && isReportRoutedToSecondDb(settings, headerReportSource)) {
     return true
   }
 
   const mappedReports = COLLECTION_TO_REPORT_MAP[collectionSlug]
   if (mappedReports) {
     for (const reportKey of mappedReports) {
-      if (isReportRoutedToSecondDb(settings, reportKey, isDb2Tab)) {
+      if (isReportRoutedToSecondDb(settings, reportKey)) {
         return true
       }
     }
@@ -312,22 +212,18 @@ export function isCollectionRoutedToSecondDb(
   return false
 }
 
-function createReadOnlyError(operation: string, isDb2Tab = false): Error {
-  const sectionName = isDb2Tab
-    ? 'Current DB (DB 2 Tab)'
-    : 'Report Database Settings'
+function createReadOnlyError(operation: string): Error {
   return new Error(
-    `Second DB is in Read-Only mode; "${operation}" is not allowed. Enable "Allow Read & Edit" in ${sectionName} to edit.`,
+    `Second DB is read-only for reports and collections; "${operation}" is not allowed. Enable "Allow Read & Edit" in Report Database Settings to edit.`,
   )
 }
 
 async function buildSecondaryInstance(
   primaryPayload: Payload,
   secondDbUri: string,
-  isDb2Tab = false,
 ): Promise<CachedSecondaryInstance> {
   if (!isValidMongoUri(secondDbUri)) {
-    throw new Error('Invalid MongoDB URI. Must start with mongodb:// or mongodb+srv://')
+    throw new Error('Invalid Second DB MongoDB URI. Must start with mongodb:// or mongodb+srv://')
   }
 
   const connection = await mongoose
@@ -376,16 +272,16 @@ async function buildSecondaryInstance(
   ) as Payload
   ;(readOnlyPayload as any).__isSecondaryPayload = true
   ;(readOnlyPayload as any).create = async () => {
-    throw createReadOnlyError('create', isDb2Tab)
+    throw createReadOnlyError('create')
   }
   ;(readOnlyPayload as any).update = async () => {
-    throw createReadOnlyError('update', isDb2Tab)
+    throw createReadOnlyError('update')
   }
   ;(readOnlyPayload as any).delete = async () => {
-    throw createReadOnlyError('delete', isDb2Tab)
+    throw createReadOnlyError('delete')
   }
   ;(readOnlyPayload as any).updateGlobal = async () => {
-    throw createReadOnlyError('updateGlobal', isDb2Tab)
+    throw createReadOnlyError('updateGlobal')
   }
 
   return {
@@ -403,39 +299,51 @@ export async function getSecondaryPayload(
 ): Promise<Payload> {
   const normalizedUri = secondDbUri.trim()
 
-  const existing = secondaryCacheByUri.get(normalizedUri)
-  if (existing && existing.connection.readyState === 1) {
-    return allowEdit ? existing.basePayload : existing.readOnlyPayload
+  if (
+    secondaryCache &&
+    secondaryCache.uri === normalizedUri &&
+    secondaryCache.connection.readyState === 1
+  ) {
+    return allowEdit ? secondaryCache.basePayload : secondaryCache.readOnlyPayload
   }
 
-  const pending = pendingSecondaryByUri.get(normalizedUri)
-  if (pending) {
-    const instance = await pending
+  if (pendingSecondaryConnect && pendingSecondaryConnect.uri === normalizedUri) {
+    const instance = await pendingSecondaryConnect.promise
     return allowEdit ? instance.basePayload : instance.readOnlyPayload
   }
 
+  const previousCache = secondaryCache
   const connectPromise = (async () => {
     const instance = await buildSecondaryInstance(primaryPayload, normalizedUri)
-    if (existing && existing.connection !== instance.connection) {
-      existing.connection.close().catch(() => {})
+
+    if (previousCache && previousCache.connection !== instance.connection) {
+      previousCache.connection.close().catch(() => {})
     }
-    secondaryCacheByUri.set(normalizedUri, instance)
+
+    secondaryCache = instance
     return instance
   })()
 
-  pendingSecondaryByUri.set(normalizedUri, connectPromise)
+  pendingSecondaryConnect = { uri: normalizedUri, promise: connectPromise }
   try {
     const instance = await connectPromise
     return allowEdit ? instance.basePayload : instance.readOnlyPayload
   } finally {
-    if (pendingSecondaryByUri.get(normalizedUri) === connectPromise) {
-      pendingSecondaryByUri.delete(normalizedUri)
+    if (pendingSecondaryConnect?.promise === connectPromise) {
+      pendingSecondaryConnect = null
     }
   }
 }
 
 function getHeaderReportSource(req: PayloadRequest): string | null {
-  return readHeaderValue(req, 'x-report-source')
+  try {
+    const headerVal =
+      typeof req.headers?.get === 'function' ? req.headers.get('x-report-source') : null
+    const trimmed = typeof headerVal === 'string' ? headerVal.trim() : ''
+    return trimmed.length > 0 ? trimmed : null
+  } catch {
+    return null
+  }
 }
 
 function createSecondaryRequest(req: PayloadRequest, secondaryPayload: Payload): PayloadRequest {
@@ -459,26 +367,27 @@ export async function getReportRequest(
     return req
   }
 
-  const isDb2Tab = isDb2TabRequest(req)
   const settings = await getReportDatabaseSettings(req.payload)
-  const cfg = resolveEffectiveRoutingConfig(settings, isDb2Tab)
-  if (!cfg.enabled || !cfg.uri) {
+  if (!settings.enabled || !settings.secondDbUri) {
     return req
   }
 
   const headerSource = getHeaderReportSource(req)
   const keys = Array.isArray(reportKey) ? reportKey : [reportKey]
   const shouldUseSecondDb = headerSource
-    ? isReportRoutedToSecondDb(settings, headerSource, isDb2Tab) ||
-      (headerSource === 'bill-summary' &&
-        isReportRoutedToSecondDb(settings, 'accounts-bills', isDb2Tab))
-    : keys.some((key) => isReportRoutedToSecondDb(settings, key, isDb2Tab))
+    ? isReportRoutedToSecondDb(settings, headerSource) ||
+      (headerSource === 'bill-summary' && isReportRoutedToSecondDb(settings, 'accounts-bills'))
+    : keys.some((key) => isReportRoutedToSecondDb(settings, key))
 
   if (!shouldUseSecondDb) {
     return req
   }
 
-  const secondaryPayload = await getSecondaryPayload(req.payload, cfg.uri, cfg.allowEdit)
+  const secondaryPayload = await getSecondaryPayload(
+    req.payload,
+    settings.secondDbUri,
+    settings.allowEdit,
+  )
   return createSecondaryRequest(req, secondaryPayload)
 }
 
@@ -488,7 +397,6 @@ export function withReportSecondDb(
   options?: { requireEdit?: boolean },
 ): PayloadHandler {
   return async (req: PayloadRequest): Promise<Response> => {
-    const isDb2Tab = isDb2TabRequest(req)
     let effectiveReq: PayloadRequest
     try {
       effectiveReq = await getReportRequest(req, reportKey)
@@ -508,10 +416,14 @@ export function withReportSecondDb(
 
     if (options?.requireEdit && (effectiveReq.payload as any)?.__isSecondaryPayload) {
       const settings = await getReportDatabaseSettings(req.payload)
-      const cfg = resolveEffectiveRoutingConfig(settings, isDb2Tab)
-      if (!cfg.allowEdit) {
-        const msg = createReadOnlyError('edit', isDb2Tab).message
-        return Response.json({ error: msg, message: msg }, { status: 403 })
+      if (!settings.allowEdit) {
+        return Response.json(
+          {
+            error: createReadOnlyError('edit').message,
+            message: createReadOnlyError('edit').message,
+          },
+          { status: 403 },
+        )
       }
     }
 
@@ -535,17 +447,14 @@ export function createCollectionSecondDbHook(
       return args
     }
 
-    const isDb2Tab = isDb2TabRequest(req)
     const settings = await getReportDatabaseSettings(req.payload)
-    const cfg = resolveEffectiveRoutingConfig(settings, isDb2Tab)
     const headerReportSource = getHeaderReportSource(req)
-
-    if (!isCollectionRoutedToSecondDb(settings, collectionSlug, headerReportSource, isDb2Tab)) {
+    if (!isCollectionRoutedToSecondDb(settings, collectionSlug, headerReportSource)) {
       return args
     }
 
-    if (!cfg.allowEdit && ['create', 'update', 'delete'].includes(operation)) {
-      throw new APIError(createReadOnlyError(operation, isDb2Tab).message, 403)
+    if (!settings.allowEdit && ['create', 'update', 'delete'].includes(operation)) {
+      throw new APIError(createReadOnlyError(operation).message, 403)
     }
 
     const primaryTxId = (req as any).transactionID
@@ -558,7 +467,11 @@ export function createCollectionSecondDbHook(
       delete (req as any).transactionID
     }
 
-    const secondaryPayload = await getSecondaryPayload(req.payload, cfg.uri, cfg.allowEdit)
+    const secondaryPayload = await getSecondaryPayload(
+      req.payload,
+      settings.secondDbUri,
+      settings.allowEdit,
+    )
     const secondaryReq = createSecondaryRequest(req, secondaryPayload)
     return {
       ...args,
@@ -576,7 +489,7 @@ export async function testSecondDbConnection(secondDbUri: string): Promise<{
 }> {
   const uri = secondDbUri.trim()
   if (!uri) {
-    return { success: false, error: 'Please enter a MongoDB connection string.' }
+    return { success: false, error: 'Please enter a Second DB MongoDB connection string.' }
   }
   if (!isValidMongoUri(uri)) {
     return {
@@ -614,7 +527,6 @@ export async function testSecondDbConnection(secondDbUri: string): Promise<{
       'categories',
       'dealers',
       'dealer-billings',
-      'raw-material-billings',
       'messages',
       'message-threads',
       'message-receipts',
