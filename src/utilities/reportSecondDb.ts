@@ -24,6 +24,7 @@ export const REPORT_DATA_SOURCE_OPTIONS = [
   { label: 'Waiter Wise Billing Report', value: 'waiter-wise' },
   { label: 'Inventory Report', value: 'inventory' },
   { label: 'Stock Order Report', value: 'stock-order' },
+  { label: 'Season Report', value: 'season' },
   { label: 'Afterstock Customer Report', value: 'afterstock-customer' },
   { label: 'Instock Entry Report', value: 'instock-entry' },
   { label: 'Accounts Bills Report', value: 'accounts-bills' },

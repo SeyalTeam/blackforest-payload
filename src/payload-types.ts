@@ -96,6 +96,7 @@ export interface Config {
     expenses: Expense;
     cakes: Cake;
     'stock-orders': StockOrder;
+    'season-plans': SeasonPlan;
     'dealer-billings': DealerBilling;
     'raw-material-billings': RawMaterialBilling;
     'raw-material-instock-entries': RawMaterialInstockEntry;
@@ -152,6 +153,7 @@ export interface Config {
     expenses: ExpensesSelect<false> | ExpensesSelect<true>;
     cakes: CakesSelect<false> | CakesSelect<true>;
     'stock-orders': StockOrdersSelect<false> | StockOrdersSelect<true>;
+    'season-plans': SeasonPlansSelect<false> | SeasonPlansSelect<true>;
     'dealer-billings': DealerBillingsSelect<false> | DealerBillingsSelect<true>;
     'raw-material-billings': RawMaterialBillingsSelect<false> | RawMaterialBillingsSelect<true>;
     'raw-material-instock-entries': RawMaterialInstockEntriesSelect<false> | RawMaterialInstockEntriesSelect<true>;
@@ -205,6 +207,7 @@ export interface Config {
     'checking-report': CheckingReport;
     'inventory-report': InventoryReport;
     'stock-order-report': StockOrderReport;
+    'season-report': SeasonReport;
     'afterstock-customer-report': AfterstockCustomerReport;
     'review-report': ReviewReport;
     'instock-entry-report': InstockEntryReport;
@@ -255,6 +258,7 @@ export interface Config {
     'checking-report': CheckingReportSelect<false> | CheckingReportSelect<true>;
     'inventory-report': InventoryReportSelect<false> | InventoryReportSelect<true>;
     'stock-order-report': StockOrderReportSelect<false> | StockOrderReportSelect<true>;
+    'season-report': SeasonReportSelect<false> | SeasonReportSelect<true>;
     'afterstock-customer-report': AfterstockCustomerReportSelect<false> | AfterstockCustomerReportSelect<true>;
     'review-report': ReviewReportSelect<false> | ReviewReportSelect<true>;
     'instock-entry-report': InstockEntryReportSelect<false> | InstockEntryReportSelect<true>;
@@ -1943,6 +1947,7 @@ export interface StockOrder {
     requiredQty: number;
     requiredAmount?: number | null;
     requiredDate?: string | null;
+    requiredUpdatedBy?: (string | null) | User;
     sendingQty?: number | null;
     sendingAmount?: number | null;
     sendingDate?: string | null;
@@ -1958,6 +1963,7 @@ export interface StockOrder {
     receivedQty?: number | null;
     receivedAmount?: number | null;
     receivedDate?: string | null;
+    receivedUpdatedBy?: (string | null) | User;
     differenceQty?: number | null;
     differenceAmount?: number | null;
     status?: ('ordered' | 'sending' | 'confirmed' | 'picked' | 'received') | null;
@@ -2030,6 +2036,42 @@ export interface StockOrder {
       verifiedAt?: string | null;
     };
   };
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Saved working notebooks for seasonal production targets and pinned filters.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "season-plans".
+ */
+export interface SeasonPlan {
+  id: string;
+  title: string;
+  isDefault?: boolean | null;
+  lastSeasonDbSource?: string | null;
+  thisYearDbSource?: string | null;
+  pinnedBranches?: (string | Branch)[] | null;
+  pinnedDepartments?: (string | Department)[] | null;
+  pinnedCategories?: (string | Category)[] | null;
+  pinnedProducts?: (string | Product)[] | null;
+  referenceStartDate?: string | null;
+  referenceEndDate?: string | null;
+  targetStartDate?: string | null;
+  targetEndDate?: string | null;
+  targets?:
+    | {
+        branch?: string | null;
+        product: string;
+        targetQty?: number | null;
+        targetProductionQty?: number | null;
+        targetSalesQty?: number | null;
+        targetDate?: string | null;
+        notes?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  createdBy?: (string | null) | User;
   updatedAt: string;
   createdAt: string;
 }
@@ -3352,6 +3394,10 @@ export interface PayloadLockedDocument {
         value: string | StockOrder;
       } | null)
     | ({
+        relationTo: 'season-plans';
+        value: string | SeasonPlan;
+      } | null)
+    | ({
         relationTo: 'dealer-billings';
         value: string | DealerBilling;
       } | null)
@@ -4555,6 +4601,7 @@ export interface StockOrdersSelect<T extends boolean = true> {
         requiredQty?: T;
         requiredAmount?: T;
         requiredDate?: T;
+        requiredUpdatedBy?: T;
         sendingQty?: T;
         sendingAmount?: T;
         sendingDate?: T;
@@ -4570,6 +4617,7 @@ export interface StockOrdersSelect<T extends boolean = true> {
         receivedQty?: T;
         receivedAmount?: T;
         receivedDate?: T;
+        receivedUpdatedBy?: T;
         differenceQty?: T;
         differenceAmount?: T;
         status?: T;
@@ -4652,6 +4700,39 @@ export interface StockOrdersSelect<T extends boolean = true> {
               verifiedAt?: T;
             };
       };
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "season-plans_select".
+ */
+export interface SeasonPlansSelect<T extends boolean = true> {
+  title?: T;
+  isDefault?: T;
+  lastSeasonDbSource?: T;
+  thisYearDbSource?: T;
+  pinnedBranches?: T;
+  pinnedDepartments?: T;
+  pinnedCategories?: T;
+  pinnedProducts?: T;
+  referenceStartDate?: T;
+  referenceEndDate?: T;
+  targetStartDate?: T;
+  targetEndDate?: T;
+  targets?:
+    | T
+    | {
+        branch?: T;
+        product?: T;
+        targetQty?: T;
+        targetProductionQty?: T;
+        targetSalesQty?: T;
+        targetDate?: T;
+        notes?: T;
+        id?: T;
+      };
+  createdBy?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -5314,9 +5395,9 @@ export interface DatabaseSyncSetting {
    */
   targetDbUri?: string | null;
   /**
-   * Smart Upsert updates status/amounts from DB 2 without downgrading Paid/Verified bills already updated in DB 1.
+   * Determines whether already synced records should be skipped or updated
    */
-  syncMode?: ('upsert' | 'insert_only') | null;
+  syncMode?: ('insert_only' | 'upsert') | null;
   /**
    * Ensures uploaded raw material images and attachments are preserved in DB1
    */
@@ -5411,6 +5492,7 @@ export interface ReportDatabaseSetting {
         | 'waiter-wise'
         | 'inventory'
         | 'stock-order'
+        | 'season'
         | 'afterstock-customer'
         | 'instock-entry'
         | 'accounts-bills'
@@ -5487,6 +5569,7 @@ export interface ReportDatabaseSetting {
         | 'stock-alerts'
         | 'stock-orders'
         | 'tables'
+        | 'season-plans'
         | 'task-columns'
         | 'task-completions'
         | 'task-photo-audits'
@@ -5771,6 +5854,15 @@ export interface InventoryReport {
  * via the `definition` "stock-order-report".
  */
 export interface StockOrderReport {
+  id: string;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "season-report".
+ */
+export interface SeasonReport {
   id: string;
   updatedAt?: string | null;
   createdAt?: string | null;
@@ -7292,6 +7384,7 @@ export interface MenuSetting {
               | 'stock-alerts'
               | 'stock-orders'
               | 'tables'
+              | 'season-plans'
               | 'task-columns'
               | 'task-completions'
               | 'task-photo-audits'
@@ -7345,6 +7438,7 @@ export interface MenuSetting {
               | 'return-order-report'
               | 'review-report'
               | 'stock-order-report'
+              | 'season-report'
               | 'time-wise-report'
               | 'waiter-wise-billing-report'
               | 'widget-settings'
@@ -7759,6 +7853,15 @@ export interface InventoryReportSelect<T extends boolean = true> {
  * via the `definition` "stock-order-report_select".
  */
 export interface StockOrderReportSelect<T extends boolean = true> {
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "season-report_select".
+ */
+export interface SeasonReportSelect<T extends boolean = true> {
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;

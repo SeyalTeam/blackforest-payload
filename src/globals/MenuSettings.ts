@@ -152,6 +152,7 @@ export const MenuSettingsGlobal: GlobalConfig = {
             { label: 'Report Verification Settings', value: 'report-verification-settings' },
             { label: 'Return Order Report', value: 'return-order-report' },
             { label: 'Review Report', value: 'review-report' },
+            { label: 'Target', value: 'season-report' },
             { label: 'Stock Order Report', value: 'stock-order-report' },
             { label: 'Time Wise Report', value: 'time-wise-report' },
             { label: 'Waiter Wise Billing Report', value: 'waiter-wise-billing-report' },

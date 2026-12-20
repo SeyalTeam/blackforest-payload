@@ -39,6 +39,7 @@ import ReturnOrder from './collections/ReturnOrder'
 import ClosingEntries from './collections/ClosingEntries'
 import Expenses from './collections/Expenses'
 import StockOrders from './collections/StockOrders'
+import SeasonPlans from './collections/SeasonPlans'
 import DealerBillings from './collections/DealerBillings'
 import RawMaterialBillings from './collections/RawMaterialBillings'
 import RawMaterialInstockEntries from './collections/RawMaterialInstockEntries'
@@ -77,6 +78,8 @@ import { getAttendanceReportHandler } from './endpoints/getAttendanceReport'
 import { InventoryReportGlobal } from './globals/InventoryReport'
 import { getInventoryReportHandler } from './endpoints/getInventoryReport'
 import { StockOrderReportGlobal } from './globals/StockOrderReport'
+import { SeasonReportGlobal } from './globals/SeasonReport'
+import { getSeasonReportHandler } from './endpoints/getSeasonReport'
 import { getStockOrderReportHandler } from './endpoints/getStockOrderReport'
 import { getStockOrderInvoiceHandler } from './endpoints/getStockOrderInvoice'
 import { getProductTimeInvoiceHandler } from './endpoints/getProductTimeInvoice'
@@ -662,6 +665,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     CheckingReportGlobal,
     InventoryReportGlobal,
     StockOrderReportGlobal,
+    SeasonReportGlobal,
     AfterstockCustomerReportGlobal,
     ReviewReportGlobal,
     InstockEntryReportGlobal,
@@ -719,6 +723,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     Expenses,
     Cakes,
     StockOrders,
+    SeasonPlans,
     DealerBillings,
     RawMaterialBillings,
     RawMaterialInstockEntries,
@@ -877,6 +882,16 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       path: '/reports/stock-order',
       method: 'get',
       handler: withReportSecondDb('stock-order', getStockOrderReportHandler),
+    },
+    {
+      path: '/reports/season',
+      method: 'get',
+      handler: getSeasonReportHandler,
+    },
+    {
+      path: '/reports/season',
+      method: 'post',
+      handler: getSeasonReportHandler,
     },
     {
       path: '/reports/stock-order/invoice',
