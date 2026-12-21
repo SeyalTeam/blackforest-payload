@@ -198,6 +198,23 @@ const getRelationshipID = (value: unknown): string | null => {
   return null
 }
 
+const userHasAnyRole = (user: unknown, allowedRoles: readonly string[]): boolean => {
+  if (!user || typeof user !== 'object') return false
+  const u = user as { role?: unknown; additionalRoles?: unknown }
+  const roles = new Set<string>()
+  if (typeof u.role === 'string' && u.role.trim()) {
+    roles.add(u.role.trim().toLowerCase())
+  }
+  if (Array.isArray(u.additionalRoles)) {
+    for (const r of u.additionalRoles) {
+      if (typeof r === 'string' && r.trim()) {
+        roles.add(r.trim().toLowerCase())
+      }
+    }
+  }
+  return allowedRoles.some((role) => roles.has(role))
+}
+
 const StockOrders: CollectionConfig = {
   slug: 'stock-orders',
   // @ts-ignore
@@ -210,29 +227,31 @@ const StockOrders: CollectionConfig = {
   access: {
     read: () => true,
     create: ({ req: { user } }) =>
-      Boolean(
-        user?.role != null &&
-          ['superadmin', 'admin', 'branch', 'waiter', 'cashier', 'supervisor', 'manager', 'company'].includes(
-            user.role,
-          ),
-      ),
+      userHasAnyRole(user, [
+        'superadmin',
+        'admin',
+        'branch',
+        'waiter',
+        'cashier',
+        'supervisor',
+        'manager',
+        'company',
+      ]),
     update: ({ req: { user } }) =>
-      Boolean(
-        user?.role != null &&
-          [
-            'superadmin',
-            'admin',
-            'supervisor',
-            'driver',
-            'branch',
-            'factory',
-            'chef',
-            'cashier',
-            'manager',
-            'company',
-          ].includes(user.role),
-      ),
-    delete: ({ req: { user } }) => user?.role === 'superadmin',
+      userHasAnyRole(user, [
+        'superadmin',
+        'admin',
+        'supervisor',
+        'driver',
+        'branch',
+        'factory',
+        'chef',
+        'cashier',
+        'waiter',
+        'manager',
+        'company',
+      ]),
+    delete: ({ req: { user } }) => userHasAnyRole(user, ['superadmin']),
   },
   hooks: {
     beforeChange: [
