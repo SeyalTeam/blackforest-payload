@@ -282,6 +282,95 @@ export async function GET(req: NextRequest) {
       }
     })
 
+    // 6.5 Fetch today's Driver Live Routes
+    let driverRouteDocs: any[] = []
+    try {
+      const routesRes = await payload.find({
+        collection: 'driver-routes' as any,
+        where: {
+          dateString: { equals: todayStr },
+        },
+        limit: 100,
+        depth: 1,
+        overrideAccess: true,
+      })
+      driverRouteDocs = routesRes.docs || []
+    } catch (err) {
+      console.error('Error fetching driver-routes in work-gps route:', err)
+    }
+
+    // Build set of active punched-in userIds today
+    const activeUserIds = new Set<string>()
+    for (const att of attendanceDocs) {
+      const attUserId = String(typeof att.user === 'object' ? att.user?.id : att.user || '')
+      if (!attUserId) continue
+      const acts = Array.isArray(att.activities) ? att.activities : []
+      const liveSess = acts
+        .slice()
+        .reverse()
+        .find((a: any) => (a.type === 'session' || !a.type) && a.status === 'active' && !a.punchOut)
+      const isLiveActive = acts.length > 0 ? !!liveSess : att.status === 'active' && !att.punchOut
+      if (isLiveActive) activeUserIds.add(attUserId)
+    }
+
+    const drivers = driverRouteDocs
+      .map((routeDoc: any) => {
+        const u =
+          typeof routeDoc.user === 'object' ? routeDoc.user : userMap.get(String(routeDoc.user || ''))
+        const emp =
+          typeof routeDoc.employee === 'object'
+            ? routeDoc.employee
+            : routeDoc.employee
+            ? employeeMap.get(String(routeDoc.employee))
+            : null
+        const userId = String(u?.id || routeDoc.user || '')
+        const photoUrl =
+          typeof emp?.photo === 'object' && emp.photo?.url
+            ? emp.photo.url
+            : typeof u?.photo === 'object' && u.photo?.url
+            ? u.photo.url
+            : null
+        const rawPoints = Array.isArray(routeDoc.points) ? routeDoc.points : []
+        const cleanPoints = rawPoints
+          .filter((p: any) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)))
+          .map((p: any) => ({
+            lat: Number(p.lat),
+            lng: Number(p.lng),
+            ts: p.ts || routeDoc.lastUpdatedAt || '',
+            acc: typeof p.acc === 'number' ? p.acc : undefined,
+            spd: typeof p.spd === 'number' ? p.spd : undefined,
+          }))
+
+        const lat = Number.isFinite(Number(routeDoc.lastLatitude))
+          ? Number(routeDoc.lastLatitude)
+          : cleanPoints.length > 0
+          ? cleanPoints[cleanPoints.length - 1].lat
+          : null
+        const lng = Number.isFinite(Number(routeDoc.lastLongitude))
+          ? Number(routeDoc.lastLongitude)
+          : cleanPoints.length > 0
+          ? cleanPoints[cleanPoints.length - 1].lng
+          : null
+
+        return {
+          id: String(routeDoc.id),
+          userId,
+          employeeId: emp?.employeeId || null,
+          name: emp?.name || u?.name || 'Driver',
+          phoneNumber: emp?.phoneNumber || u?.phoneNumber || '',
+          photoUrl,
+          isLive: Boolean(routeDoc.isLive) && activeUserIds.has(userId),
+          isPunchedIn: activeUserIds.has(userId),
+          latitude: lat,
+          longitude: lng,
+          speed: typeof routeDoc.lastSpeed === 'number' ? routeDoc.lastSpeed : null,
+          lastUpdatedAt: routeDoc.lastUpdatedAt || null,
+          pointCount: cleanPoints.length,
+          points: cleanPoints,
+        }
+      })
+      .filter((d: any) => d.latitude !== null && d.longitude !== null)
+
     // Calculate aggregate summary
     const totalBranches = branches.length
     const branchesWithGps = branches.filter((b) => b.hasGps).length
@@ -290,14 +379,17 @@ export async function GET(req: NextRequest) {
       (acc, b) => acc + b.persons.filter((p: any) => p.status === 'active').length,
       0,
     )
+    const totalDriversTracking = drivers.filter((d: any) => d.isLive).length
 
     return NextResponse.json({
       branches,
+      drivers,
       stats: {
         totalBranches,
         branchesWithGps,
         totalPersonsInside,
         totalActiveClockedIn,
+        totalDriversTracking,
         today: todayStr,
       },
     })

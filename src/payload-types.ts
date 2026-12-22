@@ -109,6 +109,7 @@ export interface Config {
     tables: Table;
     kitchens: Kitchen;
     attendance: Attendance;
+    'driver-routes': DriverRoute;
     punchin: Punchin;
     'apk-files': ApkFile;
     'bank-statements': BankStatement;
@@ -166,6 +167,7 @@ export interface Config {
     tables: TablesSelect<false> | TablesSelect<true>;
     kitchens: KitchensSelect<false> | KitchensSelect<true>;
     attendance: AttendanceSelect<false> | AttendanceSelect<true>;
+    'driver-routes': DriverRoutesSelect<false> | DriverRoutesSelect<true>;
     punchin: PunchinSelect<false> | PunchinSelect<true>;
     'apk-files': ApkFilesSelect<false> | ApkFilesSelect<true>;
     'bank-statements': BankStatementsSelect<false> | BankStatementsSelect<true>;
@@ -204,6 +206,7 @@ export interface Config {
     'waiter-wise-billing-report': WaiterWiseBillingReport;
     'report-card': ReportCard;
     'attendance-report': AttendanceReport;
+    'driver-route-report': DriverRouteReport;
     'checking-report': CheckingReport;
     'inventory-report': InventoryReport;
     'stock-order-report': StockOrderReport;
@@ -255,6 +258,7 @@ export interface Config {
     'waiter-wise-billing-report': WaiterWiseBillingReportSelect<false> | WaiterWiseBillingReportSelect<true>;
     'report-card': ReportCardSelect<false> | ReportCardSelect<true>;
     'attendance-report': AttendanceReportSelect<false> | AttendanceReportSelect<true>;
+    'driver-route-report': DriverRouteReportSelect<false> | DriverRouteReportSelect<true>;
     'checking-report': CheckingReportSelect<false> | CheckingReportSelect<true>;
     'inventory-report': InventoryReportSelect<false> | InventoryReportSelect<true>;
     'stock-order-report': StockOrderReportSelect<false> | StockOrderReportSelect<true>;
@@ -2909,6 +2913,35 @@ export interface Attendance {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "driver-routes".
+ */
+export interface DriverRoute {
+  id: string;
+  user: string | User;
+  employee?: (string | null) | Employee;
+  dateString: string;
+  isLive?: boolean | null;
+  lastLatitude?: number | null;
+  lastLongitude?: number | null;
+  lastAccuracy?: number | null;
+  lastSpeed?: number | null;
+  lastHeading?: number | null;
+  pointCount?: number | null;
+  lastUpdatedAt?: string | null;
+  points?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "punchin".
  */
 export interface Punchin {
@@ -3187,7 +3220,7 @@ export interface CctvReport {
 export interface ReportCardRule {
   id: string;
   /**
-   * Descriptive title for this performance rule (e.g. "KOT Timing SLA").
+   * Descriptive title for this performance rule (e.g. "KOT Timing Target").
    */
   title: string;
   /**
@@ -3251,6 +3284,10 @@ export interface ReportCardRule {
     | 'hygiene'
     | 'reviews'
     | 'general';
+  /**
+   * When applying custom or general rules to Chefs, choose whether it evaluates Kitchen Chefs, Stock Chefs, or Both.
+   */
+  chefScope?: ('both' | 'kitchen' | 'stock') | null;
   /**
    * Optional fixed ₹ sales quota for this rule. If left empty, benchmark defaults to Branch Average Sales per staff.
    */
@@ -3444,6 +3481,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'attendance';
         value: string | Attendance;
+      } | null)
+    | ({
+        relationTo: 'driver-routes';
+        value: string | DriverRoute;
       } | null)
     | ({
         relationTo: 'punchin';
@@ -5161,6 +5202,26 @@ export interface AttendanceSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "driver-routes_select".
+ */
+export interface DriverRoutesSelect<T extends boolean = true> {
+  user?: T;
+  employee?: T;
+  dateString?: T;
+  isLive?: T;
+  lastLatitude?: T;
+  lastLongitude?: T;
+  lastAccuracy?: T;
+  lastSpeed?: T;
+  lastHeading?: T;
+  pointCount?: T;
+  lastUpdatedAt?: T;
+  points?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "punchin_select".
  */
 export interface PunchinSelect<T extends boolean = true> {
@@ -5334,6 +5395,7 @@ export interface ReportCardRulesSelect<T extends boolean = true> {
   roles?: T;
   role?: T;
   category?: T;
+  chefScope?: T;
   monthlySalesTarget?: T;
   monthlyVolumeTarget?: T;
   stockCutoffTime?: T;
@@ -5543,6 +5605,7 @@ export interface ReportDatabaseSetting {
         | 'dealer-orders'
         | 'dealers'
         | 'departments'
+        | 'driver-routes'
         | 'employees'
         | 'expenses'
         | 'instock-entries'
@@ -5827,6 +5890,15 @@ export interface ReportCard {
  * via the `definition` "attendance-report".
  */
 export interface AttendanceReport {
+  id: string;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "driver-route-report".
+ */
+export interface DriverRouteReport {
   id: string;
   updatedAt?: string | null;
   createdAt?: string | null;
@@ -7355,6 +7427,7 @@ export interface MenuSetting {
               | 'dealer-orders'
               | 'dealers'
               | 'departments'
+              | 'driver-routes'
               | 'employees'
               | 'expenses'
               | 'idempotency-keys'
@@ -7412,6 +7485,7 @@ export interface MenuSetting {
               | 'closing-entry-report'
               | 'customer-offer-settings'
               | 'database-sync-settings'
+              | 'driver-route-report'
               | 'expense-report'
               | 'factory-settings'
               | 'gst-report'
@@ -7826,6 +7900,15 @@ export interface ReportCardSelect<T extends boolean = true> {
  * via the `definition` "attendance-report_select".
  */
 export interface AttendanceReportSelect<T extends boolean = true> {
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "driver-route-report_select".
+ */
+export interface DriverRouteReportSelect<T extends boolean = true> {
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;

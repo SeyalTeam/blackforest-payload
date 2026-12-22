@@ -40,7 +40,7 @@ export const ReportCardRules: CollectionConfig = {
       required: true,
       label: 'Rule Name',
       admin: {
-        description: 'Descriptive title for this performance rule (e.g. "KOT Timing SLA").',
+        description: 'Descriptive title for this performance rule (e.g. "KOT Timing Target").',
       },
     },
     {
@@ -112,8 +112,8 @@ export const ReportCardRules: CollectionConfig = {
             description: 'The functional pillar for evaluation.',
           },
           options: [
-            { label: '⏱️ KOT Timing SLA (Prep / Deliver / Confirm)', value: 'kot_time' },
-            { label: '🚨 Table Call Speed SLA', value: 'call_speed' },
+            { label: '⏱️ KOT Timing (Prep / Deliver / Confirm)', value: 'kot_time' },
+            { label: '🚨 Table Call Speed', value: 'call_speed' },
             { label: '⏰ Attendance & Punctuality', value: 'attendance' },
             { label: '📋 Daily Task Checklist', value: 'tasks' },
             { label: '🍽️ Table Service & Billing Accuracy', value: 'billing' },
@@ -122,18 +122,36 @@ export const ReportCardRules: CollectionConfig = {
             { label: '🍳 Kitchen Order Production Value (₹)', value: 'chef_kitchen_volume' },
             { label: '🍽️ Kitchen Order Production Volume (Qty)', value: 'chef_kitchen_qty' },
             { label: '🆕 New Product Introduction & Reach', value: 'chef_new_products' },
-            { label: '📦 Stock Order Fulfillment & Accuracy SLA', value: 'chef_stock_fulfillment' },
+            { label: '📦 Stock Order Fulfillment & Accuracy', value: 'chef_stock_fulfillment' },
             { label: '💰 Stock Order Production Value (₹)', value: 'chef_stock_volume' },
             { label: '📦 Stock Order Production Volume (Units)', value: 'chef_stock_qty' },
-            { label: '⏰ Stock Order Production / Confirm Time SLA', value: 'chef_stock_time' },
+            { label: '⏰ Stock Order Production / Confirm Time', value: 'chef_stock_time' },
             { label: '🥣 Raw Material Usage (Request vs Issued)', value: 'chef_raw_material_usage' },
             { label: '📐 Recipe Variance (Actual vs Scaled Recipe)', value: 'chef_recipe_variance' },
-            { label: '↩️ Return Order Value Deduction SLA', value: 'return_orders' },
+            { label: '↩️ Return Order Value Deduction', value: 'return_orders' },
             { label: '⭐ Grooming, Hygiene & Cleanliness', value: 'hygiene' },
             { label: '💬 Customer Feedback & Reviews', value: 'reviews' },
             { label: 'ℹ️ General Guidelines & Policy', value: 'general' },
           ],
         },
+      ],
+    },
+    {
+      name: 'chefScope',
+      type: 'select',
+      label: 'Chef Assignment Scope (Optional)',
+      defaultValue: 'both',
+      admin: {
+        description:
+          'When applying custom or general rules to Chefs, choose whether it evaluates Kitchen Chefs, Stock Chefs, or Both.',
+        condition: (data) =>
+          Array.isArray(data?.roles) &&
+          (data.roles.includes('chef') || data.roles.includes('kitchen')),
+      },
+      options: [
+        { label: 'All Chefs (Kitchen & Stock)', value: 'both' },
+        { label: 'Kitchen Chefs Only', value: 'kitchen' },
+        { label: 'Stock Chefs Only', value: 'stock' },
       ],
     },
     {

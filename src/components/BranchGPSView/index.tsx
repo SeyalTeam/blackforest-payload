@@ -23,6 +23,7 @@ import {
   Square,
   RectangleHorizontal,
   Circle,
+  Truck,
 } from 'lucide-react'
 import {
   getGeofencePolygonCorners,
@@ -75,13 +76,40 @@ export type BranchGPSData = {
   persons: PersonPresence[]
 }
 
+export type DriverRoutePoint = {
+  lat: number
+  lng: number
+  ts: string
+  acc?: number
+  spd?: number
+}
+
+export type DriverLiveRoute = {
+  id: string
+  userId: string
+  employeeId?: string | null
+  name: string
+  phoneNumber?: string
+  photoUrl?: string | null
+  isLive: boolean
+  isPunchedIn: boolean
+  latitude: number
+  longitude: number
+  speed?: number | null
+  lastUpdatedAt?: string | null
+  pointCount: number
+  points: DriverRoutePoint[]
+}
+
 export type GPSResponse = {
   branches: BranchGPSData[]
+  drivers?: DriverLiveRoute[]
   stats: {
     totalBranches: number
     branchesWithGps: number
     totalPersonsInside: number
     totalActiveClockedIn: number
+    totalDriversTracking?: number
     today: string
   }
 }
@@ -149,10 +177,16 @@ function computeDispersedPositions(
   return positions
 }
 
-export default function BranchGPSView() {
+export default function BranchGPSView({
+  initialTab = 'branches',
+}: {
+  initialTab?: 'branches' | 'drivers'
+} = {}) {
   const [data, setData] = useState<GPSResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all')
+  const [sideTab, setSideTab] = useState<'branches' | 'drivers'>(initialTab)
+  const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [isPanelOpen, setIsPanelOpen] = useState(true)
 
@@ -194,6 +228,10 @@ export default function BranchGPSView() {
 
   useEffect(() => {
     fetchData()
+    const timer = setInterval(() => {
+      fetchData()
+    }, 20000)
+    return () => clearInterval(timer)
   }, [fetchData])
 
   // 2. Dynamically import Leaflet on client side
@@ -267,7 +305,19 @@ export default function BranchGPSView() {
     })
   }, [data, selectedBranchId, searchQuery])
 
-  // 4. Update Map Circles & Markers when data or filters change
+  const filteredDrivers = useMemo(() => {
+    const drivers = data?.drivers || []
+    if (!searchQuery.trim()) return drivers
+    const q = searchQuery.toLowerCase()
+    return drivers.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        (d.employeeId && d.employeeId.toLowerCase().includes(q)) ||
+        (d.phoneNumber && d.phoneNumber.toLowerCase().includes(q)),
+    )
+  }, [data, searchQuery])
+
+  // 4. Update Map Circles, Staff & Driver Route Polylines when data or filters change
   useEffect(() => {
     if (!leafletLib || !mapInstanceRef.current || !layerGroupRef.current || !data) return
 
@@ -458,15 +508,98 @@ export default function BranchGPSView() {
       })
     })
 
+    // 4D. Draw Driver Live Locations & Route Polylines
+    ;(data.drivers || []).forEach((driver) => {
+      const routeLatLngs: [number, number][] = (driver.points || []).map((pt) => [pt.lat, pt.lng])
+      if (routeLatLngs.length === 0) {
+        routeLatLngs.push([driver.latitude, driver.longitude])
+      }
+
+      if (routeLatLngs.length > 1) {
+        L.polyline(routeLatLngs, {
+          color: driver.isLive ? '#f59e0b' : '#94a3b8',
+          weight: selectedDriverId === driver.id ? 6 : 4,
+          opacity: driver.isLive ? 0.9 : 0.65,
+          dashArray: driver.isLive ? undefined : '6, 6',
+        }).addTo(layerGroup)
+
+        L.circleMarker(routeLatLngs[0], {
+          radius: 5,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#10b981',
+          fillOpacity: 1,
+        })
+          .bindTooltip(`${driver.name} — Route Start`)
+          .addTo(layerGroup)
+      }
+
+      const livePos: [number, number] = [driver.latitude, driver.longitude]
+      bounds.push(livePos)
+
+      const firstName = driver.name.split(' ')[0]
+      const speedKmh =
+        typeof driver.speed === 'number' && driver.speed > 0
+          ? `${Math.round(driver.speed * 3.6)} km/h`
+          : 'Stationary'
+      const updatedLabel = driver.lastUpdatedAt
+        ? new Date(driver.lastUpdatedAt).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+          })
+        : ''
+
+      const driverHtml = `
+        <div class="driver-pin-wrap ${driver.isLive ? 'live' : 'idle'}">
+          ${driver.isLive ? '<div class="driver-radar-ring"></div>' : ''}
+          <div class="driver-pin-circle">🚚</div>
+          <span class="driver-pin-label">${firstName}</span>
+        </div>
+      `
+
+      const driverIcon = L.divIcon({
+        className: 'driver-marker-icon',
+        html: driverHtml,
+        iconSize: [40, 40],
+        iconAnchor: [20, 20],
+      })
+
+      const driverMarker = L.marker(livePos, { icon: driverIcon }).addTo(layerGroup)
+      driverMarker.bindPopup(
+        `<div style="font-family:sans-serif;min-width:170px">
+          <strong>🚚 ${driver.name}</strong>${driver.employeeId ? ` <span style="opacity:.7">#${driver.employeeId}</span>` : ''}<br/>
+          <span style="color:${driver.isLive ? '#16a34a' : '#64748b'};font-weight:600">
+            ${driver.isLive ? '● Live Route Active' : '○ Shift Ended / Idle'}
+          </span><br/>
+          <small>Speed: ${speedKmh} · ${driver.pointCount} pts${updatedLabel ? ` · ${updatedLabel}` : ''}</small>
+        </div>`,
+      )
+      driverMarker.on('click', () => {
+        setSelectedDriverId(driver.id)
+      })
+    })
+
     // Fit map bounds if markers exist
-    if (bounds.length > 0) {
+    if (bounds.length > 0 && !selectedDriverId) {
       if (bounds.length === 1) {
         map.setView(bounds[0], 19)
       } else {
         map.fitBounds(bounds, { padding: [40, 40], maxZoom: 18.5 })
       }
     }
-  }, [leafletLib, filteredBranches, data])
+  }, [leafletLib, filteredBranches, data, selectedDriverId])
+
+  const handleZoomToDriver = (driver: DriverLiveRoute) => {
+    setSelectedDriverId(driver.id)
+    if (!mapInstanceRef.current) return
+    const pts: [number, number][] = (driver.points || []).map((pt) => [pt.lat, pt.lng])
+    if (pts.length > 1 && leafletLib) {
+      mapInstanceRef.current.fitBounds(pts, { padding: [60, 60], maxZoom: 17 })
+    } else {
+      mapInstanceRef.current.flyTo([driver.latitude, driver.longitude], 17, { duration: 1.0 })
+    }
+  }
 
   // Center map onto a specific branch (Building Close-Up)
   const handleZoomToBranch = (branch: BranchGPSData) => {
@@ -521,6 +654,19 @@ export default function BranchGPSView() {
             <ShieldCheck size={14} />
             <span>Active Clocked In:</span>
             <span className="stat-val">{data?.stats.totalActiveClockedIn || 0}</span>
+          </div>
+          <div
+            className="stat-pill driver-pill"
+            style={{ cursor: 'pointer' }}
+            onClick={() => {
+              setSideTab('drivers')
+              setIsPanelOpen(true)
+            }}
+            title="View Live Driver Routes"
+          >
+            <Truck size={14} />
+            <span>Live Drivers:</span>
+            <span className="stat-val">{data?.stats.totalDriversTracking || 0}</span>
           </div>
         </div>
 
@@ -776,20 +922,96 @@ export default function BranchGPSView() {
         <div className={`gps-side-panel ${!isPanelOpen ? 'collapsed' : ''}`}>
           {/* Panel Search */}
           <div className="panel-search-box">
+            <div className="panel-tabs-row">
+              <button
+                type="button"
+                className={`panel-tab-btn ${sideTab === 'branches' ? 'active' : ''}`}
+                onClick={() => {
+                  setSideTab('branches')
+                  setSelectedDriverId(null)
+                }}
+              >
+                Branches ({filteredBranches.length})
+              </button>
+              <button
+                type="button"
+                className={`panel-tab-btn ${sideTab === 'drivers' ? 'active' : ''}`}
+                onClick={() => setSideTab('drivers')}
+              >
+                🚚 Drivers ({filteredDrivers.length})
+              </button>
+            </div>
             <div className="search-input-wrap">
               <Search size={14} color="#94a3b8" />
               <input
                 type="text"
-                placeholder="Search staff or branch..."
+                placeholder={sideTab === 'drivers' ? 'Search driver...' : 'Search staff or branch...'}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
           </div>
 
-          {/* Branch Cards */}
+          {/* Branch or Driver Cards */}
           <div className="panel-branch-list">
-            {filteredBranches.map((branch) => {
+            {sideTab === 'drivers' ? (
+              <>
+                {filteredDrivers.map((driver) => {
+                  const speedKmh =
+                    typeof driver.speed === 'number' && driver.speed > 0
+                      ? `${Math.round(driver.speed * 3.6)} km/h`
+                      : 'Stationary'
+                  return (
+                    <div
+                      key={driver.id}
+                      className={`branch-card driver-route-card ${selectedDriverId === driver.id ? 'selected' : ''}`}
+                      onClick={() => handleZoomToDriver(driver)}
+                    >
+                      <div className="branch-card-top">
+                        <div>
+                          <h4 className="branch-name">🚚 {driver.name}</h4>
+                          {driver.employeeId && (
+                            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                              #{driver.employeeId}
+                            </span>
+                          )}
+                        </div>
+                        <span className={`inside-badge ${driver.isLive ? 'driver-live-badge' : 'zero'}`}>
+                          <span>{driver.isLive ? 'LIVE' : 'ENDED'}</span>
+                        </span>
+                      </div>
+                      <div className="branch-meta-line" style={{ marginTop: 6 }}>
+                        <span>{driver.pointCount} route pts</span>
+                        <span>• {speedKmh}</span>
+                        {driver.lastUpdatedAt && (
+                          <span>• {formatTime(driver.lastUpdatedAt)}</span>
+                        )}
+                      </div>
+                      {driver.phoneNumber && (
+                        <div className="branch-meta-line" style={{ marginTop: 4 }}>
+                          <Phone size={12} />
+                          <span>{driver.phoneNumber}</span>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                {filteredDrivers.length === 0 && (
+                  <div
+                    style={{
+                      textAlign: 'center',
+                      padding: '30px 15px',
+                      color: '#94a3b8',
+                      fontSize: '0.9rem',
+                    }}
+                  >
+                    No live driver routes recorded today yet.
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                {filteredBranches.map((branch) => {
               const isSelected = selectedBranchId === branch.id
 
               return (
@@ -916,6 +1138,8 @@ export default function BranchGPSView() {
               >
                 No branches match your search criteria.
               </div>
+            )}
+              </>
             )}
           </div>
         </div>

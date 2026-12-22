@@ -74,12 +74,14 @@ import { ClosingEntryReportGlobal } from './globals/ClosingEntryReport'
 import { WaiterWiseBillingReportGlobal } from './globals/WaiterWiseBillingReport'
 import { ReportCardGlobal } from './globals/ReportCard'
 import { AttendanceReportGlobal } from './globals/AttendanceReport'
+import { DriverRouteReportGlobal } from './globals/DriverRouteReport'
 import { getAttendanceReportHandler } from './endpoints/getAttendanceReport'
 import { InventoryReportGlobal } from './globals/InventoryReport'
 import { getInventoryReportHandler } from './endpoints/getInventoryReport'
 import { StockOrderReportGlobal } from './globals/StockOrderReport'
 import { SeasonReportGlobal } from './globals/SeasonReport'
 import { getSeasonReportHandler } from './endpoints/getSeasonReport'
+import { getChefTargetsHandler } from './endpoints/getChefTargets'
 import { getStockOrderReportHandler } from './endpoints/getStockOrderReport'
 import { getStockOrderInvoiceHandler } from './endpoints/getStockOrderInvoice'
 import { getProductTimeInvoiceHandler } from './endpoints/getProductTimeInvoice'
@@ -123,6 +125,7 @@ import { downloadHandler, uploadHandler, pingHandler } from './endpoints/speedte
 import Tables from './collections/Tables'
 import Kitchens from './collections/Kitchens'
 import Attendance from './collections/Attendance'
+import DriverRoutes from './collections/DriverRoutes'
 import PunchIn from './collections/PunchIn'
 import CctvReports from './collections/CctvReports'
 
@@ -204,6 +207,7 @@ import { KotTimeGlobal } from './globals/KotTime'
 import { ChefSettingsGlobal } from './globals/ChefSettings'
 import { getKotTimeHandler } from './endpoints/getKotTime'
 import { getReportCardDataHandler } from './endpoints/getReportCardData'
+import { pingDriverRouteHandler } from './endpoints/driverRoutes'
 
 
 // Path helpers
@@ -662,6 +666,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     WaiterWiseBillingReportGlobal,
     ReportCardGlobal,
     AttendanceReportGlobal,
+    DriverRouteReportGlobal,
     CheckingReportGlobal,
     InventoryReportGlobal,
     StockOrderReportGlobal,
@@ -736,6 +741,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     Tables,
     Kitchens,
     Attendance,
+    DriverRoutes,
     PunchIn,
     APKFiles,
     BankStatements,
@@ -892,6 +898,11 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       path: '/reports/season',
       method: 'post',
       handler: getSeasonReportHandler,
+    },
+    {
+      path: '/reports/chef-targets',
+      method: 'get',
+      handler: getChefTargetsHandler,
     },
     {
       path: '/reports/stock-order/invoice',
@@ -1303,6 +1314,11 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       path: '/recipes/:id/review',
       method: 'post',
       handler: reviewRecipeHandler,
+    },
+    {
+      path: '/driver-routes/ping',
+      method: 'post',
+      handler: pingDriverRouteHandler,
     },
   ],
 

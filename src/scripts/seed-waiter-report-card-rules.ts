@@ -4,7 +4,7 @@ import { getPayload } from 'payload'
 
 const WAITER_RULES_SEED = [
   {
-    title: '🚨 Waiter Call Response Speed SLA (< 30s)',
+    title: '🚨 Waiter Call Response Speed (< 30s)',
     enabled: true,
     roles: ['waiter'],
     role: 'waiter',
@@ -36,7 +36,7 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '⏱️ KOT Timing SLA (Prep / Deliver / Confirm)',
+    title: '⏱️ KOT Timing (Prep / Deliver / Confirm)',
     enabled: true,
     roles: ['chef', 'supervisor', 'waiter'],
     role: 'chef',
@@ -44,7 +44,7 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '🍽️ Table Order Billing & Revenue SLA',
+    title: '🍽️ Table Order Billing & Revenue',
     enabled: true,
     roles: ['waiter'],
     role: 'waiter',
@@ -52,7 +52,7 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '🛍️ Counter Bill (Non-Table KOT) Revenue SLA',
+    title: '🛍️ Counter Bill (Non-Table KOT) Revenue',
     enabled: true,
     roles: ['cashier', 'waiter'],
     role: 'cashier',
@@ -76,7 +76,7 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '📦 Stock Order Fulfillment & Accuracy SLA',
+    title: '📦 Stock Order Fulfillment & Accuracy',
     enabled: true,
     roles: ['chef', 'kitchen', 'store_keeper'],
     role: 'chef',
@@ -117,7 +117,7 @@ const WAITER_RULES_SEED = [
     monthlySalesTarget: 10000,
   },
   {
-    title: '⏰ Stock Order Confirm Time SLA (≤ 10:00)',
+    title: '⏰ Stock Order Confirm Time (≤ 10:00)',
     enabled: true,
     roles: ['chef', 'kitchen', 'store_keeper'],
     role: 'chef',
@@ -142,7 +142,7 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '↩️ Return Order Value Deduction SLA',
+    title: '↩️ Return Order Value Deduction',
     enabled: true,
     roles: ['chef', 'kitchen', 'store_keeper', 'manager', 'supervisor', 'cashier', 'waiter'],
     role: 'chef',

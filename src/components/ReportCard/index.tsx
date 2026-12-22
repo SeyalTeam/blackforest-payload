@@ -779,7 +779,7 @@ export default function ReportCardDashboard() {
         return [
           {
             id: 'def-1',
-            title: '🚨 Waiter Call Response Speed SLA (< 30s)',
+            title: '🚨 Waiter Call Response Speed (< 30s)',
             enabled: true,
             roles: ['waiter'],
             role: 'waiter',
@@ -798,7 +798,7 @@ export default function ReportCardDashboard() {
           },
           {
             id: 'def-5',
-            title: '⏱️ Waiter KOT Table Delivery SLA',
+            title: '⏱️ Waiter KOT Table Delivery Time',
             enabled: true,
             roles: ['chef', 'supervisor', 'waiter'],
             role: 'waiter',
@@ -896,7 +896,7 @@ export default function ReportCardDashboard() {
           rulesList.push(
             {
               id: 'def-9',
-              title: '📦 Stock Order Fulfillment & Accuracy SLA',
+              title: '📦 Stock Order Fulfillment & Accuracy',
               enabled: true,
               roles: ['chef', 'kitchen', 'store_keeper'],
               role: 'chef',
@@ -923,7 +923,7 @@ export default function ReportCardDashboard() {
             },
             {
               id: 'def-13',
-              title: '⏰ Stock Order Confirm Time SLA (≤ 10:00)',
+              title: '⏰ Stock Order Confirm Time (≤ 10:00)',
               enabled: true,
               roles: ['chef', 'kitchen', 'store_keeper'],
               role: 'chef',
@@ -954,7 +954,7 @@ export default function ReportCardDashboard() {
             },
             {
               id: 'def-15',
-              title: '↩️ Return Order Value Deduction SLA',
+              title: '↩️ Return Order Value Deduction',
               enabled: true,
               roles: ['chef', 'kitchen', 'store_keeper'],
               role: 'chef',
@@ -982,7 +982,7 @@ export default function ReportCardDashboard() {
           ...universalRules,
           {
             id: 'def-5',
-            title: '⏱️ Supervisor KOT Confirmation SLA',
+            title: '⏱️ Supervisor KOT Confirmation Time',
             enabled: true,
             roles: ['chef', 'supervisor', 'waiter'],
             role: 'supervisor',
@@ -1001,7 +1001,48 @@ export default function ReportCardDashboard() {
   // Calculated Rule Scores (Each out of 100) & Overall Score
   // ---------------------------------------------------------------------------
   const calculatedScores = useMemo(() => {
-    if (!currentEmployee || roleRules.length === 0) return { ruleScores: [], totalAvg: 0 }
+    if (!currentEmployee) return { ruleScores: [], totalAvg: 0 }
+
+    const backendRules = Array.isArray((activeReportData as any)?.rules)
+      ? ((activeReportData as any).rules as any[])
+      : []
+
+    if (backendRules.length > 0) {
+      const ruleScores = backendRules.map((rule: any) => ({
+        ...rule,
+        callSpeedDetails: rule.category === 'call_speed' ? (rule.details || activeReportData?.rule1CallSpeed) : null,
+        attendanceDetails: rule.category === 'attendance' ? (rule.details || activeReportData?.rule2Attendance) : null,
+        tasksDetails: rule.category === 'tasks' ? (rule.details || activeReportData?.rule3Tasks) : null,
+        billingDetails: rule.category === 'billing' ? (rule.details || activeReportData?.rule4Billing) : null,
+        kotTimeDetails: rule.category === 'kot_time' ? (rule.details || activeReportData?.rule5KotTime) : null,
+        billingTableDetails: rule.category === 'billing_table' ? (rule.details || activeReportData?.rule6TableBilling) : null,
+        billingCounterDetails: rule.category === 'billing_counter' ? (rule.details || activeReportData?.rule7CounterBilling) : null,
+        kitchenVolumeDetails: rule.category === 'chef_kitchen_volume' ? (rule.details || activeReportData?.rule8ChefKitchenVolume) : null,
+        kitchenQtyDetails: rule.category === 'chef_kitchen_qty' ? (rule.details || activeReportData?.rule16ChefKitchenQty) : null,
+        stockFulfillmentDetails: rule.category === 'chef_stock_fulfillment' ? (rule.details || activeReportData?.rule9ChefStockFulfillment) : null,
+        stockVolumeDetails: rule.category === 'chef_stock_volume' ? (rule.details || activeReportData?.rule10ChefStockVolume) : null,
+        stockQtyDetails: rule.category === 'chef_stock_qty' ? (rule.details || activeReportData?.rule17ChefStockQty) : null,
+        reviewsDetails: rule.category === 'reviews' ? (rule.details || activeReportData?.rule11Reviews) : null,
+        newProductsDetails: rule.category === 'chef_new_products' ? (rule.details || activeReportData?.rule12ChefNewProducts) : null,
+        stockTimeDetails: rule.category === 'chef_stock_time' ? (rule.details || activeReportData?.rule13ChefStockTime) : null,
+        rawMaterialUsageDetails: rule.category === 'chef_raw_material_usage' ? (rule.details || activeReportData?.rule14ChefRawMaterialUsage) : null,
+        recipeVarianceDetails: rule.category === 'chef_recipe_variance' ? (rule.details || activeReportData?.rule18ChefRecipeVariance) : null,
+        returnOrdersDetails: rule.category === 'return_orders' ? (rule.details || activeReportData?.rule15ReturnOrders) : null,
+        summaryText: typeof rule.summary === 'string' ? rule.summary : '',
+      }))
+
+      const totalScore = Number(
+        ruleScores.reduce((sum: number, r: any) => sum + (r.score ?? 0), 0).toFixed(1)
+      )
+      const totalMaxMarks = ruleScores.reduce((sum: number, r: any) => sum + (r.maxMarks ?? 100), 0)
+      const totalAvg = Math.round(
+        totalMaxMarks > 0 ? (totalScore / totalMaxMarks) * 100 : 0
+      )
+
+      return { ruleScores, totalAvg, totalScore, totalMaxMarks }
+    }
+
+    if (roleRules.length === 0) return { ruleScores: [], totalAvg: 0 }
 
     const empSeed = (currentEmployee.id || 'emp')
       .split('')
@@ -1437,7 +1478,7 @@ export default function ReportCardDashboard() {
       className: 'grade-c',
       bgClass: 'bg-c',
       recommendation:
-        'Performance is below acceptable SLA thresholds. Immediate counseling and corrective action plan required.',
+        'Performance is below acceptable target thresholds. Immediate counseling and corrective action plan required.',
     }
   }, [calculatedScores.totalAvg])
 
@@ -1543,7 +1584,7 @@ export default function ReportCardDashboard() {
             { key: 'chef_stock_fulfillment', label: 'Stock Fulfillment', score: stockFulfillmentScore },
             { key: 'chef_stock_volume', label: 'Stock Value', score: stockVolumeScore },
             { key: 'chef_stock_qty', label: 'Stock Volume (Units)', score: stockVolumeScore },
-            { key: 'chef_stock_time', label: 'Stock Time SLA', score: 85 },
+            { key: 'chef_stock_time', label: 'Stock Time Target', score: 85 },
           )
         }
         if (isKitchenChef || isStockChef) {
@@ -1572,39 +1613,58 @@ export default function ReportCardDashboard() {
       }
 
       if (empRealData) {
-        ruleScores = ruleScores.map((r) => {
-          if (r.key === 'call_speed' && empRealData.rule1CallSpeed)
-            return { ...r, score: empRealData.rule1CallSpeed.score }
-          if (r.key === 'attendance' && empRealData.rule2Attendance)
-            return { ...r, score: empRealData.rule2Attendance.score }
-          if (r.key === 'tasks' && empRealData.rule3Tasks)
-            return { ...r, score: empRealData.rule3Tasks.score }
-          if (r.key === 'billing' && empRealData.rule4Billing)
-            return { ...r, score: empRealData.rule4Billing.score }
-          if (r.key === 'kot_time' && empRealData.rule5KotTime)
-            return { ...r, score: empRealData.rule5KotTime.score }
-          if (r.key === 'billing_table' && empRealData.rule6TableBilling)
-            return { ...r, score: empRealData.rule6TableBilling.score }
-          if (r.key === 'billing_counter' && empRealData.rule7CounterBilling)
-            return { ...r, score: empRealData.rule7CounterBilling.score }
-          if (r.key === 'chef_kitchen_volume' && (empRealData as any).rule8ChefKitchenVolume)
-            return { ...r, score: (empRealData as any).rule8ChefKitchenVolume.score }
-          if (r.key === 'chef_stock_fulfillment' && (empRealData as any).rule9ChefStockFulfillment)
-            return { ...r, score: (empRealData as any).rule9ChefStockFulfillment.score }
-          if (r.key === 'chef_stock_volume' && (empRealData as any).rule10ChefStockVolume)
-            return { ...r, score: (empRealData as any).rule10ChefStockVolume.score }
-          if (r.key === 'reviews' && (empRealData as any).rule11Reviews)
-            return { ...r, score: (empRealData as any).rule11Reviews.score }
-          if (r.key === 'chef_new_products' && (empRealData as any).rule12ChefNewProducts)
-            return { ...r, score: (empRealData as any).rule12ChefNewProducts.score }
-          if (r.key === 'chef_stock_time' && (empRealData as any).rule13ChefStockTime)
-            return { ...r, score: (empRealData as any).rule13ChefStockTime.score }
-          if (r.key === 'chef_raw_material_usage' && (empRealData as any).rule14ChefRawMaterialUsage)
-            return { ...r, score: (empRealData as any).rule14ChefRawMaterialUsage.score }
-          if (r.key === 'return_orders' && (empRealData as any).rule15ReturnOrders)
-            return { ...r, score: (empRealData as any).rule15ReturnOrders.score }
-          return r
-        })
+        const realRulesList = Array.isArray((empRealData as any).rules)
+          ? ((empRealData as any).rules as any[])
+          : []
+        if (realRulesList.length > 0) {
+          ruleScores = realRulesList.map((rr: any) => ({
+            key: String(rr.category || rr.id || 'rule'),
+            label: String(rr.title || rr.category || 'Rule')
+              .replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s]+/u, '')
+              .trim(),
+            score: Number(rr.score ?? 0),
+          }))
+        } else {
+          ruleScores = ruleScores.map((r) => {
+            if (r.key === 'call_speed' && empRealData.rule1CallSpeed)
+              return { ...r, score: empRealData.rule1CallSpeed.score }
+            if (r.key === 'attendance' && empRealData.rule2Attendance)
+              return { ...r, score: empRealData.rule2Attendance.score }
+            if (r.key === 'tasks' && empRealData.rule3Tasks)
+              return { ...r, score: empRealData.rule3Tasks.score }
+            if (r.key === 'billing' && empRealData.rule4Billing)
+              return { ...r, score: empRealData.rule4Billing.score }
+            if (r.key === 'kot_time' && empRealData.rule5KotTime)
+              return { ...r, score: empRealData.rule5KotTime.score }
+            if (r.key === 'billing_table' && empRealData.rule6TableBilling)
+              return { ...r, score: empRealData.rule6TableBilling.score }
+            if (r.key === 'billing_counter' && empRealData.rule7CounterBilling)
+              return { ...r, score: empRealData.rule7CounterBilling.score }
+            if (r.key === 'chef_kitchen_volume' && (empRealData as any).rule8ChefKitchenVolume)
+              return { ...r, score: (empRealData as any).rule8ChefKitchenVolume.score }
+            if (r.key === 'chef_kitchen_qty' && (empRealData as any).rule16ChefKitchenQty)
+              return { ...r, score: (empRealData as any).rule16ChefKitchenQty.score }
+            if (r.key === 'chef_stock_fulfillment' && (empRealData as any).rule9ChefStockFulfillment)
+              return { ...r, score: (empRealData as any).rule9ChefStockFulfillment.score }
+            if (r.key === 'chef_stock_volume' && (empRealData as any).rule10ChefStockVolume)
+              return { ...r, score: (empRealData as any).rule10ChefStockVolume.score }
+            if (r.key === 'chef_stock_qty' && (empRealData as any).rule17ChefStockQty)
+              return { ...r, score: (empRealData as any).rule17ChefStockQty.score }
+            if (r.key === 'reviews' && (empRealData as any).rule11Reviews)
+              return { ...r, score: (empRealData as any).rule11Reviews.score }
+            if (r.key === 'chef_new_products' && (empRealData as any).rule12ChefNewProducts)
+              return { ...r, score: (empRealData as any).rule12ChefNewProducts.score }
+            if (r.key === 'chef_stock_time' && (empRealData as any).rule13ChefStockTime)
+              return { ...r, score: (empRealData as any).rule13ChefStockTime.score }
+            if (r.key === 'chef_raw_material_usage' && (empRealData as any).rule14ChefRawMaterialUsage)
+              return { ...r, score: (empRealData as any).rule14ChefRawMaterialUsage.score }
+            if (r.key === 'chef_recipe_variance' && (empRealData as any).rule18ChefRecipeVariance)
+              return { ...r, score: (empRealData as any).rule18ChefRecipeVariance.score }
+            if (r.key === 'return_orders' && (empRealData as any).rule15ReturnOrders)
+              return { ...r, score: (empRealData as any).rule15ReturnOrders.score }
+            return r
+          })
+        }
       }
 
       const rawOverall =
@@ -2478,7 +2538,7 @@ export default function ReportCardDashboard() {
                           }}
                         >
                           ⏱️ KOT Timing: {rule.kotTimeDetails.onTimeCount} / {rule.kotTimeDetails.totalItems} on-time (
-                          {rule.kotTimeDetails.onTimeRatePercent}%, avg {rule.kotTimeDetails.avgDurationSeconds}s vs {rule.kotTimeDetails.targetDurationSeconds}s SLA)
+                          {rule.kotTimeDetails.onTimeRatePercent}%, avg {rule.kotTimeDetails.avgDurationSeconds}s vs {rule.kotTimeDetails.targetDurationSeconds}s target)
                         </span>
                       )}
                       {rule.billingTableDetails && (
@@ -2773,6 +2833,37 @@ export default function ReportCardDashboard() {
                           ↩️ Return Orders: ₹{(rule as any).returnOrdersDetails.returnedValue.toLocaleString('en-IN')} returned ({(rule as any).returnOrdersDetails.returnRatePercent}% of ₹{(rule as any).returnOrdersDetails.suppliedValue.toLocaleString('en-IN')} supplied) • -{(rule as any).returnOrdersDetails.deductedMarks} marks
                         </span>
                       )}
+                      {!(rule as any).callSpeedDetails &&
+                        !(rule as any).attendanceDetails &&
+                        !(rule as any).tasksDetails &&
+                        !(rule as any).billingDetails &&
+                        !(rule as any).kotTimeDetails &&
+                        !(rule as any).billingTableDetails &&
+                        !(rule as any).billingCounterDetails &&
+                        !(rule as any).kitchenVolumeDetails &&
+                        !(rule as any).kitchenQtyDetails &&
+                        !(rule as any).stockFulfillmentDetails &&
+                        !(rule as any).stockVolumeDetails &&
+                        !(rule as any).stockQtyDetails &&
+                        !(rule as any).reviewsDetails &&
+                        !(rule as any).newProductsDetails &&
+                        !(rule as any).stockTimeDetails &&
+                        !(rule as any).rawMaterialUsageDetails &&
+                        !(rule as any).recipeVarianceDetails &&
+                        !(rule as any).returnOrdersDetails &&
+                        (rule as any).summaryText && (
+                          <span
+                            className="rule-detail-subtext"
+                            style={{
+                              fontSize: '0.82rem',
+                              color: '#475569',
+                              fontWeight: 500,
+                              marginTop: '0.2rem',
+                            }}
+                          >
+                            {(rule as any).summaryText}
+                          </span>
+                        )}
                     </div>
 
                     <div className="rule-score-group">
@@ -2803,7 +2894,7 @@ export default function ReportCardDashboard() {
               <>
                 <div className="stat-box">
                   <span className="stat-icon">⚡</span>
-                  <span className="stat-label">Call Speed SLA (&lt; 30s)</span>
+                  <span className="stat-label">Call Speed (&lt; 30s)</span>
                   <span className="stat-value">
                     {activeReportData?.rule1CallSpeed
                       ? `${activeReportData.rule1CallSpeed.avgResponseSeconds}s`
@@ -2863,7 +2954,7 @@ export default function ReportCardDashboard() {
 
                 <div className="stat-box">
                   <span className="stat-icon">⏱️</span>
-                  <span className="stat-label">KOT Delivery SLA</span>
+                  <span className="stat-label">KOT Delivery Time</span>
                   <span className="stat-value">
                     {activeReportData?.rule5KotTime
                       ? `${Math.round(activeReportData.rule5KotTime.avgDurationSeconds / 60)}m`
@@ -2871,8 +2962,8 @@ export default function ReportCardDashboard() {
                   </span>
                   <span className="stat-note">
                     {activeReportData?.rule5KotTime
-                      ? `${activeReportData.rule5KotTime.onTimeRatePercent}% delivered within 5m SLA`
-                      : '95% delivered within 5m SLA'}
+                      ? `${activeReportData.rule5KotTime.onTimeRatePercent}% delivered within 5m target`
+                      : '95% delivered within 5m target'}
                   </span>
                 </div>
               </>
@@ -2922,7 +3013,7 @@ export default function ReportCardDashboard() {
                       <span className="stat-note">
                         {activeReportData?.rule5KotTime
                           ? `${activeReportData.rule5KotTime.onTimeRatePercent}% on-time (Target < ${Math.round(activeReportData.rule5KotTime.targetDurationSeconds / 60)}m)`
-                          : 'Target SLA: 15m prep'}
+                          : 'Target: 15m prep'}
                       </span>
                     </div>
 
@@ -2943,12 +3034,12 @@ export default function ReportCardDashboard() {
                   </>
                 )}
 
-                {/* If chef is assigned to Stock: Show Stock Fulfillment SLA & Stock Production Volume */}
+                {/* If chef is assigned to Stock: Show Stock Fulfillment & Stock Production Volume */}
                 {chefAssignment.isStock && (
                   <>
                     <div className="stat-box">
                       <span className="stat-icon">📦</span>
-                      <span className="stat-label">Stock Fulfillment SLA</span>
+                      <span className="stat-label">Stock Fulfillment</span>
                       <span className="stat-value">
                         {activeReportData?.rule9ChefStockFulfillment
                           ? `${activeReportData.rule9ChefStockFulfillment.fulfillmentRatePercent}%`
@@ -3027,14 +3118,14 @@ export default function ReportCardDashboard() {
                   </span>
                   <span className="stat-note">
                     {activeReportData?.rule5KotTime
-                      ? `Branch SLA: ${activeReportData.rule5KotTime.targetDurationSeconds}s target`
-                      : 'Branch SLA: 120s target'}
+                      ? `Branch Target: ${activeReportData.rule5KotTime.targetDurationSeconds}s`
+                      : 'Branch Target: 120s'}
                   </span>
                 </div>
 
                 <div className="stat-box">
                   <span className="stat-icon">🎯</span>
-                  <span className="stat-label">Confirm SLA Rate</span>
+                  <span className="stat-label">Confirm On-Time Rate</span>
                   <span className="stat-value">
                     {activeReportData?.rule5KotTime
                       ? `${activeReportData.rule5KotTime.onTimeRatePercent}%`

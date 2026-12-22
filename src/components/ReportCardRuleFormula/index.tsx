@@ -58,19 +58,19 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   kot_time: {
     key: 'kot_time',
     icon: '⏱️',
-    title: 'KOT Timing SLA (Prep / Deliver / Confirm)',
+    title: 'KOT Timing (Prep / Deliver / Confirm)',
     description:
-      'Evaluates turn-around times at each stage of the Kitchen Order Ticket (KOT) workflow against role SLAs.',
+      'Evaluates turn-around times at each stage of the Kitchen Order Ticket (KOT) workflow against role targets.',
     formulaDisplay:
       'Score = (On-Time KOT Items / Total KOT Items) × 100\nMarks = (Score / 100) × Max Marks',
     formulaExplanation:
-      'Each KOT item timestamp is compared against its role-specific SLA threshold. Strict exact percentage is evaluated against tier thresholds without rounding up (e.g. 94.8% strictly qualifies for the 90.0%–94.99% bracket with 90 marks).',
+      'Each KOT item timestamp is compared against its role-specific target threshold. Strict exact percentage is evaluated against tier thresholds without rounding up (e.g. 94.8% strictly qualifies for the 90.0%–94.99% bracket with 90 marks).',
     metricLabel: 'On-Time Delivery / Prep Rate (%)',
     tiers: [
       {
         threshold: '≥ 95.0% On-Time',
         score: 100,
-        rating: '🌟 Exceptional SLA',
+        rating: '🌟 Exceptional Speed',
         color: '#10b981',
         note: 'Super fast prep & delivery (Strict ≥ 95%)',
       },
@@ -79,7 +79,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
         score: 90,
         rating: '🟢 High Discipline',
         color: '#22c55e',
-        note: 'Solid performance within SLA',
+        note: 'Solid performance within target',
       },
       {
         threshold: '80.0% – 89.99% On-Time',
@@ -93,7 +93,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
         score: 60,
         rating: '🟠 Needs Speed Improvement',
         color: '#f97316',
-        note: 'Frequent SLA breaches',
+        note: 'Frequent target delays',
       },
       {
         threshold: '< 70.0% On-Time',
@@ -139,7 +139,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   call_speed: {
     key: 'call_speed',
     icon: '🚨',
-    title: 'Table Call Speed SLA (< 30s Target)',
+    title: 'Table Call Speed (< 30s Target)',
     description:
       'Evaluates waiter reaction time from when a customer presses the Call Waiter button on their table to acknowledgement.',
     formulaDisplay:
@@ -153,7 +153,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
         score: 100,
         rating: '🟢 Instant Response',
         color: '#10b981',
-        note: 'Full 100 pts per call (Target SLA)',
+        note: 'Full 100 pts per call (On Target)',
       },
       {
         threshold: '31 – 60 seconds',
@@ -409,7 +409,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   billing_table: {
     key: 'billing_table',
     icon: '🍽️',
-    title: 'Table Order Billing & Revenue SLA',
+    title: 'Table Order Billing & Revenue',
     description:
       'Evaluates payment revenue collected from dine-in table orders (bills with tableNumber) compared to Branch, Company, and Overall sales benchmarks.',
     formulaDisplay:
@@ -481,7 +481,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   billing_counter: {
     key: 'billing_counter',
     icon: '🛍️',
-    title: 'Counter Bill (Non-Table KOT) Revenue SLA',
+    title: 'Counter Bill (Non-Table KOT) Revenue',
     description:
       'Evaluates payment revenue collected from takeaway, parcel, and counter walk-in orders (bills without tableNumber with KOT) against Branch, Company, and Overall benchmarks.',
     formulaDisplay:
@@ -660,7 +660,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   chef_stock_fulfillment: {
     key: 'chef_stock_fulfillment',
     icon: '📦',
-    title: 'Stock Order Fulfillment & Accuracy SLA',
+    title: 'Stock Order Fulfillment & Accuracy',
     description:
       'Evaluates stock order fulfillment accuracy by comparing dispatched quantities against branch required quantities (avoiding shortages or stock discrepancies).',
     formulaDisplay:
@@ -898,7 +898,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   chef_stock_time: {
     key: 'chef_stock_time',
     icon: '⏰',
-    title: 'Stock Order Production / Confirm Time SLA',
+    title: 'Stock Order Production / Confirm Time',
     description:
       'Evaluates whether Stock Chef prepared and confirmed stock orders before the configured daily cutoff time (default 10:00 AM IST).',
     formulaDisplay:
@@ -917,7 +917,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
       {
         threshold: '85.0% – 94.99% On-Time',
         score: 85,
-        rating: '🟢 Good Dispatch SLA',
+        rating: '🟢 Good Dispatch Speed',
         color: '#22c55e',
         note: 'Most orders confirmed before cutoff',
       },
@@ -1065,7 +1065,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   return_orders: {
     key: 'return_orders',
     icon: '↩️',
-    title: 'Return Order Value Deduction SLA',
+    title: 'Return Order Value Deduction',
     description:
       'Deducts marks based on the monetary value (₹) of branch return orders relative to originally supplied or billed product value.',
     formulaDisplay:

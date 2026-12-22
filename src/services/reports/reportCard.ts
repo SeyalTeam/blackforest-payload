@@ -764,7 +764,7 @@ export async function calculateReportCardData(
   else if (rule1Score < 90) ratingLabel1 = '🔵 Good (30-60s)'
 
   const rule1Result: Rule1CallSpeedResult = {
-    ruleTitle: '🚨 Waiter Call Response Speed SLA (< 30s)',
+    ruleTitle: '🚨 Waiter Call Response Speed (< 30s)',
     score: Math.min(100, Math.max(0, rule1Score)),
     totalCalls,
     avgResponseSeconds,
@@ -827,6 +827,7 @@ export async function calculateReportCardData(
         ],
       },
       limit: 100,
+      depth: 0,
       pagination: false,
       overrideAccess: true,
     })
@@ -1063,6 +1064,7 @@ export async function calculateReportCardData(
           ],
         },
         limit: 100,
+        depth: 0,
         pagination: false,
         overrideAccess: true,
       }),
@@ -1273,6 +1275,7 @@ export async function calculateReportCardData(
           ],
         },
         limit: 1000,
+        depth: 0,
         pagination: false,
         overrideAccess: true,
       })
@@ -1569,7 +1572,7 @@ export async function calculateReportCardData(
     delayedKotCount = 0
   }
 
-  let ratingLabel5 = '🌟 Fast & Exceptional SLA'
+  let ratingLabel5 = '🌟 Fast & Exceptional Speed'
   if (totalKotItems === 0) ratingLabel5 = '⚪ No KOT Deliveries'
   else if (rule5Score < 60) ratingLabel5 = '🔴 High KOT Delay'
   else if (rule5Score < 75) ratingLabel5 = '🟠 Needs Speed Improvement'
@@ -1579,10 +1582,10 @@ export async function calculateReportCardData(
   const rule5Title = isChef
     ? '⏱️ Kitchen KOT Preparation Time Progress'
     : isSupervisor
-    ? '⏱️ Supervisor KOT Confirmation SLA'
+    ? '⏱️ Supervisor KOT Confirmation Time'
     : isWaiter
-    ? '⏱️ Waiter KOT Table Delivery SLA'
-    : '⏱️ KOT Timing & Service SLA'
+    ? '⏱️ Waiter KOT Table Delivery Time'
+    : '⏱️ KOT Timing & Service Speed'
 
   const rule5Result: Rule5KotTimeResult = {
     ruleTitle: rule5Title,
@@ -1612,6 +1615,7 @@ export async function calculateReportCardData(
     const rulesConfigRes = await req.payload.find({
       collection: 'report-card-rules',
       limit: 100,
+      depth: 0,
       overrideAccess: true,
     })
     allRulesDocs = rulesConfigRes.docs || []
@@ -1785,34 +1789,37 @@ export async function calculateReportCardData(
   // Query active staff count in branch for role benchmarks
   try {
     if (resolvedBranchId) {
-      const waitersRes = await req.payload.find({
-        collection: 'employees',
-        where: {
-          and: [
-            { branch: { equals: resolvedBranchId } },
-            { role: { equals: 'waiter' } },
-            { status: { equals: 'active' } },
-          ],
-        },
-        limit: 50,
-        overrideAccess: true,
-      })
+      const [waitersRes, cashiersRes] = await Promise.all([
+        req.payload.find({
+          collection: 'employees',
+          where: {
+            and: [
+              { branch: { equals: resolvedBranchId } },
+              { role: { equals: 'waiter' } },
+              { status: { equals: 'active' } },
+            ],
+          },
+          limit: 50,
+          depth: 0,
+          overrideAccess: true,
+        }),
+        req.payload.find({
+          collection: 'employees',
+          where: {
+            and: [
+              { branch: { equals: resolvedBranchId } },
+              { role: { equals: 'cashier' } },
+              { status: { equals: 'active' } },
+            ],
+          },
+          limit: 50,
+          depth: 0,
+          overrideAccess: true,
+        }),
+      ])
       if (waitersRes.docs && waitersRes.docs.length > 0) {
         activeTableStaffCount = waitersRes.docs.length
       }
-
-      const cashiersRes = await req.payload.find({
-        collection: 'employees',
-        where: {
-          and: [
-            { branch: { equals: resolvedBranchId } },
-            { role: { equals: 'cashier' } },
-            { status: { equals: 'active' } },
-          ],
-        },
-        limit: 50,
-        overrideAccess: true,
-      })
       if (cashiersRes.docs && cashiersRes.docs.length > 0) {
         activeCounterStaffCount = cashiersRes.docs.length
       }
@@ -2219,6 +2226,7 @@ export async function calculateReportCardData(
           ],
         },
         limit: 50,
+        depth: 0,
         overrideAccess: true,
       })
       if (chefsRes.docs && chefsRes.docs.length > 0) {
@@ -2420,7 +2428,7 @@ export async function calculateReportCardData(
   }
 
   const rule9Result: Rule9ChefStockFulfillmentResult = {
-    ruleTitle: stockFulfillConfigRule?.title || '📦 Stock Order Fulfillment & Accuracy SLA',
+    ruleTitle: stockFulfillConfigRule?.title || '📦 Stock Order Fulfillment & Accuracy',
     score: rule9Score,
     totalStockOrders: empStockOrdersCount,
     totalItems: empStockItemsCount,
@@ -2984,14 +2992,14 @@ export async function calculateReportCardData(
   let ratingLabel13 = '⚪ No Timed Stock Orders'
   if (stockTimeTotalItems > 0) {
     if (rule13Score >= 95) ratingLabel13 = `🌟 On-Time (≤ ${stockCutoffTime} IST)`
-    else if (rule13Score >= 85) ratingLabel13 = '🟢 Good Dispatch SLA'
+    else if (rule13Score >= 85) ratingLabel13 = '🟢 Good Dispatch Speed'
     else if (rule13Score >= 70) ratingLabel13 = '🟡 Occasional Cutoff Delay'
     else ratingLabel13 = `🔴 Late After ${stockCutoffTime} IST`
   }
 
   const rule13Result: Rule13ChefStockTimeResult = {
     ruleTitle:
-      stockTimeConfigRule?.title || `⏰ Stock Order Confirm Time SLA (≤ ${stockCutoffTime})`,
+      stockTimeConfigRule?.title || `⏰ Stock Order Confirm Time (≤ ${stockCutoffTime})`,
     score: rule13Score,
     totalItems: stockTimeTotalItems,
     onTimeCount: stockTimeOnTimeCount,
@@ -3688,7 +3696,7 @@ export async function calculateReportCardData(
 
   const returnOrdersConfigRule = getConfiguredRule('return_orders')
   const rule15Result: Rule15ReturnOrdersResult = {
-    ruleTitle: returnOrdersConfigRule?.title || '↩️ Return Order Value Deduction SLA',
+    ruleTitle: returnOrdersConfigRule?.title || '↩️ Return Order Value Deduction',
     score: rule15Score,
     returnOrderCount,
     returnedItemsCount,
@@ -3826,7 +3834,7 @@ export async function calculateReportCardData(
     grade = 'Grade C'
     gradeTag = '🚨 Needs Improvement'
     recommendation =
-      'Performance is below acceptable SLA thresholds. Immediate counseling and corrective action plan required.'
+      'Performance is below acceptable target thresholds. Immediate counseling and corrective action plan required.'
   }
 
   const rulesList: RuleSummaryItem[] = []
@@ -4248,6 +4256,8 @@ export async function calculateReportCardData(
 
     if (!appliesToRole) continue
     if (isChef && doc.category === 'hygiene' && !doc.roles?.includes('chef')) continue
+    if (isChef && doc.chefScope === 'kitchen' && !isKitchenChef) continue
+    if (isChef && doc.chefScope === 'stock' && !isStockChef) continue
 
     const maxMarks =
       typeof doc.maxMarks === 'number' && doc.maxMarks > 0 ? doc.maxMarks : 100
@@ -4329,34 +4339,21 @@ export async function calculateReportCardData(
   }
 
   try {
-    // 1. Resolve all branch IDs that belong to the current company
+    // 1. Fetch branches (with company populated once) + active employees + role users + period attendances in parallel at depth: 0
+    const targetTeam = lowerRole || 'waiter'
     const companyBranchIds = new Set<string>()
     if (resolvedBranchId) {
       companyBranchIds.add(String(resolvedBranchId))
     }
 
-    if (resolvedCompanyId) {
-      try {
-        const companyBranchesRes = await req.payload.find({
-          collection: 'branches',
-          where: {
-            company: { equals: resolvedCompanyId },
-          },
-          limit: 100,
-          depth: 0,
-          overrideAccess: true,
-        })
-        for (const b of companyBranchesRes.docs || []) {
-          companyBranchIds.add(String(b.id))
-        }
-      } catch (_cbErr) {}
-    }
-
-    // 2. Fetch all ACTIVE employees for the target role from employees collection
-    const targetTeam = lowerRole || 'waiter'
-    let activeRoleEmployees: any[] = []
-    try {
-      const eRes = await req.payload.find({
+    const [branchesRes, eRes, uRes, attRes] = await Promise.all([
+      req.payload.find({
+        collection: 'branches',
+        limit: 200,
+        depth: 1,
+        overrideAccess: true,
+      }).catch(() => ({ docs: [] })),
+      req.payload.find({
         collection: 'employees',
         where: {
           and: [
@@ -4365,30 +4362,10 @@ export async function calculateReportCardData(
           ],
         },
         limit: 500,
-        depth: 1,
+        depth: 0,
         overrideAccess: true,
-      })
-      activeRoleEmployees = eRes.docs || []
-    } catch (_eErr) {}
-
-    // Fallback if no employees have this explicit team tag
-    if (activeRoleEmployees.length === 0 && targetTeam !== 'waiter') {
-      try {
-        const fallbackRes = await req.payload.find({
-          collection: 'employees',
-          where: { status: { equals: 'active' } },
-          limit: 100,
-          depth: 1,
-          overrideAccess: true,
-        })
-        activeRoleEmployees = fallbackRes.docs || []
-      } catch (_fbErr) {}
-    }
-
-    // Fetch role users to link branch assignments
-    let roleUsers: any[] = []
-    try {
-      const uRes = await req.payload.find({
+      }).catch(() => ({ docs: [] })),
+      req.payload.find({
         collection: 'users',
         where: {
           and: [
@@ -4397,11 +4374,55 @@ export async function calculateReportCardData(
           ],
         },
         limit: 500,
-        depth: 2,
+        depth: 0,
         overrideAccess: true,
+      }).catch(() => ({ docs: [] })),
+      req.payload.find({
+        collection: 'attendance',
+        where: {
+          and: [
+            { dateString: { greater_than_equal: startDateStr } },
+            { dateString: { less_than_equal: endDateStr } },
+          ],
+        },
+        limit: 1000,
+        depth: 0,
+        overrideAccess: true,
+      }).catch(() => ({ docs: [] })),
+    ])
+
+    const branchMetaById = new Map<string, { name: string; companyId?: string; companyName?: string }>()
+    for (const b of ((branchesRes as any).docs || [])) {
+      const bId = String(b.id || b._id || '')
+      if (!bId) continue
+      const cObj = typeof b.company === 'object' ? b.company : null
+      const cId = cObj ? String(cObj.id || cObj._id || '') : (typeof b.company === 'string' ? b.company : '')
+      const cName = cObj?.name || ''
+      branchMetaById.set(bId, {
+        name: b.name || '',
+        companyId: cId || undefined,
+        companyName: cName || undefined,
       })
-      roleUsers = uRes.docs || []
-    } catch (_uErr) {}
+      if (resolvedCompanyId && cId && cId === String(resolvedCompanyId)) {
+        companyBranchIds.add(bId)
+      }
+    }
+
+    let activeRoleEmployees: any[] = (eRes as any).docs || []
+    if (activeRoleEmployees.length === 0 && targetTeam !== 'waiter') {
+      try {
+        const fallbackRes = await req.payload.find({
+          collection: 'employees',
+          where: { status: { equals: 'active' } },
+          limit: 100,
+          depth: 0,
+          overrideAccess: true,
+        })
+        activeRoleEmployees = fallbackRes.docs || []
+      } catch (_fbErr) {}
+    }
+
+    const roleUsers: any[] = (uRes as any).docs || []
 
     const userByEmpId = new Map<string, any>()
     for (const u of roleUsers) {
@@ -4414,7 +4435,7 @@ export async function calculateReportCardData(
       }
     }
 
-    // Query attendances specifically for the requested period [startDateStr, endDateStr]
+    // Map attendances specifically for the requested period [startDateStr, endDateStr]
     const periodAttendanceMap = new Map<string, {
       shifts: number
       onTimeShifts: number
@@ -4425,56 +4446,42 @@ export async function calculateReportCardData(
       companyId?: string
     }>()
 
-    try {
-      const attRes = await req.payload.find({
-        collection: 'attendance',
-        where: {
-          and: [
-            { dateString: { greater_than_equal: startDateStr } },
-            { dateString: { less_than_equal: endDateStr } },
-          ],
-        },
-        limit: 1000,
-        depth: 2,
-        overrideAccess: true,
-      })
-      for (const att of (attRes.docs || [])) {
-        const empId = att.employee ? String(typeof att.employee === 'string' ? att.employee : (att.employee as any).id || (att.employee as any)._id) : ''
-        const uId = att.user ? String(typeof att.user === 'string' ? att.user : (att.user as any).id || (att.user as any)._id) : ''
-        const bObj = typeof att.loginBranch === 'object' ? att.loginBranch : null
-        const bId = bObj ? String(bObj.id || (bObj as any)._id) : String(att.loginBranch || '')
-        const bName = bObj?.name || ''
-        const cObj = bObj && typeof bObj.company === 'object' ? bObj.company : null
-        const cName = cObj?.name || ''
-        const cId = cObj ? String(cObj.id || (cObj as any)._id) : undefined
+    for (const att of ((attRes as any).docs || [])) {
+      const empId = att.employee ? String(typeof att.employee === 'string' ? att.employee : (att.employee as any).id || (att.employee as any)._id) : ''
+      const uId = att.user ? String(typeof att.user === 'string' ? att.user : (att.user as any).id || (att.user as any)._id) : ''
+      const bObj = typeof att.loginBranch === 'object' ? att.loginBranch : null
+      const bId = bObj ? String(bObj.id || (bObj as any)._id) : String(att.loginBranch || '')
+      const bMeta = bId ? branchMetaById.get(bId) : undefined
+      const bName = bObj?.name || bMeta?.name || ''
+      const cName = bMeta?.companyName || ''
+      const cId = bMeta?.companyId
 
-        const isLate = Boolean(att.isLate)
+      const isLate = Boolean(att.isLate)
 
-        for (const k of [empId, uId]) {
-          if (!k) continue
-          const existing = periodAttendanceMap.get(k)
-          if (existing) {
-            existing.shifts += 1
-            if (isLate) existing.lateShifts += 1
-            else existing.onTimeShifts += 1
-            if (!existing.branchName && bName) existing.branchName = bName
-            if (!existing.branchId && bId) existing.branchId = bId
-            if (!existing.companyName && cName) existing.companyName = cName
-            if (!existing.companyId && cId) existing.companyId = cId
-          } else {
-            periodAttendanceMap.set(k, {
-              shifts: 1,
-              onTimeShifts: isLate ? 0 : 1,
-              lateShifts: isLate ? 1 : 0,
-              branchId: bId || undefined,
-              branchName: bName || undefined,
-              companyName: cName || undefined,
-              companyId: cId || undefined,
-            })
-          }
+      for (const k of [empId, uId]) {
+        if (!k) continue
+        const existing = periodAttendanceMap.get(k)
+        if (existing) {
+          existing.shifts += 1
+          if (isLate) existing.lateShifts += 1
+          else existing.onTimeShifts += 1
+          if (!existing.branchName && bName) existing.branchName = bName
+          if (!existing.branchId && bId) existing.branchId = bId
+          if (!existing.companyName && cName) existing.companyName = cName
+          if (!existing.companyId && cId) existing.companyId = cId
+        } else {
+          periodAttendanceMap.set(k, {
+            shifts: 1,
+            onTimeShifts: isLate ? 0 : 1,
+            lateShifts: isLate ? 1 : 0,
+            branchId: bId || undefined,
+            branchName: bName || undefined,
+            companyName: cName || undefined,
+            companyId: cId || undefined,
+          })
         }
       }
-    } catch (_attErr) {}
+    }
 
     // Exact placement lookup to map active staff to their true branch and company
     const resolveWaiterPlacement = (
@@ -4489,11 +4496,15 @@ export async function calculateReportCardData(
 
       if (!bName && userBranchObj) {
         bId = typeof userBranchObj === 'string' ? userBranchObj : String(userBranchObj.id || userBranchObj._id || '')
-        bName = typeof userBranchObj === 'object' ? userBranchObj.name || '' : ''
+        const bMeta = bId ? branchMetaById.get(bId) : undefined
+        bName = (typeof userBranchObj === 'object' ? userBranchObj.name : '') || bMeta?.name || ''
         if (typeof userBranchObj === 'object' && userBranchObj.company) {
           const comp = userBranchObj.company
           cId = typeof comp === 'string' ? comp : String(comp.id || comp._id || '')
           cName = typeof comp === 'object' ? comp.name || '' : ''
+        } else if (bMeta) {
+          cId = cId || bMeta.companyId
+          cName = cName || bMeta.companyName || ''
         }
       }
 

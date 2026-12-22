@@ -731,3 +731,106 @@
     transform: rotate(360deg);
   }
 }
+
+.stat-pill.driver-pill .stat-val {
+  color: #f59e0b;
+}
+
+.panel-tabs-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.panel-tab-btn {
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--theme-elevation-200, #334155);
+  background: var(--theme-elevation-100, #0f172a);
+  color: #94a3b8;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+
+  &.active {
+    background: #1e3a8a;
+    border-color: #38bdf8;
+    color: #ffffff;
+  }
+}
+
+.inside-badge.driver-live-badge {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.driver-marker-icon {
+  background: transparent;
+  border: none;
+}
+
+.driver-pin-wrap {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  .driver-pin-circle {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: #f59e0b;
+    border: 2px solid #ffffff;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    z-index: 2;
+  }
+
+  &.idle .driver-pin-circle {
+    background: #64748b;
+  }
+
+  .driver-radar-ring {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 2px solid rgba(245, 158, 11, 0.7);
+    animation: driverPulse 1.8s infinite ease-out;
+    z-index: 1;
+  }
+
+  .driver-pin-label {
+    position: absolute;
+    top: 38px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.9);
+    color: #fef3c7;
+    padding: 1px 6px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid rgba(245, 158, 11, 0.5);
+  }
+}
+
+@keyframes driverPulse {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
