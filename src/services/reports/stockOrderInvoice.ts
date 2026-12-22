@@ -19,6 +19,8 @@ export type StockOrderInvoiceGstMode = 'inclusive' | 'exclusive'
 
 export type StockOrderInvoiceArgs = {
   invoice?: string | null
+  billNumber?: string | null
+  finalize?: boolean
   branch?: string | null
   startDate?: string | null
   endDate?: string | null
@@ -62,8 +64,22 @@ export type StockOrderInvoiceGstSummaryRow = {
   gstAmount: number
 }
 
+export type StockOrderInvoiceHistoryItem = {
+  id: string
+  invoiceNumber: string
+  totalQty: number
+  grandTotal: number
+  generatedAt: string
+  generatedByName: string
+  includedOrderNumbers: string[]
+}
+
 export type StockOrderInvoiceData = {
   invoiceNumber: string
+  isPreview: boolean
+  isLocked: boolean
+  verificationUrl?: string
+  history?: StockOrderInvoiceHistoryItem[]
   isConsolidated: boolean
   orderCount: number
   includedOrderNumbers: string[]
@@ -183,12 +199,148 @@ const getProductGstRate = (product: any, branchId: string): number => {
   return gstRate
 }
 
+export const allocateNextFactoryInvoiceNumber = async (
+  payload: any,
+  factorySettings: any,
+): Promise<{ invoiceNumber: string; sequenceNumber: number }> => {
+  const rawPrefix =
+    typeof factorySettings?.invoicePrefix === 'string'
+      ? factorySettings.invoicePrefix.trim().toUpperCase()
+      : 'BLC'
+  const prefix = rawPrefix || 'BLC'
+  const digitsRaw = Number(factorySettings?.invoiceDigits ?? 6)
+  const digits = Number.isFinite(digitsRaw) ? Math.min(10, Math.max(4, Math.floor(digitsRaw))) : 6
+  const configuredNextRaw = Number(factorySettings?.nextInvoiceSeq ?? 1)
+  const configuredNext =
+    Number.isFinite(configuredNextRaw) && configuredNextRaw >= 1 ? Math.floor(configuredNextRaw) : 1
+
+  let maxExistingSeq = 0
+  try {
+    const latest = await payload.find({
+      collection: 'stock-order-invoices',
+      sort: '-sequenceNumber',
+      limit: 1,
+      depth: 0,
+      overrideAccess: true,
+    })
+    const topSeq = Number(latest?.docs?.[0]?.sequenceNumber ?? 0)
+    if (Number.isFinite(topSeq) && topSeq > 0) {
+      maxExistingSeq = Math.floor(topSeq)
+    }
+  } catch (_) {}
+
+  const floorSeq = Math.max(configuredNext - 1, maxExistingSeq)
+  let seq = floorSeq + 1
+
+  try {
+    const db = (payload as any)?.db
+    const mongooseConn = db?.connection || db?.mongoose?.connection
+    const rawCollection = mongooseConn?.db?.collection('factory_invoice_counters')
+    if (rawCollection) {
+      // Ensure counter is at least floorSeq before incrementing
+      await rawCollection.updateOne(
+        { _id: 'factory-bill-book' as any },
+        { $max: { seq: floorSeq } },
+        { upsert: true },
+      )
+      const res = await rawCollection.findOneAndUpdate(
+        { _id: 'factory-bill-book' as any },
+        { $inc: { seq: 1 } },
+        { returnDocument: 'after', upsert: true },
+      )
+      const val = Number(res?.seq ?? res?.value?.seq ?? 0)
+      if (Number.isFinite(val) && val > 0) {
+        seq = Math.floor(val)
+      }
+    }
+  } catch (_) {}
+
+  // Update FactorySettings.nextInvoiceSeq best-effort so admin UI reflects the next number
+  try {
+    if (typeof payload.updateGlobal === 'function') {
+      await payload.updateGlobal({
+        slug: 'factory-settings',
+        data: { nextInvoiceSeq: seq + 1 },
+        overrideAccess: true,
+      })
+    }
+  } catch (_) {}
+
+  const padded = String(seq).padStart(digits, '0')
+  const invoiceNumber = prefix ? `${prefix}-${padded}` : padded
+  return { invoiceNumber, sequenceNumber: seq }
+}
+
+const buildVerificationUrl = (req: PayloadRequest, invoiceNumber: string): string => {
+  const cleanInv = encodeURIComponent(invoiceNumber)
+  try {
+    if (req.url) {
+      const u = new URL(req.url)
+      return `${u.origin}/api/reports/stock-order/invoice/verify?bill=${cleanInv}`
+    }
+  } catch (_) {}
+  const base = process.env.NEXT_PUBLIC_SERVER_URL || 'https://bfc.theblackforestcakes.com'
+  return `${base.replace(/\/$/, '')}/api/reports/stock-order/invoice/verify?bill=${cleanInv}`
+}
+
 export const getStockOrderInvoiceData = async (
   req: PayloadRequest,
   args: StockOrderInvoiceArgs = {},
 ): Promise<StockOrderInvoiceData> => {
   const { payload } = req
+  const billNumberFilter = typeof args.billNumber === 'string' ? args.billNumber.trim() : ''
+  const shouldFinalize = Boolean(args.finalize)
   const invoiceFilter = typeof args.invoice === 'string' ? args.invoice.trim() : ''
+
+  if (billNumberFilter) {
+    const existingRes = await payload.find({
+      collection: 'stock-order-invoices',
+      where: { invoiceNumber: { equals: billNumberFilter } },
+      limit: 1,
+      depth: 1,
+      overrideAccess: true,
+    })
+    const doc = existingRes?.docs?.[0] as any
+    if (!doc || !doc.invoiceSnapshot) {
+      throw new Error(`Factory invoice "${billNumberFilter}" not found.`)
+    }
+    const snap = doc.invoiceSnapshot as StockOrderInvoiceData
+    const relatedOrderIds = Array.isArray(doc.stockOrders)
+      ? doc.stockOrders.map((o: any) => extractId(o)).filter(Boolean)
+      : []
+    let history: StockOrderInvoiceHistoryItem[] = []
+    if (relatedOrderIds.length > 0) {
+      const histRes = await payload.find({
+        collection: 'stock-order-invoices',
+        where: { stockOrders: { in: relatedOrderIds } },
+        sort: '-sequenceNumber',
+        limit: 100,
+        depth: 1,
+        overrideAccess: true,
+      })
+      history = (histRes?.docs || []).map((h: any) => ({
+        id: String(h.id),
+        invoiceNumber: String(h.invoiceNumber || ''),
+        totalQty: Number(h.invoiceSnapshot?.totals?.totalQty ?? 0),
+        grandTotal: Number(h.invoiceSnapshot?.totals?.grandTotal ?? 0),
+        generatedAt: String(h.generatedAt || h.createdAt || ''),
+        generatedByName:
+          typeof h.generatedBy === 'object' && h.generatedBy !== null
+            ? String(h.generatedBy.name || h.generatedBy.email || '')
+            : '',
+        includedOrderNumbers: Array.isArray(h.includedOrderNumbers)
+          ? h.includedOrderNumbers.map((n: unknown) => String(n))
+          : [],
+      }))
+    }
+    return {
+      ...snap,
+      isPreview: false,
+      isLocked: true,
+      verificationUrl: snap.verificationUrl || buildVerificationUrl(req, snap.invoiceNumber),
+      history,
+    }
+  }
   const branchParam = typeof args.branch === 'string' ? args.branch.trim() : ''
   const kitchenFilter = typeof args.kitchen === 'string' ? args.kitchen.trim() : ''
   const departmentFilter = typeof args.department === 'string' ? args.department.trim() : ''
@@ -277,6 +429,44 @@ export const getStockOrderInvoiceData = async (
   const targetBranchId = distinctBranchIds[0] || branchParam
   if (!targetBranchId) {
     throw new Error('Unable to determine target branch for this stock order invoice.')
+  }
+
+  const orderIds = filteredOrders.map((o: any) => extractId(o.id || o._id)).filter(Boolean)
+  const lockedQtyMap = new Map<string, number>()
+  const history: StockOrderInvoiceHistoryItem[] = []
+  if (orderIds.length > 0) {
+    const existingInvoices = await payload
+      .find({
+        collection: 'stock-order-invoices',
+        where: { stockOrders: { in: orderIds } },
+        sort: '-sequenceNumber',
+        limit: 200,
+        depth: 1,
+        overrideAccess: true,
+      })
+      .catch(() => ({ docs: [] as any[] }))
+    for (const invDoc of existingInvoices?.docs || []) {
+      history.push({
+        id: String(invDoc.id),
+        invoiceNumber: String(invDoc.invoiceNumber || ''),
+        totalQty: Number(invDoc.invoiceSnapshot?.totals?.totalQty ?? 0),
+        grandTotal: Number(invDoc.invoiceSnapshot?.totals?.grandTotal ?? 0),
+        generatedAt: String(invDoc.generatedAt || invDoc.createdAt || ''),
+        generatedByName:
+          typeof invDoc.generatedBy === 'object' && invDoc.generatedBy !== null
+            ? String(invDoc.generatedBy.name || invDoc.generatedBy.email || '')
+            : '',
+        includedOrderNumbers: Array.isArray(invDoc.includedOrderNumbers)
+          ? invDoc.includedOrderNumbers.map((n: unknown) => String(n))
+          : [],
+      })
+      if (Array.isArray(invDoc.lockedItems)) {
+        for (const li of invDoc.lockedItems) {
+          const key = `${String(li.stockOrderId || '')}:${String(li.productId || '')}`
+          lockedQtyMap.set(key, (lockedQtyMap.get(key) ?? 0) + toFinite(li.qty))
+        }
+      }
+    }
   }
 
   const [branchDoc, factorySettings]: [any, any] = await Promise.all([
@@ -451,6 +641,13 @@ export const getStockOrderInvoiceData = async (
 
   const allChefNames = new Set<string>()
   const includedOrderNumbers: string[] = []
+  const lockedItemsDraft: Array<{
+    stockOrderId: string
+    orderNumber: string
+    productId: string
+    productName: string
+    qty: number
+  }> = []
   let earliestOrderDate = ''
   let latestDeliveryDate = ''
   let latestApprovedDate = ''
@@ -489,7 +686,10 @@ export const getStockOrderInvoiceData = async (
       const sendingUserId = extractId(item.sendingUpdatedBy)
       if (chefFilterIds.length > 0 && !chefFilterIds.includes(sendingUserId)) continue
 
-      const qty = getItemQtyForBasis(item, qtyBasis)
+      const orderIdStr = extractId(order.id || order._id)
+      const rawQty = getItemQtyForBasis(item, qtyBasis)
+      const alreadyLockedQty = lockedQtyMap.get(`${orderIdStr}:${pid}`) ?? 0
+      const qty = Math.max(0, roundMoney(rawQty - alreadyLockedQty))
       if (qty <= 0) continue
 
       const stageDate =
@@ -549,6 +749,14 @@ export const getStockOrderInvoiceData = async (
           chefNames: chefs,
         })
       }
+
+      lockedItemsDraft.push({
+        stockOrderId: orderIdStr,
+        orderNumber: String(order.invoiceNumber || ''),
+        productId: pid,
+        productName: product?.name || item.name || 'Product',
+        qty,
+      })
     }
   }
 
@@ -662,19 +870,13 @@ export const getStockOrderInvoiceData = async (
   const grandTotal = Math.round(totalBeforeRoundOff)
   const roundOffAmount = roundMoney(grandTotal - totalBeforeRoundOff)
 
-  const branchAbbr = ((branchDoc?.name || 'BRN') as string).substring(0, 3).toUpperCase()
-  const dateTag = dayjs(latestDeliveryDate || earliestOrderDate || undefined)
-    .tz('Asia/Kolkata')
-    .format('YYMMDD')
   const isConsolidated = !invoiceFilter
-  const resolvedInvoiceNumber = invoiceFilter
-    ? invoiceFilter
-    : includedOrderNumbers.length === 1
-      ? includedOrderNumbers[0]
-      : `FAC-${branchAbbr}-${dateTag}`
 
-  return {
-    invoiceNumber: resolvedInvoiceNumber,
+  const basePayload: StockOrderInvoiceData = {
+    invoiceNumber: 'PREVIEW (UNBILLED)',
+    isPreview: !shouldFinalize,
+    isLocked: shouldFinalize,
+    history,
     isConsolidated,
     orderCount: includedOrderNumbers.length,
     includedOrderNumbers,
@@ -734,5 +936,78 @@ export const getStockOrderInvoiceData = async (
       roundOffAmount,
       grandTotal,
     },
+  }
+
+  if (!shouldFinalize) {
+    return basePayload
+  }
+
+  if (items.length === 0) {
+    throw new Error('All confirmed quantities for this selection are already locked into generated invoices.')
+  }
+
+  const { invoiceNumber, sequenceNumber } = await allocateNextFactoryInvoiceNumber(
+    payload,
+    factorySettings,
+  )
+  const verificationUrl = buildVerificationUrl(req, invoiceNumber)
+  const finalizedSnapshot: StockOrderInvoiceData = {
+    ...basePayload,
+    invoiceNumber,
+    isPreview: false,
+    isLocked: true,
+    verificationUrl,
+  }
+  const snapshotToStore = { ...finalizedSnapshot }
+  delete snapshotToStore.history
+
+  const itemSummaryMap = new Map<string, { discountedUnitPrice: number; lineTotal: number }>()
+  for (const it of items) {
+    itemSummaryMap.set(it.productId, {
+      discountedUnitPrice: it.discountedUnitPrice,
+      lineTotal: it.lineTotal,
+    })
+  }
+
+  const nowIso = new Date().toISOString()
+  const createdDoc = await payload.create({
+    collection: 'stock-order-invoices',
+    data: {
+      invoiceNumber,
+      sequenceNumber,
+      branch: targetBranchId,
+      stockOrders: orderIds,
+      includedOrderNumbers,
+      qtyBasis,
+      gstMode: effectiveGstMode,
+      orderDate: earliestOrderDate,
+      deliveryDate: latestDeliveryDate,
+      approvedDate: latestApprovedDate,
+      generatedAt: nowIso,
+      generatedBy: req.user?.id || undefined,
+      lockedItems: lockedItemsDraft.map((li) => ({
+        ...li,
+        discountedUnitPrice: itemSummaryMap.get(li.productId)?.discountedUnitPrice ?? 0,
+        lineTotal: itemSummaryMap.get(li.productId)?.lineTotal ?? 0,
+      })),
+      invoiceSnapshot: snapshotToStore,
+    },
+    overrideAccess: true,
+  })
+
+  const newHistoryItem: StockOrderInvoiceHistoryItem = {
+    id: String(createdDoc.id),
+    invoiceNumber,
+    totalQty: finalizedSnapshot.totals.totalQty,
+    grandTotal: finalizedSnapshot.totals.grandTotal,
+    generatedAt: nowIso,
+    generatedByName:
+      (req.user as any)?.name || (req.user as any)?.email || 'System',
+    includedOrderNumbers,
+  }
+
+  return {
+    ...finalizedSnapshot,
+    history: [newHistoryItem, ...history],
   }
 }

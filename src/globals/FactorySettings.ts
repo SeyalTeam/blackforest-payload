@@ -163,5 +163,35 @@ export const FactorySettings: GlobalConfig = {
         description: 'IP address of the network printer at the factory.',
       },
     },
+    {
+      name: 'invoicePrefix',
+      type: 'text',
+      label: 'Factory Invoice Prefix',
+      defaultValue: 'BLC',
+      admin: {
+        description: 'Bill-book prefix for factory invoices (e.g., BLC -> BLC-000001).',
+      },
+    },
+    {
+      name: 'invoiceDigits',
+      type: 'number',
+      label: 'Invoice Sequence Digits',
+      defaultValue: 6,
+      min: 4,
+      max: 10,
+      admin: {
+        description: 'Minimum zero-padded digits for the running invoice number (e.g., 6 -> 000001).',
+      },
+    },
+    {
+      name: 'nextInvoiceSeq',
+      type: 'number',
+      label: 'Next Invoice Number (Bill Book)',
+      defaultValue: 1,
+      min: 1,
+      admin: {
+        description: 'Running continuous factory bill-book counter (increments automatically on each generated invoice).',
+      },
+    },
   ],
 }

@@ -39,6 +39,7 @@ import ReturnOrder from './collections/ReturnOrder'
 import ClosingEntries from './collections/ClosingEntries'
 import Expenses from './collections/Expenses'
 import StockOrders from './collections/StockOrders'
+import StockOrderInvoices from './collections/StockOrderInvoices'
 import SeasonPlans from './collections/SeasonPlans'
 import DealerBillings from './collections/DealerBillings'
 import RawMaterialBillings from './collections/RawMaterialBillings'
@@ -83,7 +84,11 @@ import { SeasonReportGlobal } from './globals/SeasonReport'
 import { getSeasonReportHandler } from './endpoints/getSeasonReport'
 import { getChefTargetsHandler } from './endpoints/getChefTargets'
 import { getStockOrderReportHandler } from './endpoints/getStockOrderReport'
-import { getStockOrderInvoiceHandler } from './endpoints/getStockOrderInvoice'
+import {
+  getStockOrderInvoiceHandler,
+  getStockOrderInvoiceSummaryHandler,
+  verifyStockOrderInvoiceHandler,
+} from './endpoints/getStockOrderInvoice'
 import { getProductTimeInvoiceHandler } from './endpoints/getProductTimeInvoice'
 import { getAfterstockCustomerReportHandler } from './endpoints/getAfterstockCustomerReport'
 import { AfterstockCustomerReportGlobal } from './globals/AfterstockCustomerReport'
@@ -728,6 +733,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     Expenses,
     Cakes,
     StockOrders,
+    StockOrderInvoices,
     SeasonPlans,
     DealerBillings,
     RawMaterialBillings,
@@ -908,6 +914,21 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       path: '/reports/stock-order/invoice',
       method: 'get',
       handler: withReportSecondDb('stock-order', getStockOrderInvoiceHandler),
+    },
+    {
+      path: '/reports/stock-order/invoice',
+      method: 'post',
+      handler: withReportSecondDb('stock-order', getStockOrderInvoiceHandler),
+    },
+    {
+      path: '/reports/stock-order/invoice/verify',
+      method: 'get',
+      handler: withReportSecondDb('stock-order', verifyStockOrderInvoiceHandler),
+    },
+    {
+      path: '/reports/stock-order/invoice/summary',
+      method: 'get',
+      handler: withReportSecondDb('stock-order', getStockOrderInvoiceSummaryHandler),
     },
     {
       path: '/reports/product-time/invoice',

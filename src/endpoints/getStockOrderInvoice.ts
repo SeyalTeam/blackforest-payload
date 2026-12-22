@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc.js'
 import timezone from 'dayjs/plugin/timezone.js'
 import PDFDocument from 'pdfkit'
+import QRCode from 'qrcode'
 import type { PayloadHandler } from 'payload'
 import {
   getStockOrderInvoiceData,
@@ -61,7 +62,20 @@ const isValidTtfOrOtf = (filePath: string): boolean => {
   }
 }
 
-export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promise<Buffer> => {
+export const buildStockOrderInvoicePDF = async (invoice: StockOrderInvoiceData): Promise<Buffer> => {
+  let qrBuffer: Buffer | null = null
+  if (invoice.verificationUrl) {
+    try {
+      qrBuffer = await QRCode.toBuffer(invoice.verificationUrl, {
+        type: 'png',
+        width: 140,
+        margin: 1,
+      })
+    } catch (_) {
+      qrBuffer = null
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const fontsDir = path.join(process.cwd(), 'src/assets/fonts')
     const regularPath = path.join(fontsDir, 'Inter-Regular.ttf')
@@ -107,22 +121,24 @@ export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promi
     let y = 64
     doc.fillColor('#0f172a')
 
-    // Seller & Invoice Meta 2-column block
+    // Seller (+ QR on right of SUPPLIER block) & Invoice Meta 2-column block
     const leftColW = contentWidth * 0.54
+    const qrSize = qrBuffer ? 58 : 0
+    const leftTextW = qrBuffer ? leftColW - qrSize - 10 : leftColW
     const rightColX = pageLeft + leftColW + 12
     const rightColW = contentWidth - leftColW - 12
 
     doc.font(fontBold).fontSize(8.5).fillColor('#475569').text('SUPPLIER (FACTORY)', pageLeft, y, {
-      width: leftColW,
+      width: leftTextW,
     })
     let leftY = doc.y + 2
     doc.font(fontBold).fontSize(12).fillColor('#0f172a').text(invoice.seller.name, pageLeft, leftY, {
-      width: leftColW,
+      width: leftTextW,
     })
     leftY = doc.y + 2
     doc.font(fontRegular).fontSize(8.5).fillColor('#334155')
     if (invoice.seller.address) {
-      doc.text(invoice.seller.address, pageLeft, leftY, { width: leftColW })
+      doc.text(invoice.seller.address, pageLeft, leftY, { width: leftTextW })
       leftY = doc.y + 2
     }
     const sellerContactLine = [
@@ -132,7 +148,7 @@ export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promi
       .filter(Boolean)
       .join('  |  ')
     if (sellerContactLine) {
-      doc.text(sellerContactLine, pageLeft, leftY, { width: leftColW })
+      doc.text(sellerContactLine, pageLeft, leftY, { width: leftTextW })
       leftY = doc.y + 2
     }
     const sellerTaxLine = [
@@ -142,8 +158,19 @@ export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promi
       .filter(Boolean)
       .join('  |  ')
     if (sellerTaxLine) {
-      doc.font(fontBold).text(sellerTaxLine, pageLeft, leftY, { width: leftColW })
+      doc.font(fontBold).text(sellerTaxLine, pageLeft, leftY, { width: leftTextW })
       leftY = doc.y + 2
+    }
+
+    if (qrBuffer) {
+      const qrX = pageLeft + leftColW - qrSize - 2
+      doc.image(qrBuffer, qrX, y, { width: qrSize, height: qrSize })
+      doc
+        .font(fontRegular)
+        .fontSize(6.5)
+        .fillColor('#64748b')
+        .text('Scan to Verify', qrX, y + qrSize + 2, { width: qrSize, align: 'center' })
+      leftY = Math.max(leftY, y + qrSize + 12)
     }
 
     doc.font(fontRegular).fontSize(8.5).fillColor('#0f172a')
@@ -157,7 +184,7 @@ export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promi
     ]
     for (const [label, val] of metaRows) {
       doc.font(fontBold).text(label, rightColX, rightY, { width: 78 })
-      doc.font(fontRegular).text(val, rightColX + 80, rightY, { width: rightColW - 80 })
+      doc.font(fontRegular).text(val, rightColX + 80, rightY, { width: Math.max(40, rightColW - 80) })
       rightY = Math.max(rightY + 13, doc.y + 1)
     }
 
@@ -415,19 +442,6 @@ export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promi
       }
     }
 
-    const sigY = Math.max(afterSlabY, totY) + 28
-    const sigWidth = contentWidth / 3
-    doc.font(fontRegular).fontSize(8).fillColor('#475569')
-    doc.text('Prepared By (Factory / Chef)', pageLeft, sigY, { width: sigWidth, align: 'left' })
-    doc.text('Checked By (Supervisor)', pageLeft + sigWidth, sigY, {
-      width: sigWidth,
-      align: 'center',
-    })
-    doc.text('Received By (Branch)', pageLeft + sigWidth * 2, sigY, {
-      width: sigWidth,
-      align: 'right',
-    })
-
     doc.end()
   })
 }
@@ -443,10 +457,19 @@ export const getStockOrderInvoiceHandler: PayloadHandler = async (req): Promise<
 
   const url = new URL(req.url)
   const format = url.searchParams.get('format') || 'json'
+  const billNumber = url.searchParams.get('billNumber')
+  const finalizeParam = url.searchParams.get('finalize')
+  const finalize =
+    req.method === 'POST' ||
+    finalizeParam === 'true' ||
+    finalizeParam === '1' ||
+    (format === 'pdf' && !billNumber)
 
   try {
     const data = await getStockOrderInvoiceData(req, {
       invoice: url.searchParams.get('invoice'),
+      billNumber,
+      finalize,
       branch: url.searchParams.get('branch'),
       startDate: url.searchParams.get('startDate'),
       endDate: url.searchParams.get('endDate'),
@@ -476,5 +499,283 @@ export const getStockOrderInvoiceHandler: PayloadHandler = async (req): Promise<
     const message = error instanceof Error ? error.message : 'Error generating stock order invoice'
     req.payload.logger.error(error)
     return Response.json({ message }, { status: 400 })
+  }
+}
+
+const escapeHtml = (v: unknown): string =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+
+export const verifyStockOrderInvoiceHandler: PayloadHandler = async (req): Promise<Response> => {
+  if (!req.url) {
+    return new Response('Invalid URL', { status: 400 })
+  }
+  const url = new URL(req.url)
+  const bill = (url.searchParams.get('bill') || '').trim()
+
+  if (!bill) {
+    return new Response('Missing invoice number', { status: 400 })
+  }
+
+  try {
+    const invRes = await req.payload.find({
+      collection: 'stock-order-invoices',
+      where: { invoiceNumber: { equals: bill } },
+      limit: 1,
+      depth: 1,
+      overrideAccess: true,
+    })
+    const invDoc = invRes?.docs?.[0] as any
+    if (!invDoc) {
+      const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoice Not Found</title></head><body style="font-family:system-ui,sans-serif;background:#f8fafc;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;padding:16px;"><div style="max-width:420px;width:100%;background:#fff;border-radius:16px;padding:28px;text-align:center;box-shadow:0 10px 30px rgba(15,23,42,.08);"><div style="font-size:48px;">❌</div><h2 style="margin:12px 0 6px;color:#b91c1c;">NOT VERIFIED</h2><p style="color:#475569;margin:0;">Invoice <strong>${escapeHtml(bill)}</strong> was not found in the factory bill book.</p></div></body></html>`
+      return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+    }
+
+    const orderIds: string[] = Array.isArray(invDoc.stockOrders)
+      ? invDoc.stockOrders
+          .map((o: any) =>
+            typeof o === 'object' && o !== null ? String(o.id || o._id || '') : String(o || ''),
+          )
+          .filter(Boolean)
+      : []
+
+    const ordersRes =
+      orderIds.length > 0
+        ? await req.payload.find({
+            collection: 'stock-orders',
+            where: { id: { in: orderIds } },
+            limit: 100,
+            depth: 0,
+            overrideAccess: true,
+          })
+        : { docs: [] as any[] }
+
+    const orders = ordersRes?.docs || []
+    const stepStatus = (step: 'supervisor' | 'watcher' | 'manager') => {
+      if (orders.length === 0) return { ok: false, label: 'Pending', by: '' }
+      const allVerified = orders.every(
+        (o: any) => o?.verification?.[step]?.status === 'verified',
+      )
+      const names = Array.from(
+        new Set(
+          orders
+            .map((o: any) => String(o?.verification?.[step]?.verifiedByName || '').trim())
+            .filter(Boolean),
+        ),
+      )
+      return {
+        ok: allVerified,
+        label: allVerified ? 'Verified' : 'Not Verified',
+        by: names.join(', '),
+      }
+    }
+
+    const sup = stepStatus('supervisor')
+    const wat = stepStatus('watcher')
+    const mgr = stepStatus('manager')
+    const allThreeVerified = sup.ok && wat.ok && mgr.ok
+    const snap = invDoc.invoiceSnapshot || {}
+    const buyerName = snap?.buyer?.name || 'Branch'
+    const totalQty = snap?.totals?.totalQty ?? 0
+    const grandTotal = snap?.totals?.grandTotal ?? 0
+
+    const badgeSvg = allThreeVerified
+      ? `<svg width="72" height="72" viewBox="0 0 72 72" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="36" cy="36" r="34" fill="#DCFCE7" stroke="#16A34A" stroke-width="3"/><path d="M22 36.5L31.5 46L50 27.5" stroke="#16A34A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+      : `<svg width="72" height="72" viewBox="0 0 72 72" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="36" cy="36" r="34" fill="#FEE2E2" stroke="#DC2626" stroke-width="3"/><path d="M25 25L47 47M47 25L25 47" stroke="#DC2626" stroke-width="5" stroke-linecap="round"/></svg>`
+
+    const row = (title: string, s: { ok: boolean; label: string; by: string }) =>
+      `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:8px;"><div><div style="font-weight:600;color:#0f172a;font-size:14px;">${title}</div>${s.by ? `<div style="font-size:12px;color:#64748b;">By: ${escapeHtml(s.by)}</div>` : ''}</div><span style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:${s.ok ? '#dcfce7' : '#fee2e2'};color:${s.ok ? '#15803d' : '#b91c1c'};">${s.ok ? '✓ Verified' : '✕ Pending'}</span></div>`
+
+    const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(bill)} — Verification</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#f1f5f9;margin:0;padding:20px;display:flex;justify-content:center;align-items:flex-start;min-height:100vh;"><div style="max-width:440px;width:100%;background:#fff;border-radius:18px;padding:24px;box-shadow:0 12px 32px rgba(15,23,42,.1);"><div style="text-align:center;">${badgeSvg}<h2 style="margin:12px 0 4px;color:${allThreeVerified ? '#15803d' : '#b91c1c'};font-size:22px;">${allThreeVerified ? 'VERIFIED INVOICE' : 'NOT VERIFIED'}</h2><div style="font-size:14px;color:#475569;margin-bottom:16px;">${allThreeVerified ? 'All 3-step verifications completed' : '3-step verification is incomplete'}</div></div><div style="background:#0f172a;color:#fff;border-radius:12px;padding:14px;margin-bottom:16px;font-size:13px;"><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:#94a3b8;">Invoice No:</span><strong>${escapeHtml(bill)}</strong></div><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:#94a3b8;">Branch:</span><span>${escapeHtml(buyerName)}</span></div><div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Qty / Total:</span><strong>${escapeHtml(totalQty)} pcs • ₹${escapeHtml(Number(grandTotal).toLocaleString('en-IN'))}</strong></div></div><div style="font-size:12px;font-weight:700;color:#64748b;letter-spacing:.5px;margin-bottom:8px;">3-STEP VERIFICATION</div>${row('1. Supervisor Verification', sup)}${row('2. Watcher Verification', wat)}${row('3. Manager Verification', mgr)}</div></body></html>`
+
+    return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+  } catch (err: any) {
+    return new Response(`Error: ${escapeHtml(err?.message || 'Verification failed')}`, {
+      status: 500,
+    })
+  }
+}
+
+export const getStockOrderInvoiceSummaryHandler: PayloadHandler = async (
+  req,
+): Promise<Response> => {
+  if (!req.user) {
+    return Response.json({ message: 'Unauthorized' }, { status: 401 })
+  }
+  if (!req.url) {
+    return Response.json({ message: 'Invalid URL' }, { status: 400 })
+  }
+
+  const url = new URL(req.url)
+  const startParam = url.searchParams.get('startDate')
+  const endParam = url.searchParams.get('endDate')
+  const start = startParam
+    ? dayjs.tz(startParam, 'Asia/Kolkata').startOf('day')
+    : dayjs().tz('Asia/Kolkata').startOf('day')
+  const end = endParam
+    ? dayjs.tz(endParam, 'Asia/Kolkata').endOf('day')
+    : dayjs().tz('Asia/Kolkata').endOf('day')
+
+  try {
+    const ordersRes = await req.payload.find({
+      collection: 'stock-orders',
+      where: {
+        deliveryDate: {
+          greater_than_equal: start.toISOString(),
+          less_than_equal: end.toISOString(),
+        },
+      },
+      depth: 1,
+      limit: 2000,
+      pagination: false,
+      sort: 'createdAt',
+      overrideAccess: true,
+    })
+
+    const orders = ordersRes?.docs || []
+    const orderIds = orders
+      .map((o: any) => String(o?.id || o?._id || ''))
+      .filter(Boolean)
+
+    const invoicesRes =
+      orderIds.length > 0
+        ? await req.payload.find({
+            collection: 'stock-order-invoices',
+            where: { stockOrders: { in: orderIds } },
+            depth: 1,
+            limit: 500,
+            sort: '-sequenceNumber',
+            overrideAccess: true,
+          })
+        : { docs: [] as any[] }
+
+    const lockedByOrderProduct = new Map<string, number>()
+    const invoiceCountByBranch = new Map<string, number>()
+    const generatedInvoices: any[] = []
+
+    for (const invDoc of invoicesRes?.docs || []) {
+      const bId =
+        typeof invDoc.branch === 'object' && invDoc.branch !== null
+          ? String(invDoc.branch.id || invDoc.branch._id || '')
+          : String(invDoc.branch || '')
+      const bName =
+        typeof invDoc.branch === 'object' && invDoc.branch !== null
+          ? String(invDoc.branch.name || invDoc.invoiceSnapshot?.buyer?.name || 'Branch')
+          : String(invDoc.invoiceSnapshot?.buyer?.name || 'Branch')
+
+      if (bId) {
+        invoiceCountByBranch.set(bId, (invoiceCountByBranch.get(bId) ?? 0) + 1)
+      }
+
+      generatedInvoices.push({
+        id: String(invDoc.id),
+        invoiceNumber: String(invDoc.invoiceNumber || ''),
+        branchId: bId,
+        branchName: bName,
+        totalQty: Number(invDoc.invoiceSnapshot?.totals?.totalQty ?? 0),
+        grandTotal: Number(invDoc.invoiceSnapshot?.totals?.grandTotal ?? 0),
+        generatedAt: String(invDoc.generatedAt || invDoc.createdAt || ''),
+        generatedByName:
+          typeof invDoc.generatedBy === 'object' && invDoc.generatedBy !== null
+            ? String(invDoc.generatedBy.name || invDoc.generatedBy.email || '')
+            : '',
+        includedOrderNumbers: Array.isArray(invDoc.includedOrderNumbers)
+          ? invDoc.includedOrderNumbers.map((n: unknown) => String(n))
+          : [],
+      })
+
+      if (Array.isArray(invDoc.lockedItems)) {
+        for (const li of invDoc.lockedItems) {
+          const key = `${String(li.stockOrderId || '')}:${String(li.productId || '')}`
+          lockedByOrderProduct.set(
+            key,
+            (lockedByOrderProduct.get(key) ?? 0) + Number(li.qty || 0),
+          )
+        }
+      }
+    }
+
+    const branchMap = new Map<
+      string,
+      {
+        branchId: string
+        branchName: string
+        orderCount: number
+        preparedQty: number
+        preparedAmount: number
+        confirmedQty: number
+        confirmedAmount: number
+        lockedQty: number
+        remainingToBillQty: number
+        generatedInvoiceCount: number
+      }
+    >()
+
+    for (const order of orders as any[]) {
+      const bObj = order.branch
+      const bId =
+        typeof bObj === 'object' && bObj !== null
+          ? String(bObj.id || bObj._id || '')
+          : String(bObj || '')
+      if (!bId) continue
+      const bName =
+        typeof bObj === 'object' && bObj !== null
+          ? String(bObj.name || 'Branch')
+          : 'Branch'
+
+      const entry = branchMap.get(bId) || {
+        branchId: bId,
+        branchName: bName,
+        orderCount: 0,
+        preparedQty: 0,
+        preparedAmount: 0,
+        confirmedQty: 0,
+        confirmedAmount: 0,
+        lockedQty: 0,
+        remainingToBillQty: 0,
+        generatedInvoiceCount: invoiceCountByBranch.get(bId) ?? 0,
+      }
+      entry.orderCount += 1
+
+      const orderIdStr = String(order.id || order._id || '')
+      const items = Array.isArray(order.items) ? order.items : []
+      for (const item of items) {
+        const pid =
+          typeof item.product === 'object' && item.product !== null
+            ? String(item.product.id || item.product._id || '')
+            : String(item.product || '')
+        const sendingQty = Number(item.sendingQty || 0)
+        const sendingAmt = Number(item.sendingAmount || 0)
+        const confirmedQty = Number(item.confirmedQty || 0)
+        const confirmedAmt = Number(item.confirmedAmount || 0)
+        const lockedQty = pid ? (lockedByOrderProduct.get(`${orderIdStr}:${pid}`) ?? 0) : 0
+        const remQty = Math.max(0, confirmedQty - lockedQty)
+
+        entry.preparedQty += sendingQty
+        entry.preparedAmount += sendingAmt
+        entry.confirmedQty += confirmedQty
+        entry.confirmedAmount += confirmedAmt
+        entry.lockedQty += Math.min(confirmedQty, lockedQty)
+        entry.remainingToBillQty += remQty
+      }
+      branchMap.set(bId, entry)
+    }
+
+    const branches = Array.from(branchMap.values()).sort((a, b) =>
+      a.branchName.localeCompare(b.branchName),
+    )
+
+    return Response.json({
+      branches,
+      generatedInvoices,
+    })
+  } catch (err: any) {
+    return Response.json(
+      { message: err?.message || 'Failed to load invoice summary' },
+      { status: 400 },
+    )
   }
 }

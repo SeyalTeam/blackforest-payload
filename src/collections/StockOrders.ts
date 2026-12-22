@@ -432,6 +432,33 @@ const StockOrders: CollectionConfig = {
             }
           }
 
+          // 3b. Map locked quantities from generated factory invoices so confirmedQty cannot be reduced below billed qty
+          const lockedQtyByProduct = new Map<string, number>()
+          if (operation === 'update' && originalDoc?.id) {
+            try {
+              const orderIdStr = String(originalDoc.id)
+              const lockedDocs = await req.payload.find({
+                collection: 'stock-order-invoices',
+                where: { stockOrders: { equals: orderIdStr } },
+                limit: 200,
+                depth: 0,
+                overrideAccess: true,
+              })
+              for (const invDoc of lockedDocs?.docs || []) {
+                if (!Array.isArray((invDoc as any).lockedItems)) continue
+                for (const li of (invDoc as any).lockedItems) {
+                  if (String(li.stockOrderId || '') === orderIdStr) {
+                    const pidKey = String(li.productId || '')
+                    lockedQtyByProduct.set(
+                      pidKey,
+                      (lockedQtyByProduct.get(pidKey) ?? 0) + Number(li.qty || 0),
+                    )
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+
           for (let i = 0; i < data.items.length; i++) {
             const item = data.items[i]
             if (!item.product) continue
@@ -527,6 +554,13 @@ const StockOrders: CollectionConfig = {
               } else {
                 // Manual updates to other fields if not skipped
                 if (item.confirmedQty !== originalItem?.confirmedQty) {
+                  const pidKey = String(getRelationshipID(productId) || productId)
+                  const minLocked = lockedQtyByProduct.get(pidKey) ?? 0
+                  if (minLocked > 0 && Number(item.confirmedQty ?? 0) < minLocked) {
+                    throw new Error(
+                      `Cannot reduce confirmed quantity for "${item.name || pidKey}" below ${minLocked} because ${minLocked} units are already locked in generated factory invoices.`,
+                    )
+                  }
                   if (item.confirmedQty > 0) {
                     item.confirmedDate = now
                     if (req.user) item.confirmedUpdatedBy = req.user.id

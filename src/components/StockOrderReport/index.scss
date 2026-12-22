@@ -1080,7 +1080,11 @@
 
   .invoice-action-btn {
     display: inline-flex;
+    flex-direction: row;
     align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    flex-shrink: 0;
     gap: 6px;
     height: 36px;
     padding: 0 14px;

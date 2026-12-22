@@ -477,6 +477,8 @@ export const getProductTimeInvoiceData = async (
 
   return {
     invoiceNumber: `KIT-${branchAbbr}${kitAbbr}-${dateTag}`,
+    isPreview: false,
+    isLocked: false,
     isConsolidated: true,
     orderCount: includedOrderNumbers.length,
     includedOrderNumbers,

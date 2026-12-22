@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { Download, Printer, X } from 'lucide-react'
+import QRCode from 'qrcode'
 import type { StockOrderInvoiceData } from '@/services/reports/stockOrderInvoice'
 
 type BranchOption = {
@@ -85,11 +86,15 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
   >('confirmed')
   const [gstMode, setGstMode] = useState<'auto' | 'exclusive' | 'inclusive'>('auto')
   const [loading, setLoading] = useState(false)
+  const [finalizing, setFinalizing] = useState(false)
   const [error, setError] = useState('')
   const [invoiceData, setInvoiceData] = useState<StockOrderInvoiceData | null>(null)
+  const [selectedBillNumber, setSelectedBillNumber] = useState('')
+  const [qrDataUrl, setQrDataUrl] = useState('')
 
   useEffect(() => {
     if (!isOpen) return
+    setSelectedBillNumber('')
     setTargetInvoice(initialInvoice)
     if (initialBranchId) {
       setTargetBranchId(initialBranchId)
@@ -119,6 +124,7 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
     if (orderType) params.set('orderType', orderType)
     if (showQtyBasis) params.set('qtyBasis', qtyBasis)
     if (gstMode !== 'auto') params.set('gstMode', gstMode)
+    if (selectedBillNumber) params.set('billNumber', selectedBillNumber)
     return params.toString()
   }, [
     targetInvoice,
@@ -134,6 +140,7 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
     qtyBasis,
     showQtyBasis,
     gstMode,
+    selectedBillNumber,
   ])
 
   useEffect(() => {
@@ -175,7 +182,64 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
     }
   }, [isOpen, queryParamsString, targetInvoice, targetBranchId, apiEndpoint])
 
+  useEffect(() => {
+    const vUrl = invoiceData?.verificationUrl
+    if (!vUrl) {
+      setQrDataUrl('')
+      return
+    }
+    QRCode.toDataURL(vUrl, { width: 120, margin: 1 })
+      .then((url) => setQrDataUrl(url))
+      .catch(() => setQrDataUrl(''))
+  }, [invoiceData?.verificationUrl])
+
   if (!isOpen) return null
+
+  const ensureFinalizedAndGetBillNumber = async (): Promise<StockOrderInvoiceData | null> => {
+    if (!invoiceData) return null
+    if (!invoiceData.isPreview) return invoiceData
+    if (invoiceData.items.length === 0) {
+      setError('All confirmed quantities for this selection are already locked into generated invoices.')
+      return null
+    }
+    setFinalizing(true)
+    setError('')
+    try {
+      const res = await fetch(`${apiEndpoint}?${queryParamsString}&finalize=true`, {
+        method: 'POST',
+      })
+      const json = await res.json()
+      if (!res.ok) {
+        throw new Error(json?.message || 'Failed to lock and generate invoice number')
+      }
+      setInvoiceData(json)
+      setSelectedBillNumber(json.invoiceNumber || '')
+      return json
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to finalize invoice')
+      return null
+    } finally {
+      setFinalizing(false)
+    }
+  }
+
+  const handlePrintClick = async () => {
+    if (!invoiceData || loading || finalizing) return
+    const finalized = await ensureFinalizedAndGetBillNumber()
+    if (!finalized) return
+    setTimeout(() => window.print(), 120)
+  }
+
+  const handleDownloadPdfClick = async (e: React.MouseEvent<HTMLElement>) => {
+    e.preventDefault()
+    if (!invoiceData || loading || finalizing) return
+    const finalized = await ensureFinalizedAndGetBillNumber()
+    if (!finalized) return
+    const params = new URLSearchParams(queryParamsString)
+    params.set('billNumber', finalized.invoiceNumber)
+    params.set('format', 'pdf')
+    window.open(`${apiEndpoint}?${params.toString()}`, '_blank')
+  }
 
   const pdfDownloadUrl = `${apiEndpoint}?${queryParamsString}&format=pdf`
 
@@ -261,26 +325,55 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
           </div>
 
           <div className="stock-invoice-toolbar-actions">
+            {invoiceData?.history && invoiceData.history.length > 0 && (
+              <select
+                value={selectedBillNumber}
+                onChange={(e) => setSelectedBillNumber(e.target.value)}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                <option value="">New Challan (Unbilled)</option>
+                {invoiceData.history.map((h) => (
+                  <option key={h.id} value={h.invoiceNumber}>
+                    {h.invoiceNumber} ({h.totalQty} qty)
+                  </option>
+                ))}
+              </select>
+            )}
+            {invoiceData?.isPreview && invoiceData.items.length > 0 && (
+              <button
+                type="button"
+                className="invoice-action-btn"
+                onClick={ensureFinalizedAndGetBillNumber}
+                disabled={loading || finalizing}
+                style={{ background: '#16a34a', color: '#fff', borderColor: '#16a34a' }}
+              >
+                <span>{finalizing ? 'Locking...' : 'Generate & Lock'}</span>
+              </button>
+            )}
             <button
               type="button"
               className="invoice-action-btn"
-              onClick={() => window.print()}
-              disabled={!invoiceData || loading}
+              onClick={handlePrintClick}
+              disabled={!invoiceData || loading || finalizing || (invoiceData.isPreview && invoiceData.items.length === 0)}
             >
               <Printer size={16} />
-              <span>Print</span>
+              <span>{finalizing ? 'Locking...' : 'Print'}</span>
             </button>
-            <a
-              className={`invoice-action-btn primary${!invoiceData || loading ? ' disabled' : ''}`}
-              href={invoiceData ? pdfDownloadUrl : '#'}
-              onClick={(e) => {
-                if (!invoiceData || loading) e.preventDefault()
-              }}
-              download
+            <button
+              type="button"
+              className={`invoice-action-btn primary${!invoiceData || loading || finalizing || (invoiceData.isPreview && invoiceData.items.length === 0) ? ' disabled' : ''}`}
+              onClick={handleDownloadPdfClick}
+              disabled={!invoiceData || loading || finalizing || (invoiceData.isPreview && invoiceData.items.length === 0)}
             >
-              <Download size={16} />
-              <span>Download PDF</span>
-            </a>
+              <span>{finalizing ? 'Locking...' : 'Download PDF'}</span>
+              <Download size={16} style={{ flexShrink: 0 }} />
+            </button>
             <button
               type="button"
               className="invoice-close-btn"
@@ -300,26 +393,48 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
               <div className="sheet-banner">TAX INVOICE — FACTORY STOCK SUPPLY</div>
 
               <div className="sheet-parties">
-                <div className="sheet-party-box">
-                  <div className="party-label">SUPPLIER (FACTORY)</div>
-                  <div className="party-name">{invoiceData.seller.name}</div>
-                  {invoiceData.seller.address && (
-                    <div className="party-line">{invoiceData.seller.address}</div>
-                  )}
-                  {(invoiceData.seller.phone || invoiceData.seller.email) && (
-                    <div className="party-line">
-                      {invoiceData.seller.phone ? `Ph: ${invoiceData.seller.phone}` : ''}
-                      {invoiceData.seller.phone && invoiceData.seller.email ? '  |  ' : ''}
-                      {invoiceData.seller.email ? `Email: ${invoiceData.seller.email}` : ''}
-                    </div>
-                  )}
-                  {(invoiceData.seller.gstin || invoiceData.seller.fssaiNumber) && (
-                    <div className="party-line bold">
-                      {invoiceData.seller.gstin ? `GSTIN: ${invoiceData.seller.gstin}` : ''}
-                      {invoiceData.seller.gstin && invoiceData.seller.fssaiNumber ? '  |  ' : ''}
-                      {invoiceData.seller.fssaiNumber
-                        ? `FSSAI: ${invoiceData.seller.fssaiNumber}`
-                        : ''}
+                <div
+                  className="sheet-party-box"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    gap: 12,
+                  }}
+                >
+                  <div>
+                    <div className="party-label">SUPPLIER (FACTORY)</div>
+                    <div className="party-name">{invoiceData.seller.name}</div>
+                    {invoiceData.seller.address && (
+                      <div className="party-line">{invoiceData.seller.address}</div>
+                    )}
+                    {(invoiceData.seller.phone || invoiceData.seller.email) && (
+                      <div className="party-line">
+                        {invoiceData.seller.phone ? `Ph: ${invoiceData.seller.phone}` : ''}
+                        {invoiceData.seller.phone && invoiceData.seller.email ? '  |  ' : ''}
+                        {invoiceData.seller.email ? `Email: ${invoiceData.seller.email}` : ''}
+                      </div>
+                    )}
+                    {(invoiceData.seller.gstin || invoiceData.seller.fssaiNumber) && (
+                      <div className="party-line bold">
+                        {invoiceData.seller.gstin ? `GSTIN: ${invoiceData.seller.gstin}` : ''}
+                        {invoiceData.seller.gstin && invoiceData.seller.fssaiNumber ? '  |  ' : ''}
+                        {invoiceData.seller.fssaiNumber
+                          ? `FSSAI: ${invoiceData.seller.fssaiNumber}`
+                          : ''}
+                      </div>
+                    )}
+                  </div>
+                  {qrDataUrl && (
+                    <div style={{ textAlign: 'center', flexShrink: 0 }}>
+                      <img
+                        src={qrDataUrl}
+                        alt="Verify Invoice QR"
+                        style={{ width: 76, height: 76, display: 'block' }}
+                      />
+                      <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
+                        Scan to Verify
+                      </div>
                     </div>
                   )}
                 </div>
@@ -550,11 +665,6 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                 </>
               )}
 
-              <div className="sheet-signatures">
-                <div>Prepared By (Factory / Chef)</div>
-                <div>Checked By (Supervisor)</div>
-                <div>Received By (Branch)</div>
-              </div>
             </div>
           )}
         </div>

@@ -96,6 +96,7 @@ export interface Config {
     expenses: Expense;
     cakes: Cake;
     'stock-orders': StockOrder;
+    'stock-order-invoices': StockOrderInvoice;
     'season-plans': SeasonPlan;
     'dealer-billings': DealerBilling;
     'raw-material-billings': RawMaterialBilling;
@@ -154,6 +155,7 @@ export interface Config {
     expenses: ExpensesSelect<false> | ExpensesSelect<true>;
     cakes: CakesSelect<false> | CakesSelect<true>;
     'stock-orders': StockOrdersSelect<false> | StockOrdersSelect<true>;
+    'stock-order-invoices': StockOrderInvoicesSelect<false> | StockOrderInvoicesSelect<true>;
     'season-plans': SeasonPlansSelect<false> | SeasonPlansSelect<true>;
     'dealer-billings': DealerBillingsSelect<false> | DealerBillingsSelect<true>;
     'raw-material-billings': RawMaterialBillingsSelect<false> | RawMaterialBillingsSelect<true>;
@@ -2044,6 +2046,56 @@ export interface StockOrder {
   createdAt: string;
 }
 /**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "stock-order-invoices".
+ */
+export interface StockOrderInvoice {
+  id: string;
+  invoiceNumber: string;
+  sequenceNumber: number;
+  branch: string | Branch;
+  stockOrders?: (string | StockOrder)[] | null;
+  includedOrderNumbers?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  qtyBasis: 'confirmed' | 'sending' | 'picked' | 'received' | 'ordered';
+  gstMode: 'inclusive' | 'exclusive';
+  orderDate?: string | null;
+  deliveryDate?: string | null;
+  approvedDate?: string | null;
+  generatedAt: string;
+  generatedBy?: (string | null) | User;
+  lockedItems?:
+    | {
+        stockOrderId: string;
+        orderNumber?: string | null;
+        productId: string;
+        productName?: string | null;
+        qty: number;
+        discountedUnitPrice?: number | null;
+        lineTotal?: number | null;
+        id?: string | null;
+      }[]
+    | null;
+  invoiceSnapshot:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * Saved working notebooks for seasonal production targets and pinned filters.
  *
  * This interface was referenced by `Config`'s JSON-Schema
@@ -3431,6 +3483,10 @@ export interface PayloadLockedDocument {
         value: string | StockOrder;
       } | null)
     | ({
+        relationTo: 'stock-order-invoices';
+        value: string | StockOrderInvoice;
+      } | null)
+    | ({
         relationTo: 'season-plans';
         value: string | SeasonPlan;
       } | null)
@@ -4746,6 +4802,39 @@ export interface StockOrdersSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "stock-order-invoices_select".
+ */
+export interface StockOrderInvoicesSelect<T extends boolean = true> {
+  invoiceNumber?: T;
+  sequenceNumber?: T;
+  branch?: T;
+  stockOrders?: T;
+  includedOrderNumbers?: T;
+  qtyBasis?: T;
+  gstMode?: T;
+  orderDate?: T;
+  deliveryDate?: T;
+  approvedDate?: T;
+  generatedAt?: T;
+  generatedBy?: T;
+  lockedItems?:
+    | T
+    | {
+        stockOrderId?: T;
+        orderNumber?: T;
+        productId?: T;
+        productName?: T;
+        qty?: T;
+        discountedUnitPrice?: T;
+        lineTotal?: T;
+        id?: T;
+      };
+  invoiceSnapshot?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "season-plans_select".
  */
 export interface SeasonPlansSelect<T extends boolean = true> {
@@ -5630,6 +5719,7 @@ export interface ReportDatabaseSetting {
         | 'return-orders'
         | 'reviews'
         | 'stock-alerts'
+        | 'stock-order-invoices'
         | 'stock-orders'
         | 'tables'
         | 'season-plans'
@@ -6129,6 +6219,18 @@ export interface FactorySetting {
    * IP address of the network printer at the factory.
    */
   printerIp?: string | null;
+  /**
+   * Bill-book prefix for factory invoices (e.g., BLC -> BLC-000001).
+   */
+  invoicePrefix?: string | null;
+  /**
+   * Minimum zero-padded digits for the running invoice number (e.g., 6 -> 000001).
+   */
+  invoiceDigits?: number | null;
+  /**
+   * Running continuous factory bill-book counter (increments automatically on each generated invoice).
+   */
+  nextInvoiceSeq?: number | null;
   updatedAt?: string | null;
   createdAt?: string | null;
 }
@@ -7455,6 +7557,7 @@ export interface MenuSetting {
               | 'return-orders'
               | 'reviews'
               | 'stock-alerts'
+              | 'stock-order-invoices'
               | 'stock-orders'
               | 'tables'
               | 'season-plans'
@@ -8096,6 +8199,9 @@ export interface FactorySettingsSelect<T extends boolean = true> {
   qrUpload?: T;
   ipAddress?: T;
   printerIp?: T;
+  invoicePrefix?: T;
+  invoiceDigits?: T;
+  nextInvoiceSeq?: T;
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;
