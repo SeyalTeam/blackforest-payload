@@ -112,8 +112,14 @@ export const buildStockOrderInvoicePDF = (invoice: StockOrderInvoiceData): Promi
     const rightColX = pageLeft + leftColW + 12
     const rightColW = contentWidth - leftColW - 12
 
-    doc.font(fontBold).fontSize(12).text(invoice.seller.name, pageLeft, y, { width: leftColW })
+    doc.font(fontBold).fontSize(8.5).fillColor('#475569').text('SUPPLIER (FACTORY)', pageLeft, y, {
+      width: leftColW,
+    })
     let leftY = doc.y + 2
+    doc.font(fontBold).fontSize(12).fillColor('#0f172a').text(invoice.seller.name, pageLeft, leftY, {
+      width: leftColW,
+    })
+    leftY = doc.y + 2
     doc.font(fontRegular).fontSize(8.5).fillColor('#334155')
     if (invoice.seller.address) {
       doc.text(invoice.seller.address, pageLeft, leftY, { width: leftColW })

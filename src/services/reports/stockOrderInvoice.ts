@@ -292,12 +292,31 @@ export const getStockOrderInvoiceData = async (
       ? (payload as any)
           .findGlobal({
             slug: 'factory-settings',
-            depth: 0,
+            depth: 1,
             overrideAccess: true,
           })
           .catch(() => null)
       : Promise.resolve(null),
   ])
+
+  let factoryCompanyDoc: any =
+    typeof factorySettings?.company === 'object' && factorySettings?.company !== null
+      ? factorySettings.company
+      : null
+
+  if (!factoryCompanyDoc) {
+    const factoryCompanyId = extractId(factorySettings?.company)
+    if (factoryCompanyId) {
+      factoryCompanyDoc = await payload
+        .findByID({
+          collection: 'companies',
+          id: factoryCompanyId,
+          depth: 0,
+          overrideAccess: true,
+        })
+        .catch(() => null)
+    }
+  }
 
   const orderCompanyId = extractId(filteredOrders[0]?.company)
   let companyDoc: any =
@@ -670,15 +689,15 @@ export const getStockOrderInvoiceData = async (
     seller: {
       name:
         (typeof factorySettings?.name === 'string' && factorySettings.name.trim()) ||
-        companyDoc?.name ||
+        (typeof factoryCompanyDoc?.name === 'string' && factoryCompanyDoc.name.trim()) ||
         'THE BLACK FOREST',
       address:
         (typeof factorySettings?.address === 'string' && factorySettings.address.trim()) ||
-        companyDoc?.hqAddress ||
+        (typeof factoryCompanyDoc?.hqAddress === 'string' && factoryCompanyDoc.hqAddress.trim()) ||
         '',
       gstin:
         (typeof factorySettings?.gst === 'string' && factorySettings.gst.trim()) ||
-        companyDoc?.gst ||
+        (typeof factoryCompanyDoc?.gst === 'string' && factoryCompanyDoc.gst.trim()) ||
         '',
       phone: typeof factorySettings?.phone === 'string' ? factorySettings.phone.trim() : '',
       email: typeof factorySettings?.email === 'string' ? factorySettings.email.trim() : '',
