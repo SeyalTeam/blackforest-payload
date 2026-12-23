@@ -352,11 +352,38 @@ export const getStockOrderInvoiceData = async (
           : [],
       }))
     }
+    let liveFactory: any = null
+    try {
+      if (typeof (payload as any).findGlobal === 'function') {
+        liveFactory = await (payload as any).findGlobal({
+          slug: 'factory-settings',
+          depth: 0,
+          overrideAccess: true,
+        })
+      }
+    } catch (_) {}
+
     const savedUrl = snap.verificationUrl || ''
     const needsRebuild =
       !savedUrl || savedUrl.includes('localhost') || savedUrl.includes('127.0.0.1')
+    const mergedSeller = {
+      ...snap.seller,
+      fssaiNumber:
+        snap.seller?.fssaiNumber ||
+        (typeof liveFactory?.fssaiNumber === 'string' ? liveFactory.fssaiNumber.trim() : ''),
+      phone:
+        snap.seller?.phone ||
+        (typeof liveFactory?.phone === 'string' ? liveFactory.phone.trim() : ''),
+      email:
+        snap.seller?.email ||
+        (typeof liveFactory?.email === 'string' ? liveFactory.email.trim() : ''),
+      gstin:
+        snap.seller?.gstin ||
+        (typeof liveFactory?.gst === 'string' ? liveFactory.gst.trim() : ''),
+    }
     return {
       ...snap,
+      seller: mergedSeller,
       isPreview: false,
       isLocked: true,
       verificationUrl: needsRebuild ? buildVerificationUrl(req, snap.invoiceNumber) : savedUrl,

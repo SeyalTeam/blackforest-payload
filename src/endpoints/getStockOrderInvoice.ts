@@ -121,17 +121,20 @@ export const buildStockOrderInvoicePDF = async (invoice: StockOrderInvoiceData):
     let y = 64
     doc.fillColor('#0f172a')
 
-    // Seller & Invoice Meta (+ QR on right of Invoice No) 2-column block
-    const leftColW = contentWidth * 0.46
-    const rightColX = pageLeft + leftColW + 10
-    const qrSize = qrBuffer ? 56 : 0
-    const rightColW = contentWidth - leftColW - 10 - (qrBuffer ? qrSize + 8 : 0)
+    // Seller & Invoice Meta 2-column block (full width, QR moved to bottom-left)
+    const leftColW = contentWidth * 0.54
+    const rightColX = pageLeft + leftColW + 12
+    const rightColW = contentWidth - leftColW - 12
 
-    doc.font(fontBold).fontSize(8.5).fillColor('#475569').text('SUPPLIER (FACTORY)', pageLeft, y, {
+    const sellerDisplayName = invoice.seller.name.toLowerCase().includes('factory')
+      ? invoice.seller.name
+      : `${invoice.seller.name} (Factory)`
+
+    doc.font(fontBold).fontSize(8.5).fillColor('#475569').text('SUPPLIER', pageLeft, y, {
       width: leftColW,
     })
     let leftY = doc.y + 2
-    doc.font(fontBold).fontSize(12).fillColor('#0f172a').text(invoice.seller.name, pageLeft, leftY, {
+    doc.font(fontBold).fontSize(12).fillColor('#0f172a').text(sellerDisplayName, pageLeft, leftY, {
       width: leftColW,
     })
     leftY = doc.y + 2
@@ -171,20 +174,9 @@ export const buildStockOrderInvoicePDF = async (invoice: StockOrderInvoiceData):
       ['GST Mode:', invoice.gstMode === 'exclusive' ? 'Exclusive (+ GST)' : 'Inclusive'],
     ]
     for (const [label, val] of metaRows) {
-      doc.font(fontBold).text(label, rightColX, rightY, { width: 72 })
-      doc.font(fontRegular).text(val, rightColX + 74, rightY, { width: Math.max(40, rightColW - 74) })
+      doc.font(fontBold).text(label, rightColX, rightY, { width: 78 })
+      doc.font(fontRegular).text(val, rightColX + 80, rightY, { width: rightColW - 80 })
       rightY = Math.max(rightY + 13, doc.y + 1)
-    }
-
-    if (qrBuffer) {
-      const qrX = pageRight - qrSize
-      doc.image(qrBuffer, qrX, y, { width: qrSize, height: qrSize })
-      doc
-        .font(fontRegular)
-        .fontSize(6.5)
-        .fillColor('#64748b')
-        .text('Scan to Verify', qrX, y + qrSize + 2, { width: qrSize, align: 'center' })
-      rightY = Math.max(rightY, y + qrSize + 12)
     }
 
     y = Math.max(leftY, rightY) + 8
@@ -409,36 +401,15 @@ export const buildStockOrderInvoicePDF = async (invoice: StockOrderInvoiceData):
       totY += isBold ? 24 : 15
     }
 
-    let afterSlabY = slabY
-    const hasBankDetails = Boolean(
-      invoice.seller.bankName ||
-        invoice.seller.accountNumber ||
-        invoice.seller.ifscCode ||
-        invoice.seller.upiId,
-    )
-    if (hasBankDetails) {
-      afterSlabY += 12
-      doc.font(fontBold).fontSize(8).fillColor('#0f172a').text('FACTORY BANK DETAILS', pageLeft, afterSlabY)
-      afterSlabY += 11
-      doc.font(fontRegular).fontSize(7.8).fillColor('#334155')
-      const bankLines = [
-        [
-          invoice.seller.bankName ? `Bank: ${invoice.seller.bankName}` : '',
-          invoice.seller.ifscCode ? `IFSC: ${invoice.seller.ifscCode}` : '',
-        ]
-          .filter(Boolean)
-          .join('  |  '),
-        [
-          invoice.seller.accountNumber ? `A/C: ${invoice.seller.accountNumber}` : '',
-          invoice.seller.upiId ? `UPI: ${invoice.seller.upiId}` : '',
-        ]
-          .filter(Boolean)
-          .join('  |  '),
-      ].filter(Boolean)
-      for (const line of bankLines) {
-        doc.text(line, pageLeft, afterSlabY, { width: slabW })
-        afterSlabY = doc.y + 2
-      }
+    if (qrBuffer) {
+      const qrSize = 58
+      const qrY = slabY + 12
+      doc.image(qrBuffer, pageLeft, qrY, { width: qrSize, height: qrSize })
+      doc
+        .font(fontRegular)
+        .fontSize(6.5)
+        .fillColor('#64748b')
+        .text('Scan to Verify', pageLeft, qrY + qrSize + 2, { width: qrSize, align: 'center' })
     }
 
     doc.end()
@@ -515,8 +486,12 @@ export const verifyStockOrderInvoiceHandler: PayloadHandler = async (req): Promi
   }
   const url = new URL(req.url)
   const bill = (url.searchParams.get('bill') || '').trim()
+  const format = (url.searchParams.get('format') || 'html').trim().toLowerCase()
 
   if (!bill) {
+    if (format === 'json') {
+      return Response.json({ found: false, verified: false, message: 'Missing invoice number' }, { status: 400 })
+    }
     return new Response('Missing invoice number', { status: 400 })
   }
 
@@ -530,6 +505,14 @@ export const verifyStockOrderInvoiceHandler: PayloadHandler = async (req): Promi
     })
     const invDoc = invRes?.docs?.[0] as any
     if (!invDoc) {
+      if (format === 'json') {
+        return Response.json({
+          found: false,
+          verified: false,
+          invoiceNumber: bill,
+          message: `Invoice ${bill} not found in factory bill book.`,
+        })
+      }
       const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoice Not Found</title></head><body style="font-family:system-ui,sans-serif;background:#f8fafc;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;padding:16px;"><div style="max-width:420px;width:100%;background:#fff;border-radius:16px;padding:28px;text-align:center;box-shadow:0 10px 30px rgba(15,23,42,.08);"><div style="font-size:48px;">❌</div><h2 style="margin:12px 0 6px;color:#b91c1c;">NOT VERIFIED</h2><p style="color:#475569;margin:0;">Invoice <strong>${escapeHtml(bill)}</strong> was not found in the factory bill book.</p></div></body></html>`
       return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
     }
@@ -596,6 +579,23 @@ export const verifyStockOrderInvoiceHandler: PayloadHandler = async (req): Promi
     const buyerName = snap?.buyer?.name || 'Branch'
     const totalQty = snap?.totals?.totalQty ?? 0
     const grandTotal = snap?.totals?.grandTotal ?? 0
+
+    if (format === 'json') {
+      return Response.json({
+        found: true,
+        verified: allThreeVerified,
+        invoiceNumber: bill,
+        branchId: snap?.buyer?.branchId || '',
+        branchName: buyerName,
+        totalQty,
+        grandTotal,
+        steps: {
+          supervisor: sup,
+          watcher: wat,
+          manager: mgr,
+        },
+      })
+    }
 
     const badgeSvg = allThreeVerified
       ? `<svg width="72" height="72" viewBox="0 0 72 72" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="36" cy="36" r="34" fill="#DCFCE7" stroke="#16A34A" stroke-width="3"/><path d="M22 36.5L31.5 46L50 27.5" stroke="#16A34A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
@@ -965,52 +965,90 @@ export const verifyStockOrderInvoiceStepHandler: PayloadHandler = async (
       return Response.json({ message: 'Invalid verification status' }, { status: 400 })
     }
 
-    const existing = (await req.payload.findByID({
-      collection: 'stock-order-invoices',
-      id: invoiceId,
-      depth: 0,
-      overrideAccess: true,
-    })) as any
+    let updated: any = null
+    let finalVerification: any = null
 
-    if (!existing) {
-      return Response.json({ message: 'Invoice not found' }, { status: 404 })
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const existing = (await req.payload.findByID({
+          collection: 'stock-order-invoices',
+          id: invoiceId,
+          depth: 0,
+          overrideAccess: true,
+        })) as any
+
+        if (!existing) {
+          return Response.json({ message: 'Invoice not found' }, { status: 404 })
+        }
+
+        const prevVerification = existing.verification || {}
+        const nextVerification: any = {
+          ...prevVerification,
+          [step]: {
+            status,
+            notes,
+            verifiedBy: req.user.id,
+            verifiedByName: String((req.user as any)?.name || (req.user as any)?.email || ''),
+            verifiedAt: new Date().toISOString(),
+          },
+        }
+
+        const s1 = nextVerification.supervisor?.status || 'pending'
+        const s2 = nextVerification.watcher?.status || 'pending'
+        const s3 = nextVerification.manager?.status || 'pending'
+        if (s1 === 'rejected' || s2 === 'rejected' || s3 === 'rejected') {
+          nextVerification.overallStatus = 'rejected'
+        } else if (s1 === 'verified' && s2 === 'verified' && s3 === 'verified') {
+          nextVerification.overallStatus = 'verified'
+        } else {
+          nextVerification.overallStatus = 'pending'
+        }
+
+        finalVerification = nextVerification
+        const db = (req.payload as any)?.db
+        const mongooseConn = db?.connection || db?.mongoose?.connection
+        const rawCol = mongooseConn?.db?.collection('stock-order-invoices')
+        if (rawCol) {
+          const { ObjectId } = await import('mongodb')
+          const filter = ObjectId.isValid(invoiceId)
+            ? { _id: new ObjectId(invoiceId) }
+            : { _id: invoiceId as any }
+          await rawCol.updateOne(filter, {
+            $set: {
+              [`verification.${step}`]: nextVerification[step],
+              'verification.overallStatus': nextVerification.overallStatus,
+              updatedAt: new Date(),
+            },
+          })
+          updated = { id: invoiceId, verification: nextVerification }
+        } else {
+          updated = (await (req.payload as any).update({
+            collection: 'stock-order-invoices',
+            id: invoiceId,
+            data: {
+              verification: nextVerification,
+            },
+            overrideAccess: true,
+          })) as any
+        }
+        break
+      } catch (retryErr: any) {
+        const msg = String(retryErr?.message || '')
+        const isConflict =
+          retryErr?.code === 112 ||
+          msg.includes('Write conflict') ||
+          msg.includes('WriteConflict') ||
+          msg.includes('TransientTransactionError')
+        if (!isConflict || attempt === 4) {
+          throw retryErr
+        }
+        await new Promise((r) => setTimeout(r, 80 * (attempt + 1)))
+      }
     }
-
-    const prevVerification = existing.verification || {}
-    const nextVerification: any = {
-      ...prevVerification,
-      [step]: {
-        status,
-        notes,
-        verifiedBy: req.user.id,
-        verifiedByName: String((req.user as any)?.name || (req.user as any)?.email || ''),
-        verifiedAt: new Date().toISOString(),
-      },
-    }
-
-    const s1 = nextVerification.supervisor?.status || 'pending'
-    const s2 = nextVerification.watcher?.status || 'pending'
-    const s3 = nextVerification.manager?.status || 'pending'
-    if (s1 === 'rejected' || s2 === 'rejected' || s3 === 'rejected') {
-      nextVerification.overallStatus = 'rejected'
-    } else if (s1 === 'verified' && s2 === 'verified' && s3 === 'verified') {
-      nextVerification.overallStatus = 'verified'
-    } else {
-      nextVerification.overallStatus = 'pending'
-    }
-
-    const updated = (await (req.payload as any).update({
-      collection: 'stock-order-invoices',
-      id: invoiceId,
-      data: {
-        verification: nextVerification,
-      },
-      overrideAccess: true,
-    })) as any
 
     return Response.json({
       id: String(updated?.id || invoiceId),
-      verification: updated?.verification || nextVerification,
+      verification: updated?.verification || finalVerification,
     })
   } catch (err: any) {
     return Response.json(

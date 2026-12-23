@@ -83,6 +83,37 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
 }) => {
   const [targetInvoice, setTargetInvoice] = useState(initialInvoice)
   const [targetBranchId, setTargetBranchId] = useState(initialBranchId)
+  const [modalDatePreset, setModalDatePreset] = useState<
+    'today' | 'yesterday' | '7days' | '30days' | 'custom'
+  >('custom')
+  const [modalStartDate, setModalStartDate] = useState(startDate)
+  const [modalEndDate, setModalEndDate] = useState(endDate)
+
+  const applyModalDatePreset = (
+    preset: 'today' | 'yesterday' | '7days' | '30days' | 'custom',
+  ) => {
+    setModalDatePreset(preset)
+    if (preset === 'custom') return
+    const now = new Date()
+    const fmt = (d: Date) => {
+      const y = d.getFullYear()
+      const m = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      return `${y}-${m}-${day}`
+    }
+    const end = new Date(now)
+    const start = new Date(now)
+    if (preset === 'yesterday') {
+      start.setDate(start.getDate() - 1)
+      end.setDate(end.getDate() - 1)
+    } else if (preset === '7days') {
+      start.setDate(start.getDate() - 6)
+    } else if (preset === '30days') {
+      start.setDate(start.getDate() - 29)
+    }
+    setModalStartDate(fmt(start))
+    setModalEndDate(fmt(end))
+  }
   const [qtyBasis, setQtyBasis] = useState<
     'sending' | 'confirmed' | 'picked' | 'received' | 'ordered'
   >('confirmed')
@@ -98,6 +129,8 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
     if (!isOpen) return
     setSelectedBillNumber(initialBillNumber)
     setTargetInvoice(initialInvoice)
+    setModalStartDate(startDate)
+    setModalEndDate(endDate)
     if (initialBranchId) {
       setTargetBranchId(initialBranchId)
     } else if (!initialInvoice && branches.length === 1) {
@@ -115,8 +148,8 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
       params.set('invoice', targetInvoice)
     } else {
       if (targetBranchId) params.set('branch', targetBranchId)
-      if (startDate) params.set('startDate', startDate)
-      if (endDate) params.set('endDate', endDate)
+      if (modalStartDate) params.set('startDate', modalStartDate)
+      if (modalEndDate) params.set('endDate', modalEndDate)
     }
     if (kitchen) params.set('kitchen', kitchen)
     if (department) params.set('department', department)
@@ -131,8 +164,8 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
   }, [
     targetInvoice,
     targetBranchId,
-    startDate,
-    endDate,
+    modalStartDate,
+    modalEndDate,
     kitchen,
     department,
     category,
@@ -271,23 +304,72 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
               )}
 
               {!targetInvoice && (
-                <label>
-                  <span>Branch</span>
-                  <select
-                    value={targetBranchId}
-                    onChange={(e) => setTargetBranchId(e.target.value)}
-                  >
-                    <option value="">Select Branch...</option>
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                        {b.factoryDiscountPercentage
-                          ? ` (${b.factoryDiscountPercentage}% off)`
-                          : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <>
+                  <label>
+                    <span>Branch</span>
+                    <select
+                      value={targetBranchId}
+                      onChange={(e) => setTargetBranchId(e.target.value)}
+                    >
+                      <option value="">Select Branch...</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                          {b.factoryDiscountPercentage
+                            ? ` (${b.factoryDiscountPercentage}% off)`
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Date</span>
+                    <select
+                      value={modalDatePreset}
+                      onChange={(e) => applyModalDatePreset(e.target.value as any)}
+                    >
+                      <option value="today">Today</option>
+                      <option value="yesterday">Yesterday</option>
+                      <option value="7days">Last 7 Days</option>
+                      <option value="30days">Last 30 Days</option>
+                      <option value="custom">Custom</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>From</span>
+                    <input
+                      type="date"
+                      value={modalStartDate}
+                      onChange={(e) => {
+                        setModalDatePreset('custom')
+                        setModalStartDate(e.target.value)
+                      }}
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: 6,
+                        border: '1px solid #cbd5e1',
+                        fontSize: 12,
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <span>To</span>
+                    <input
+                      type="date"
+                      value={modalEndDate}
+                      onChange={(e) => {
+                        setModalDatePreset('custom')
+                        setModalEndDate(e.target.value)
+                      }}
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: 6,
+                        border: '1px solid #cbd5e1',
+                        fontSize: 12,
+                      }}
+                    />
+                  </label>
+                </>
               )}
 
               {showQtyBasis && (
@@ -379,8 +461,12 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
 
               <div className="sheet-parties">
                 <div className="sheet-party-box">
-                  <div className="party-label">SUPPLIER (FACTORY)</div>
-                  <div className="party-name">{invoiceData.seller.name}</div>
+                  <div className="party-label">SUPPLIER</div>
+                  <div className="party-name">
+                    {invoiceData.seller.name.toLowerCase().includes('factory')
+                      ? invoiceData.seller.name
+                      : `${invoiceData.seller.name} (Factory)`}
+                  </div>
                   {invoiceData.seller.address && (
                     <div className="party-line">{invoiceData.seller.address}</div>
                   )}
@@ -402,16 +488,7 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                   )}
                 </div>
 
-                <div
-                  className="sheet-meta-box"
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-start',
-                    gap: 12,
-                  }}
-                >
-                  <div style={{ flex: 1 }}>
+                <div className="sheet-meta-box">
                   <div>
                     <span>Invoice No:</span>
                     <strong>{invoiceData.invoiceNumber}</strong>
@@ -450,19 +527,6 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                     <div>
                       <span>Orders Included:</span>
                       <span>{invoiceData.orderCount}</span>
-                    </div>
-                  )}
-                  </div>
-                  {qrDataUrl && (
-                    <div style={{ textAlign: 'center', flexShrink: 0 }}>
-                      <img
-                        src={qrDataUrl}
-                        alt="Verify Invoice QR"
-                        style={{ width: 76, height: 76, display: 'block' }}
-                      />
-                      <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
-                        Scan to Verify
-                      </div>
                     </div>
                   )}
                 </div>
@@ -565,39 +629,15 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                           ))}
                         </tbody>
                       </table>
-                      {(invoiceData.seller.bankName ||
-                        invoiceData.seller.accountNumber ||
-                        invoiceData.seller.ifscCode ||
-                        invoiceData.seller.upiId) && (
-                        <div className="sheet-bank-details" style={{ marginTop: '12px', padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px' }}>
-                          <div className="sub-heading" style={{ marginBottom: '4px' }}>
-                            FACTORY BANK DETAILS
-                          </div>
-                          <div style={{ fontSize: '11.5px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                            {(invoiceData.seller.bankName || invoiceData.seller.ifscCode) && (
-                              <div>
-                                {invoiceData.seller.bankName
-                                  ? `Bank: ${invoiceData.seller.bankName}`
-                                  : ''}
-                                {invoiceData.seller.bankName && invoiceData.seller.ifscCode
-                                  ? '  |  '
-                                  : ''}
-                                {invoiceData.seller.ifscCode
-                                  ? `IFSC: ${invoiceData.seller.ifscCode}`
-                                  : ''}
-                              </div>
-                            )}
-                            {(invoiceData.seller.accountNumber || invoiceData.seller.upiId) && (
-                              <div>
-                                {invoiceData.seller.accountNumber
-                                  ? `A/C: ${invoiceData.seller.accountNumber}`
-                                  : ''}
-                                {invoiceData.seller.accountNumber && invoiceData.seller.upiId
-                                  ? '  |  '
-                                  : ''}
-                                {invoiceData.seller.upiId ? `UPI: ${invoiceData.seller.upiId}` : ''}
-                              </div>
-                            )}
+                      {qrDataUrl && (
+                        <div style={{ marginTop: 14, display: 'inline-block', textAlign: 'center' }}>
+                          <img
+                            src={qrDataUrl}
+                            alt="Verify Invoice QR"
+                            style={{ width: 76, height: 76, display: 'block' }}
+                          />
+                          <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
+                            Scan to Verify
                           </div>
                         </div>
                       )}
