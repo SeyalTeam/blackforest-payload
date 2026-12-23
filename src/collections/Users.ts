@@ -80,7 +80,16 @@ const canManageChefDetails = (role?: string | null): boolean =>
 const canUpdateChefDetails = ({ req, id }: { req: any; id?: string | number }): boolean => {
   if (!req?.user) return false
   if (canManageChefDetails(req.user.role)) return true
-  if (req.user.role === 'chef') {
+  const extra = Array.isArray((req.user as any).additionalRoles)
+    ? ((req.user as any).additionalRoles as string[])
+    : []
+  const isChefOrKitchen =
+    ['chef', 'kitchen'].includes(req.user.role) ||
+    extra.includes('chef') ||
+    extra.includes('kitchen') ||
+    Boolean((req.user as any).isKitchen) ||
+    Boolean((req.user as any).isStock)
+  if (isChefOrKitchen) {
     const targetId = id ? String(id) : null
     return !targetId || String(req.user.id) === targetId
   }
@@ -588,7 +597,7 @@ export const Users: CollectionConfig = {
           ],
         }
       }
-      return req.user.id === id
+      return Boolean(id) && String(req.user.id) === String(id)
     },
     delete: ({ req }) => req.user?.role === 'superadmin',
   },
