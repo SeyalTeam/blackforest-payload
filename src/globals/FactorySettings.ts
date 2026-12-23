@@ -13,6 +13,27 @@ export const FactorySettings: GlobalConfig = {
       return ['superadmin', 'admin', 'company', 'factory', 'manager'].includes(req.user.role)
     },
   },
+  hooks: {
+    afterChange: [
+      async ({ doc, req }) => {
+        try {
+          const nextVal = Number((doc as any)?.nextInvoiceSeq ?? 1)
+          const targetFloor =
+            Number.isFinite(nextVal) && nextVal >= 1 ? Math.floor(nextVal) - 1 : 0
+          const db = (req.payload as any)?.db
+          const mongooseConn = db?.connection || db?.mongoose?.connection
+          const rawCollection = mongooseConn?.db?.collection('factory_invoice_counters')
+          if (rawCollection) {
+            await rawCollection.updateOne(
+              { _id: 'factory-bill-book' as any },
+              { $set: { seq: targetFloor } },
+              { upsert: true },
+            )
+          }
+        } catch (_) {}
+      },
+    ],
+  },
   fields: [
     {
       name: 'company',

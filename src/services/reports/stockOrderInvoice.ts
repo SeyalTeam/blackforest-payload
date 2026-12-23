@@ -237,12 +237,20 @@ export const allocateNextFactoryInvoiceNumber = async (
     const mongooseConn = db?.connection || db?.mongoose?.connection
     const rawCollection = mongooseConn?.db?.collection('factory_invoice_counters')
     if (rawCollection) {
-      // Ensure counter is at least floorSeq before incrementing
-      await rawCollection.updateOne(
-        { _id: 'factory-bill-book' as any },
-        { $max: { seq: floorSeq } },
-        { upsert: true },
-      )
+      if (maxExistingSeq === 0 && configuredNext === 1) {
+        await rawCollection.updateOne(
+          { _id: 'factory-bill-book' as any },
+          { $set: { seq: 0 } },
+          { upsert: true },
+        )
+      } else {
+        // Ensure counter is at least floorSeq before incrementing
+        await rawCollection.updateOne(
+          { _id: 'factory-bill-book' as any },
+          { $max: { seq: floorSeq } },
+          { upsert: true },
+        )
+      }
       const res = await rawCollection.findOneAndUpdate(
         { _id: 'factory-bill-book' as any },
         { $inc: { seq: 1 } },
