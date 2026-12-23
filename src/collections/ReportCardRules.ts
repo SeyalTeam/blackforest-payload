@@ -119,6 +119,11 @@ export const ReportCardRules: CollectionConfig = {
             { label: '🍽️ Table Service & Billing Accuracy', value: 'billing' },
             { label: '🍽️ Table Order Billing & Revenue', value: 'billing_table' },
             { label: '🛍️ Counter / Non-Table KOT Billing', value: 'billing_counter' },
+            { label: '📝 Stock Order Ordering (Sending Requests)', value: 'waiter_stock_order' },
+            { label: '📥 Stock Order Receiving Accuracy', value: 'waiter_stock_receive' },
+            { label: '📱 Customer Phone Number Capture', value: 'waiter_phone_capture' },
+            { label: '🤝 Regular Customer Count & Growth', value: 'waiter_regular_customers' },
+            { label: '🧹 Counter & Table Cleaning Audit', value: 'waiter_cleaning' },
             { label: '🍳 Kitchen Order Production Value (₹)', value: 'chef_kitchen_volume' },
             { label: '🍽️ Kitchen Order Production Volume (Qty)', value: 'chef_kitchen_qty' },
             { label: '🆕 New Product Introduction & Reach', value: 'chef_new_products' },
@@ -181,7 +186,12 @@ export const ReportCardRules: CollectionConfig = {
         description:
           'Optional fixed monthly dish/unit quantity target. If left empty, benchmark defaults to Branch Average Quantity per active chef.',
         condition: (data) =>
-          ['chef_kitchen_qty', 'chef_stock_qty'].includes(data?.category),
+          [
+            'chef_kitchen_qty',
+            'chef_stock_qty',
+            'waiter_stock_order',
+            'waiter_regular_customers',
+          ].includes(data?.category),
       },
     },
     {

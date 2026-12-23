@@ -814,6 +814,78 @@ export default function ReportCardDashboard() {
             category: 'billing_table',
             maxMarks: 100,
           },
+          {
+            id: 'def-7',
+            title: '🛍️ Counter Bill (Non-Table KOT) Revenue',
+            enabled: true,
+            roles: ['waiter'],
+            role: 'waiter',
+            category: 'billing_counter',
+            maxMarks: 100,
+          },
+          {
+            id: 'def-w-stock-order',
+            title: '📝 Branch Stock Order Placement',
+            enabled: true,
+            roles: ['waiter'],
+            role: 'waiter',
+            category: 'waiter_stock_order',
+            maxMarks: 100,
+          },
+          {
+            id: 'def-w-stock-receive',
+            title: '📥 Stock Receiving Verification',
+            enabled: true,
+            roles: ['waiter'],
+            role: 'waiter',
+            category: 'waiter_stock_receive',
+            maxMarks: 100,
+          },
+          {
+            id: 'def-w-returns',
+            title: '↩️ Return Order Wastage & Verification',
+            enabled: true,
+            roles: ['waiter'],
+            role: 'waiter',
+            category: 'return_orders',
+            maxMarks: 100,
+          },
+          {
+            id: 'def-w-reviews',
+            title: '💬 Customer Service & Product Reviews',
+            enabled: true,
+            roles: ['waiter'],
+            role: 'waiter',
+            category: 'reviews',
+            maxMarks: 100,
+          },
+          {
+            id: 'def-w-phone',
+            title: '📱 Customer Phone Number Capture Rate',
+            enabled: true,
+            roles: ['waiter'],
+            role: 'waiter',
+            category: 'waiter_phone_capture',
+            maxMarks: 100,
+          },
+          {
+            id: 'def-w-regular',
+            title: '🤝 Regular Customer Retention & Growth',
+            enabled: true,
+            roles: ['waiter'],
+            role: 'waiter',
+            category: 'waiter_regular_customers',
+            maxMarks: 100,
+          },
+          {
+            id: 'def-w-cleaning',
+            title: '🧹 Counter & Table Cleaning Audit',
+            enabled: true,
+            roles: ['waiter'],
+            role: 'waiter',
+            category: 'waiter_cleaning',
+            maxMarks: 100,
+          },
         ]
       }
 
@@ -1028,6 +1100,11 @@ export default function ReportCardDashboard() {
         rawMaterialUsageDetails: rule.category === 'chef_raw_material_usage' ? (rule.details || activeReportData?.rule14ChefRawMaterialUsage) : null,
         recipeVarianceDetails: rule.category === 'chef_recipe_variance' ? (rule.details || activeReportData?.rule18ChefRecipeVariance) : null,
         returnOrdersDetails: rule.category === 'return_orders' ? (rule.details || activeReportData?.rule15ReturnOrders) : null,
+        waiterStockOrderDetails: rule.category === 'waiter_stock_order' ? (rule.details || (activeReportData as any)?.rule19WaiterStockOrder) : null,
+        waiterStockReceiveDetails: rule.category === 'waiter_stock_receive' ? (rule.details || (activeReportData as any)?.rule20WaiterStockReceive) : null,
+        waiterPhoneCaptureDetails: rule.category === 'waiter_phone_capture' ? (rule.details || (activeReportData as any)?.rule21WaiterPhoneCapture) : null,
+        waiterRegularCustomersDetails: rule.category === 'waiter_regular_customers' ? (rule.details || (activeReportData as any)?.rule22WaiterRegularCustomers) : null,
+        waiterCleaningDetails: rule.category === 'waiter_cleaning' ? (rule.details || (activeReportData as any)?.rule23WaiterCleaning) : null,
         summaryText: typeof rule.summary === 'string' ? rule.summary : '',
       }))
 
@@ -1557,6 +1634,14 @@ export default function ReportCardDashboard() {
           { key: 'billing', label: 'Billing Acc', score: billingScore },
           { key: 'kot_time', label: 'KOT Delivery', score: kotTimeScore },
           { key: 'billing_table', label: 'Table Sales', score: tableBillingScore },
+          { key: 'billing_counter', label: 'Counter Sales', score: counterBillingScore },
+          { key: 'waiter_stock_order', label: 'Stock Ordering', score: 90 },
+          { key: 'waiter_stock_receive', label: 'Stock Receiving', score: 95 },
+          { key: 'return_orders', label: 'Return Orders', score: 96 },
+          { key: 'reviews', label: 'Reviews', score: 100 },
+          { key: 'waiter_phone_capture', label: 'Phone Capture', score: 85 },
+          { key: 'waiter_regular_customers', label: 'Regular Guests', score: 80 },
+          { key: 'waiter_cleaning', label: 'Cleaning Audit', score: 92 },
         ]
       } else if (empRole === 'cashier') {
         ruleScores = [
@@ -1662,6 +1747,16 @@ export default function ReportCardDashboard() {
               return { ...r, score: (empRealData as any).rule18ChefRecipeVariance.score }
             if (r.key === 'return_orders' && (empRealData as any).rule15ReturnOrders)
               return { ...r, score: (empRealData as any).rule15ReturnOrders.score }
+            if (r.key === 'waiter_stock_order' && (empRealData as any).rule19WaiterStockOrder)
+              return { ...r, score: (empRealData as any).rule19WaiterStockOrder.score }
+            if (r.key === 'waiter_stock_receive' && (empRealData as any).rule20WaiterStockReceive)
+              return { ...r, score: (empRealData as any).rule20WaiterStockReceive.score }
+            if (r.key === 'waiter_phone_capture' && (empRealData as any).rule21WaiterPhoneCapture)
+              return { ...r, score: (empRealData as any).rule21WaiterPhoneCapture.score }
+            if (r.key === 'waiter_regular_customers' && (empRealData as any).rule22WaiterRegularCustomers)
+              return { ...r, score: (empRealData as any).rule22WaiterRegularCustomers.score }
+            if (r.key === 'waiter_cleaning' && (empRealData as any).rule23WaiterCleaning)
+              return { ...r, score: (empRealData as any).rule23WaiterCleaning.score }
             return r
           })
         }
@@ -2825,12 +2920,80 @@ export default function ReportCardDashboard() {
                           className="rule-detail-subtext"
                           style={{
                             fontSize: '0.82rem',
-                            color: (rule as any).returnOrdersDetails.returnedValue > 0 ? '#dc2626' : '#059669',
+                            color: (rule as any).returnOrdersDetails.returnedValue > 0 || ((rule as any).returnOrdersDetails.rejectedOrdersCount || 0) > 0 ? '#dc2626' : '#059669',
                             fontWeight: 500,
                             marginTop: '0.2rem',
                           }}
                         >
                           ↩️ Return Orders: ₹{(rule as any).returnOrdersDetails.returnedValue.toLocaleString('en-IN')} returned ({(rule as any).returnOrdersDetails.returnRatePercent}% of ₹{(rule as any).returnOrdersDetails.suppliedValue.toLocaleString('en-IN')} supplied) • -{(rule as any).returnOrdersDetails.deductedMarks} marks
+                          {((rule as any).returnOrdersDetails.rejectedOrdersCount || 0) > 0
+                            ? ` • ${(rule as any).returnOrdersDetails.rejectedOrdersCount} rejected`
+                            : ''}
+                        </span>
+                      )}
+                      {(rule as any).waiterStockOrderDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: '#475569',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          📝 Stock Orders: {(rule as any).waiterStockOrderDetails.totalRequestedQty} units across {(rule as any).waiterStockOrderDetails.totalOrdersRequested} order(s) (Benchmark {(rule as any).waiterStockOrderDetails.branchBenchmarkQty} • {(rule as any).waiterStockOrderDetails.achievementPercent}%)
+                        </span>
+                      )}
+                      {(rule as any).waiterStockReceiveDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: (rule as any).waiterStockReceiveDetails.accuracyPercent >= 90 ? '#059669' : '#d97706',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          📥 Stock Receiving: {(rule as any).waiterStockReceiveDetails.exactMatchCount}/{(rule as any).waiterStockReceiveDetails.totalItemsReceived} exact receipts ({(rule as any).waiterStockReceiveDetails.receivedQty} vs {(rule as any).waiterStockReceiveDetails.expectedQty} expected • {(rule as any).waiterStockReceiveDetails.accuracyPercent}%)
+                        </span>
+                      )}
+                      {(rule as any).waiterPhoneCaptureDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: (rule as any).waiterPhoneCaptureDetails.captureRatePercent >= 85 ? '#059669' : '#d97706',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          📱 Phone Capture: {(rule as any).waiterPhoneCaptureDetails.billsWithPhone}/{(rule as any).waiterPhoneCaptureDetails.totalBills} bills captured ({(rule as any).waiterPhoneCaptureDetails.captureRatePercent}% • {(rule as any).waiterPhoneCaptureDetails.uniquePhonesCount} unique numbers)
+                        </span>
+                      )}
+                      {(rule as any).waiterRegularCustomersDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: (rule as any).waiterRegularCustomersDetails.improvementDelta >= 0 ? '#059669' : '#dc2626',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          🤝 Regular Customers: {(rule as any).waiterRegularCustomersDetails.regularCustomersCount} guests ({(rule as any).waiterRegularCustomersDetails.repeatVisitsCount} visits • {(rule as any).waiterRegularCustomersDetails.improvementDelta >= 0 ? '+' : ''}{(rule as any).waiterRegularCustomersDetails.improvementDelta} vs prior {(rule as any).waiterRegularCustomersDetails.priorRegularCustomersCount} • target {(rule as any).waiterRegularCustomersDetails.targetCount})
+                        </span>
+                      )}
+                      {(rule as any).waiterCleaningDetails && (
+                        <span
+                          className="rule-detail-subtext"
+                          style={{
+                            fontSize: '0.82rem',
+                            color: (rule as any).waiterCleaningDetails.photoAuditsFlagged > 0 ? '#dc2626' : '#059669',
+                            fontWeight: 500,
+                            marginTop: '0.2rem',
+                          }}
+                        >
+                          🧹 Cleaning Audit: {(rule as any).waiterCleaningDetails.cleaningTasksCompleted}/{(rule as any).waiterCleaningDetails.cleaningTasksTotal} tasks • {(rule as any).waiterCleaningDetails.photoAuditsVerified}/{(rule as any).waiterCleaningDetails.photoAuditsTotal} photos verified ({(rule as any).waiterCleaningDetails.compliancePercent}%)
                         </span>
                       )}
                       {!(rule as any).callSpeedDetails &&
@@ -2851,6 +3014,11 @@ export default function ReportCardDashboard() {
                         !(rule as any).rawMaterialUsageDetails &&
                         !(rule as any).recipeVarianceDetails &&
                         !(rule as any).returnOrdersDetails &&
+                        !(rule as any).waiterStockOrderDetails &&
+                        !(rule as any).waiterStockReceiveDetails &&
+                        !(rule as any).waiterPhoneCaptureDetails &&
+                        !(rule as any).waiterRegularCustomersDetails &&
+                        !(rule as any).waiterCleaningDetails &&
                         (rule as any).summaryText && (
                           <span
                             className="rule-detail-subtext"

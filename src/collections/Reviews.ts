@@ -9,7 +9,8 @@ const Reviews: CollectionConfig = {
     create: () => true, // Allow anyone to create reviews (public submission)
     read: () => true,
     update: ({ req: { user } }) =>
-      user?.role != null && ['superadmin', 'admin', 'chef'].includes(user.role),
+      user?.role != null &&
+      ['superadmin', 'admin', 'chef', 'supervisor', 'manager'].includes(user.role),
     delete: ({ req: { user } }) => user?.role === 'superadmin',
   },
   hooks: {
@@ -112,6 +113,22 @@ const Reviews: CollectionConfig = {
           ],
           admin: {
             description: 'Admin team classification: positive or negative review',
+          },
+        },
+        {
+          name: 'responsibility',
+          label: 'Assigned Responsibility (Chef vs Waiter)',
+          type: 'select',
+          defaultValue: 'auto',
+          options: [
+            { label: 'Auto (Both Food & Service)', value: 'auto' },
+            { label: 'Chef / Kitchen Only', value: 'chef' },
+            { label: 'Waiter / Service Only', value: 'waiter' },
+            { label: 'Both Chef & Waiter', value: 'both' },
+          ],
+          admin: {
+            description:
+              'Admin/Supervisor attribution for report card scoring: Food issue (Chef), Service issue (Waiter), or Both.',
           },
         },
       ],

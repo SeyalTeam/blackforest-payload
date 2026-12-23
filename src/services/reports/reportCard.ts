@@ -316,7 +316,84 @@ export type Rule15ReturnOrdersResult = {
   returnedValue: number
   suppliedValue: number
   returnRatePercent: number
+  rejectedOrdersCount?: number
+  rejectedPenaltyMarks?: number
   deductedMarks: number
+  ratingLabel: string
+}
+
+export type Rule19WaiterStockOrderResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number
+  maxMarks?: number
+  marks?: number
+  totalOrdersRequested: number
+  totalItemsRequested: number
+  totalRequestedQty: number
+  branchBenchmarkQty: number
+  achievementPercent: number
+  ratingLabel: string
+}
+
+export type Rule20WaiterStockReceiveResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number
+  maxMarks?: number
+  marks?: number
+  totalOrdersReceived: number
+  totalItemsReceived: number
+  expectedQty: number
+  receivedQty: number
+  exactMatchCount: number
+  shortageItemsCount: number
+  excessItemsCount: number
+  accuracyPercent: number
+  ratingLabel: string
+}
+
+export type Rule21WaiterPhoneCaptureResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number
+  maxMarks?: number
+  marks?: number
+  totalBills: number
+  billsWithPhone: number
+  uniquePhonesCount: number
+  captureRatePercent: number
+  ratingLabel: string
+}
+
+export type Rule22WaiterRegularCustomersResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number
+  maxMarks?: number
+  marks?: number
+  regularCustomersCount: number
+  repeatVisitsCount: number
+  priorRegularCustomersCount: number
+  improvementDelta: number
+  targetCount: number
+  achievementPercent: number
+  ratingLabel: string
+}
+
+export type Rule23WaiterCleaningResult = {
+  ruleId?: string
+  ruleTitle: string
+  score: number
+  maxMarks?: number
+  marks?: number
+  cleaningTasksTotal: number
+  cleaningTasksCompleted: number
+  photoAuditsTotal: number
+  photoAuditsVerified: number
+  photoAuditsSubmitted: number
+  photoAuditsFlagged: number
+  compliancePercent: number
   ratingLabel: string
 }
 
@@ -382,6 +459,11 @@ export type EmployeeReportCardData = {
   rule16ChefKitchenQty?: Rule16ChefKitchenQtyResult
   rule17ChefStockQty?: Rule17ChefStockQtyResult
   rule18ChefRecipeVariance?: Rule18ChefRecipeVarianceResult
+  rule19WaiterStockOrder?: Rule19WaiterStockOrderResult
+  rule20WaiterStockReceive?: Rule20WaiterStockReceiveResult
+  rule21WaiterPhoneCapture?: Rule21WaiterPhoneCaptureResult
+  rule22WaiterRegularCustomers?: Rule22WaiterRegularCustomersResult
+  rule23WaiterCleaning?: Rule23WaiterCleaningResult
   overallScore: number
   totalScore?: number
   totalMaxMarks?: number
@@ -1046,6 +1128,8 @@ export async function calculateReportCardData(
   let totalMissed = 0
   let completionRatePercent = 0
   let rule3Score = 100
+  let cleaningTasksTotal = 0
+  let cleaningTasksCompleted = 0
 
   try {
     const taskOrConditions: any[] = [{ employee: { equals: employeeId } }]
@@ -1138,6 +1222,11 @@ export async function calculateReportCardData(
     })
 
     const assignedNonRandomCount = matchedAssignedTasks.length
+    const isCleaningTaskTitle = (name: string) =>
+      /(clean|hygiene|sanit|wipe|mop|sweep|table|counter|station|wash)/i.test(name)
+    const assignedCleaningCount = matchedAssignedTasks.filter((t: any) =>
+      isCleaningTaskTitle(String(t.title || t.name || '')),
+    ).length
     const taskDocs = taskCompletionsRes.docs || []
     const completionByDate = new Map<string, any>()
     for (const doc of taskDocs as any[]) {
@@ -1192,6 +1281,21 @@ export async function calculateReportCardData(
 
       totalAssigned += dayTotal
       totalCompleted += dayCompleted
+
+      const cleanDayItems = dailyTasks.filter((t: any) =>
+        isCleaningTaskTitle(String(t.title || t.taskTitle || t.name || '')),
+      )
+      const cleanDayTotal = Math.max(assignedCleaningCount, cleanDayItems.length)
+      if (cleanDayTotal > 0) {
+        const cleanDayDone = cleanDayItems.filter(
+          (t: any) =>
+            t.completed || t.status === 'yes' || t.status === 'no_complaint',
+        ).length
+        cleaningTasksTotal += cleanDayTotal
+        cleaningTasksCompleted += isVerifiedCompletion
+          ? Math.min(cleanDayTotal, cleanDayDone)
+          : 0
+      }
 
       if (dayTotal > 0 && dayCompleted >= dayTotal) {
         perfectDays += 1
@@ -2598,7 +2702,7 @@ export async function calculateReportCardData(
   let ratingSum = 0
   let ratedItemsCount = 0
 
-  if (resolvedUserId && (isChef || lowerRole === 'kitchen')) {
+  if ((resolvedUserId || employeeId) && (isChef || lowerRole === 'kitchen' || isWaiter)) {
     try {
       const reviewsRes = await req.payload.find({
         collection: 'reviews',
@@ -2625,6 +2729,8 @@ export async function calculateReportCardData(
       }
 
       const billPreparedByMap = new Map<string, Set<string>>()
+      const billWaiterOwnerMap = new Map<string, boolean>()
+      const billBranchMatchMap = new Map<string, boolean>()
       if (billIds.size > 0) {
         const revBillsRes = await req.payload.find({
           collection: 'billings',
@@ -2636,6 +2742,26 @@ export async function calculateReportCardData(
         })
         for (const b of revBillsRes.docs || []) {
           const bId = String(b.id)
+          const bCreatedBy =
+            typeof (b as any).createdBy === 'string'
+              ? (b as any).createdBy
+              : (b as any).createdBy?.id || (b as any).createdBy?._id
+          const bCashierId = String((b as any).cashierId || '')
+          const isWaiterBill =
+            (strUserId && String(bCreatedBy || '') === strUserId) ||
+            (strUserId && bCashierId === strUserId) ||
+            (employeeId && bCashierId === String(employeeId))
+          billWaiterOwnerMap.set(bId, Boolean(isWaiterBill))
+
+          const bBranchId =
+            typeof (b as any).branch === 'string'
+              ? (b as any).branch
+              : (b as any).branch?.id || (b as any).branch?._id
+          billBranchMatchMap.set(
+            bId,
+            Boolean(resolvedBranchId && String(bBranchId || '') === String(resolvedBranchId)),
+          )
+
           const items = Array.isArray((b as any).items) ? (b as any).items : []
           for (const it of items) {
             const pId =
@@ -2662,6 +2788,9 @@ export async function calculateReportCardData(
             ? rev.bill
             : rev.bill?.id || (rev.bill as any)?._id
         if (!bId) continue
+        const strBId = String(bId)
+        const isWaiterBill = billWaiterOwnerMap.get(strBId) === true
+        const isSameBranchBill = billBranchMatchMap.get(strBId) === true
         const rItems = Array.isArray(rev.items) ? rev.items : []
         for (const rItem of rItems) {
           const pId =
@@ -2670,11 +2799,32 @@ export async function calculateReportCardData(
               : rItem.product?.id || (rItem.product as any)?._id
           if (!pId) continue
 
-          const preparedSet = billPreparedByMap.get(`${String(bId)}:${String(pId)}`)
-          if (!preparedSet || !preparedSet.has(strUserId)) continue
+          const preparedSet = billPreparedByMap.get(`${strBId}:${String(pId)}`)
+          const resp = String(rItem.responsibility || 'auto').toLowerCase()
+          let matchedItem = false
+
+          if (isWaiter) {
+            if (resp === 'waiter' || resp === 'both' || resp === 'auto') {
+              matchedItem = isWaiterBill
+            }
+          } else if (isChef || String(lowerRole) === 'kitchen') {
+            if (resp === 'chef' || resp === 'both') {
+              matchedItem = Boolean(
+                (preparedSet && strUserId && preparedSet.has(strUserId)) ||
+                  (resp === 'chef' && !preparedSet && isSameBranchBill),
+              )
+            } else if (resp === 'auto') {
+              matchedItem = Boolean(preparedSet && strUserId && preparedSet.has(strUserId))
+            }
+          }
+
+          if (!matchedItem) continue
 
           totalReviewsCount += 1
-          if (rItem.chefReply && String(rItem.chefReply).trim()) {
+          if (
+            (rItem.chefReply && String(rItem.chefReply).trim()) ||
+            (rItem.waiterReply && String(rItem.waiterReply).trim())
+          ) {
             repliedReviewsCount += 1
           }
           if (typeof rItem.rating === 'number' && rItem.rating > 0) {
@@ -3455,6 +3605,7 @@ export async function calculateReportCardData(
   let returnedQty = 0
   let returnedValue = 0
   let returnSuppliedValue = 0
+  let rejectedReturnOrdersCount = 0
 
   try {
     const returnOrdersRes = await req.payload.find({
@@ -3601,6 +3752,7 @@ export async function calculateReportCardData(
       returnSuppliedValue = Math.round(chefTotalSuppliedVal)
 
       const matchedOrderIds = new Set<string>()
+      const rejectedMatchedIds = new Set<string>()
       for (const ro of returnDocs as any[]) {
         const bId =
           typeof ro.branch === 'string'
@@ -3627,12 +3779,16 @@ export async function calculateReportCardData(
               : qty * (typeof rItem.unitPrice === 'number' ? rItem.unitPrice : 0)
 
           matchedOrderIds.add(String(ro.id))
+          if (ro.verification?.overallStatus === 'rejected') {
+            rejectedMatchedIds.add(String(ro.id))
+          }
           returnedItemsCount += 1
           returnedQty += qty * shareRatio
           returnedValue += subtotal * shareRatio
         }
       }
       returnOrderCount = matchedOrderIds.size
+      rejectedReturnOrdersCount = rejectedMatchedIds.size
     } else {
       // Branch / Floor Staff attribution (Waiter, Cashier, Supervisor, Manager)
       returnSuppliedValue = Math.round(
@@ -3655,6 +3811,9 @@ export async function calculateReportCardData(
 
         if (!isStaffMatch) continue
         returnOrderCount += 1
+        if (ro.verification?.overallStatus === 'rejected') {
+          rejectedReturnOrdersCount += 1
+        }
         for (const rItem of Array.isArray(ro.items) ? ro.items : []) {
           const qty = typeof rItem.quantity === 'number' ? rItem.quantity : 0
           const subtotal =
@@ -3676,18 +3835,23 @@ export async function calculateReportCardData(
 
   let returnRatePercent = 0
   let rule15Score = 100
+  const rejectedPenaltyMarks = rejectedReturnOrdersCount * 5
   if (returnSuppliedValue > 0) {
     returnRatePercent = Number(((returnedValue / returnSuppliedValue) * 100).toFixed(2))
-    rule15Score = Math.max(0, Number((100 - returnRatePercent).toFixed(2)))
+    rule15Score = Math.max(0, Number((100 - returnRatePercent - rejectedPenaltyMarks).toFixed(2)))
   } else if (returnedValue > 0) {
     returnRatePercent = 100
-    rule15Score = Math.max(0, 100 - Math.min(100, Math.round(returnedValue / 100)))
+    rule15Score = Math.max(0, 100 - Math.min(100, Math.round(returnedValue / 100) + rejectedPenaltyMarks))
+  } else if (rejectedPenaltyMarks > 0) {
+    rule15Score = Math.max(0, 100 - rejectedPenaltyMarks)
   }
 
   const returnDeductedMarks = Number((100 - rule15Score).toFixed(2))
 
   let ratingLabel15 = '🌟 Zero Returns (100% Retained)'
-  if (returnedValue > 0) {
+  if (rejectedReturnOrdersCount > 0 && returnedValue === 0) {
+    ratingLabel15 = `⚠️ ${rejectedReturnOrdersCount} Rejected Return(s)`
+  } else if (returnedValue > 0) {
     if (returnRatePercent <= 2) ratingLabel15 = '🟢 Minimal Returns (≤2%)'
     else if (returnRatePercent <= 5) ratingLabel15 = '🔵 Acceptable Returns (2–5%)'
     else if (returnRatePercent <= 10) ratingLabel15 = '🟡 Moderate Return Loss (5–10%)'
@@ -3704,8 +3868,451 @@ export async function calculateReportCardData(
     returnedValue,
     suppliedValue: returnSuppliedValue,
     returnRatePercent,
+    rejectedOrdersCount: rejectedReturnOrdersCount,
+    rejectedPenaltyMarks,
     deductedMarks: returnDeductedMarks,
     ratingLabel: ratingLabel15,
+  }
+
+  // ---------------------------------------------------------------------------
+  // WAITER RULES 19-23:
+  // - Rule 19: Branch Stock Order Ordering (waiter_stock_order)
+  // - Rule 20: Stock Order Receiving Accuracy (waiter_stock_receive)
+  // - Rule 21: Customer Phone Number Capture (waiter_phone_capture)
+  // - Rule 22: Regular Customer Count & Growth (waiter_regular_customers)
+  // - Rule 23: Counter & Table Cleaning Audit (waiter_cleaning)
+  // ---------------------------------------------------------------------------
+  let waiterReqOrdersCount = 0
+  let waiterReqItemsCount = 0
+  let waiterReqTotalQty = 0
+  let branchReqTotalQty = 0
+  let branchRequesterCount = 0
+
+  let waiterRecOrdersCount = 0
+  let waiterRecItemsCount = 0
+  let waiterRecExpectedQty = 0
+  let waiterRecReceivedQty = 0
+  let waiterRecExactMatchCount = 0
+  let waiterRecShortageCount = 0
+  let waiterRecExcessCount = 0
+  let waiterRecWeightedAccSum = 0
+
+  let waiterValidBillsCount = 0
+  let waiterBillsWithPhone = 0
+  let waiterUniquePhonesCount = 0
+
+  let regularCustomersCount = 0
+  let regularRepeatVisitsCount = 0
+  let priorRegularCustomersCount = 0
+  let regImprovementDelta = 0
+
+  let photoAuditsTotal = 0
+  let photoAuditsVerified = 0
+  let photoAuditsSubmitted = 0
+  let photoAuditsFlagged = 0
+  let photoAuditScoreSum = 0
+
+  if (isWaiter) {
+    // Rule 21 uses already fetched billDocs
+    const validBills = (billDocs as any[]).filter((b: any) => b.status !== 'cancelled')
+    waiterValidBillsCount = validBills.length
+    const uniquePhoneSet = new Set<string>()
+    for (const b of validBills) {
+      const digits = String(b.customerDetails?.phoneNumber || '').replace(/\D/g, '')
+      if (digits.length >= 10) {
+        waiterBillsWithPhone += 1
+        uniquePhoneSet.add(digits.slice(-10))
+      }
+    }
+    waiterUniquePhonesCount = uniquePhoneSet.size
+
+    const windowMs = Math.max(24 * 60 * 60 * 1000, endDate.getTime() - startDate.getTime())
+    const prevPeriodStart = new Date(startDate.getTime() - windowMs)
+    const regHistoryStart = new Date(prevPeriodStart.getTime() - 30 * 24 * 60 * 60 * 1000)
+
+    const waiterUserMatchOrs: any[] = []
+    if (resolvedUserId) {
+      waiterUserMatchOrs.push({ createdBy: { equals: resolvedUserId } })
+      waiterUserMatchOrs.push({ cashierId: { equals: String(resolvedUserId) } })
+    }
+    if (employeeId) {
+      waiterUserMatchOrs.push({ cashierId: { equals: String(employeeId) } })
+    }
+
+    const auditOrs: any[] = []
+    if (employeeId) auditOrs.push({ employee: { equals: employeeId } })
+    if (resolvedUserId) auditOrs.push({ user: { equals: resolvedUserId } })
+
+    try {
+      const [waiterStockRes, regBillingsRes, photoAuditsRes] = await Promise.all([
+        req.payload.find({
+          collection: 'stock-orders',
+          where: {
+            and: [
+              ...(resolvedBranchId ? [{ branch: { equals: resolvedBranchId } }] : []),
+              {
+                or: [
+                  {
+                    and: [
+                      { createdAt: { greater_than_equal: startDate.toISOString() } },
+                      { createdAt: { less_than_equal: endDate.toISOString() } },
+                    ],
+                  },
+                  {
+                    and: [
+                      { deliveryDate: { greater_than_equal: startDate.toISOString() } },
+                      { deliveryDate: { less_than_equal: endDate.toISOString() } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          limit: 500,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        }),
+        waiterUserMatchOrs.length > 0
+          ? req.payload.find({
+              collection: 'billings',
+              where: {
+                and: [
+                  { or: waiterUserMatchOrs },
+                  { createdAt: { greater_than_equal: regHistoryStart.toISOString() } },
+                  { createdAt: { less_than_equal: endDate.toISOString() } },
+                  { status: { not_equals: 'cancelled' } },
+                ],
+              },
+              limit: 2000,
+              depth: 0,
+              pagination: false,
+              overrideAccess: true,
+            })
+          : Promise.resolve({ docs: [] }),
+        auditOrs.length > 0
+          ? req.payload.find({
+              collection: 'task-photo-audits',
+              where: {
+                and: [
+                  { or: auditOrs },
+                  { createdAt: { greater_than_equal: startDate.toISOString() } },
+                  { createdAt: { less_than_equal: endDate.toISOString() } },
+                ],
+              },
+              limit: 200,
+              depth: 0,
+              pagination: false,
+              overrideAccess: true,
+            })
+          : Promise.resolve({ docs: [] }),
+      ])
+
+      // Process Stock Orders for Rule 19 & Rule 20
+      const branchRequesters = new Set<string>()
+      const empReqOrderIds = new Set<string>()
+      const empRecOrderIds = new Set<string>()
+
+      const getRelId = (val: any) =>
+        typeof val === 'string' ? val : val?.id || val?._id ? String(val?.id || val?._id) : ''
+
+      for (const order of (waiterStockRes.docs || []) as any[]) {
+        const orderId = String(order.id)
+        const orderCreatedBy = getRelId(order.createdBy)
+        const orderCashierId = String(order.cashierId || '')
+        const isOrderFallbackCreator =
+          (strUserId && orderCreatedBy === strUserId) ||
+          (strUserId && orderCashierId === strUserId) ||
+          (employeeId && orderCashierId === String(employeeId))
+
+        for (const item of Array.isArray(order.items) ? order.items : []) {
+          const reqQty = typeof item.requiredQty === 'number' && item.requiredQty > 0 ? item.requiredQty : 0
+          const reqBy = getRelId(item.requiredUpdatedBy)
+          if (reqQty > 0) {
+            branchReqTotalQty += reqQty
+            const requesterKey = reqBy || orderCreatedBy || orderCashierId
+            if (requesterKey) branchRequesters.add(requesterKey)
+
+            const isMatchedRequester =
+              (strUserId && reqBy === strUserId) || (!reqBy && Boolean(isOrderFallbackCreator))
+            if (isMatchedRequester) {
+              empReqOrderIds.add(orderId)
+              waiterReqItemsCount += 1
+              waiterReqTotalQty += reqQty
+            }
+          }
+
+          const recBy = getRelId(item.receivedUpdatedBy)
+          const recQty = typeof item.receivedQty === 'number' ? item.receivedQty : 0
+          const expectedItemQty =
+            typeof item.pickedQty === 'number' && item.pickedQty > 0
+              ? item.pickedQty
+              : typeof item.sendingQty === 'number' && item.sendingQty > 0
+                ? item.sendingQty
+                : typeof item.requiredQty === 'number' && item.requiredQty > 0
+                  ? item.requiredQty
+                  : 0
+          const hasReceiptEvent =
+            item.status === 'received' || Boolean(item.receivedDate) || recQty > 0 || Boolean(recBy)
+          const isMatchedReceiver = strUserId && recBy === strUserId
+
+          if (hasReceiptEvent && isMatchedReceiver && expectedItemQty > 0) {
+            empRecOrderIds.add(orderId)
+            waiterRecItemsCount += 1
+            waiterRecExpectedQty += expectedItemQty
+            waiterRecReceivedQty += recQty
+            const diff = Math.abs(expectedItemQty - recQty)
+            if (diff <= 0.01) {
+              waiterRecExactMatchCount += 1
+            } else if (recQty < expectedItemQty) {
+              waiterRecShortageCount += 1
+            } else {
+              waiterRecExcessCount += 1
+            }
+            const itemAcc = Math.max(0, (1 - diff / expectedItemQty) * 100)
+            waiterRecWeightedAccSum += itemAcc
+          }
+        }
+      }
+      waiterReqOrdersCount = empReqOrderIds.size
+      waiterRecOrdersCount = empRecOrderIds.size
+      branchRequesterCount = branchRequesters.size
+
+      // Process Regular Customers (Rule 22)
+      const curVisits = new Map<string, number>()
+      const beforeCurVisits = new Map<string, number>()
+      const prevWindowVisits = new Map<string, number>()
+      const beforePrevVisits = new Map<string, number>()
+
+      const startMs = startDate.getTime()
+      const endMs = endDate.getTime()
+      const prevStartMs = prevPeriodStart.getTime()
+
+      for (const b of (regBillingsRes.docs || []) as any[]) {
+        const digits = String(b.customerDetails?.phoneNumber || '').replace(/\D/g, '')
+        if (digits.length < 10) continue
+        const phoneKey = digits.slice(-10)
+        const cMs = b.createdAt ? new Date(b.createdAt).getTime() : 0
+        if (!cMs) continue
+
+        if (cMs >= startMs && cMs <= endMs) {
+          curVisits.set(phoneKey, (curVisits.get(phoneKey) || 0) + 1)
+        } else {
+          beforeCurVisits.set(phoneKey, (beforeCurVisits.get(phoneKey) || 0) + 1)
+          if (cMs >= prevStartMs && cMs < startMs) {
+            prevWindowVisits.set(phoneKey, (prevWindowVisits.get(phoneKey) || 0) + 1)
+          } else if (cMs < prevStartMs) {
+            beforePrevVisits.set(phoneKey, (beforePrevVisits.get(phoneKey) || 0) + 1)
+          }
+        }
+      }
+
+      for (const [phoneKey, cnt] of curVisits.entries()) {
+        const priorCnt = beforeCurVisits.get(phoneKey) || 0
+        if (cnt >= 2 || (cnt >= 1 && priorCnt >= 1)) {
+          regularCustomersCount += 1
+          regularRepeatVisitsCount += cnt
+        }
+      }
+
+      for (const [phoneKey, cnt] of prevWindowVisits.entries()) {
+        const priorCnt = beforePrevVisits.get(phoneKey) || 0
+        if (cnt >= 2 || (cnt >= 1 && priorCnt >= 1)) {
+          priorRegularCustomersCount += 1
+        }
+      }
+      regImprovementDelta = regularCustomersCount - priorRegularCustomersCount
+
+      // Process Cleaning Photo Audits (Rule 23)
+      for (const audit of (photoAuditsRes.docs || []) as any[]) {
+        const auditRole = String(audit.role || '').toLowerCase().trim()
+        if (auditRole && auditRole !== 'waiter') continue
+        photoAuditsTotal += 1
+        const st = String(audit.status || 'pending').toLowerCase()
+        if (st === 'verified') {
+          photoAuditsVerified += 1
+          photoAuditScoreSum += 100
+        } else if (st === 'submitted') {
+          photoAuditsSubmitted += 1
+          photoAuditScoreSum += 85
+        } else if (st === 'flagged') {
+          photoAuditsFlagged += 1
+          photoAuditScoreSum += 0
+        } else {
+          photoAuditScoreSum += 40
+        }
+      }
+    } catch (waiterExtErr) {
+      req.payload.logger.error({
+        msg: 'Error calculating extended waiter report card metrics',
+        waiterExtErr,
+      })
+    }
+  }
+
+  // Rule 19 Result: Stock Order Ordering (waiter_stock_order)
+  const stockOrderConfigRule = getConfiguredRule('waiter_stock_order')
+  const stockOrderTargetRaw =
+    typeof (stockOrderConfigRule as any)?.monthlyVolumeTarget === 'number' &&
+    (stockOrderConfigRule as any).monthlyVolumeTarget > 0
+      ? (stockOrderConfigRule as any).monthlyVolumeTarget
+      : 0
+  const stockOrderBenchmarkQty =
+    stockOrderTargetRaw > 0
+      ? Math.max(1, Math.round(stockOrderTargetRaw * periodScale))
+      : branchReqTotalQty > 0
+        ? Math.max(1, Math.round(branchReqTotalQty / Math.max(1, branchRequesterCount || activeTableStaffCount)))
+        : 0
+  const stockOrderAchPercent =
+    stockOrderBenchmarkQty > 0
+      ? Number(((waiterReqTotalQty / stockOrderBenchmarkQty) * 100).toFixed(2))
+      : waiterReqTotalQty > 0
+        ? 100
+        : 100
+  const rule19Score =
+    stockOrderBenchmarkQty > 0
+      ? Math.min(100, Math.max(0, stockOrderAchPercent))
+      : 100
+  let ratingLabel19 = '⚪ No Branch Stock Orders Yet'
+  if (stockOrderBenchmarkQty > 0 || waiterReqTotalQty > 0) {
+    if (rule19Score >= 95) ratingLabel19 = '🌟 Active Stock Requisition'
+    else if (rule19Score >= 75) ratingLabel19 = '🟢 Steady Stock Ordering'
+    else if (rule19Score >= 50) ratingLabel19 = '🟡 Below Branch Requisition Avg'
+    else ratingLabel19 = '🔴 Low Stock Ordering Activity'
+  }
+  const rule19Result: Rule19WaiterStockOrderResult = {
+    ruleTitle: stockOrderConfigRule?.title || '📝 Branch Stock Order Placement',
+    score: rule19Score,
+    totalOrdersRequested: waiterReqOrdersCount,
+    totalItemsRequested: waiterReqItemsCount,
+    totalRequestedQty: Number(waiterReqTotalQty.toFixed(1)),
+    branchBenchmarkQty: stockOrderBenchmarkQty,
+    achievementPercent: stockOrderAchPercent,
+    ratingLabel: ratingLabel19,
+  }
+
+  // Rule 20 Result: Stock Order Receiving Accuracy (waiter_stock_receive)
+  const stockReceiveConfigRule = getConfiguredRule('waiter_stock_receive')
+  const recAccuracyPercent =
+    waiterRecItemsCount > 0
+      ? Number((waiterRecWeightedAccSum / waiterRecItemsCount).toFixed(2))
+      : 100
+  const rule20Score = Math.min(100, Math.max(0, recAccuracyPercent))
+  let ratingLabel20 = '⚪ No Stock Receipts Verified'
+  if (waiterRecItemsCount > 0) {
+    if (rule20Score >= 98) ratingLabel20 = '🌟 Exact Stock Receiving'
+    else if (rule20Score >= 90) ratingLabel20 = '🟢 High Receiving Accuracy'
+    else if (rule20Score >= 75) ratingLabel20 = '🟡 Minor Receipt Variance'
+    else ratingLabel20 = '🔴 High Receiving Discrepancy'
+  }
+  const rule20Result: Rule20WaiterStockReceiveResult = {
+    ruleTitle: stockReceiveConfigRule?.title || '📥 Stock Receiving Verification',
+    score: rule20Score,
+    totalOrdersReceived: waiterRecOrdersCount,
+    totalItemsReceived: waiterRecItemsCount,
+    expectedQty: Number(waiterRecExpectedQty.toFixed(1)),
+    receivedQty: Number(waiterRecReceivedQty.toFixed(1)),
+    exactMatchCount: waiterRecExactMatchCount,
+    shortageItemsCount: waiterRecShortageCount,
+    excessItemsCount: waiterRecExcessCount,
+    accuracyPercent: recAccuracyPercent,
+    ratingLabel: ratingLabel20,
+  }
+
+  // Rule 21 Result: Customer Phone Capture (waiter_phone_capture)
+  const phoneCaptureConfigRule = getConfiguredRule('waiter_phone_capture')
+  const phoneCapturePercent =
+    waiterValidBillsCount > 0
+      ? Number(((waiterBillsWithPhone / waiterValidBillsCount) * 100).toFixed(2))
+      : 100
+  const rule21Score = Math.min(100, Math.max(0, phoneCapturePercent))
+  let ratingLabel21 = '⚪ No Bills Punched Yet'
+  if (waiterValidBillsCount > 0) {
+    if (rule21Score >= 95) ratingLabel21 = '🌟 Exemplary CRM Capture'
+    else if (rule21Score >= 85) ratingLabel21 = '🟢 Strong Phone Capture'
+    else if (rule21Score >= 65) ratingLabel21 = '🟡 Moderate Capture Rate'
+    else ratingLabel21 = '🔴 Low Customer Phone Capture'
+  }
+  const rule21Result: Rule21WaiterPhoneCaptureResult = {
+    ruleTitle: phoneCaptureConfigRule?.title || '📱 Customer Phone Number Capture Rate',
+    score: rule21Score,
+    totalBills: waiterValidBillsCount,
+    billsWithPhone: waiterBillsWithPhone,
+    uniquePhonesCount: waiterUniquePhonesCount,
+    captureRatePercent: phoneCapturePercent,
+    ratingLabel: ratingLabel21,
+  }
+
+  // Rule 22 Result: Regular Customer Count & Growth (waiter_regular_customers)
+  const regCustConfigRule = getConfiguredRule('waiter_regular_customers')
+  const regTargetRaw =
+    typeof (regCustConfigRule as any)?.monthlyVolumeTarget === 'number' &&
+    (regCustConfigRule as any).monthlyVolumeTarget > 0
+      ? (regCustConfigRule as any).monthlyVolumeTarget
+      : 15
+  const regTargetCount = Math.max(2, Math.round(regTargetRaw * periodScale))
+  const regAchPercent =
+    regTargetCount > 0
+      ? Number(((regularCustomersCount / regTargetCount) * 100).toFixed(2))
+      : 0
+  const regGrowthBonus =
+    regImprovementDelta > 0 && regularCustomersCount > 0 ? Math.min(10, regImprovementDelta * 2) : 0
+  const rule22Score = Math.min(100, Math.max(0, Number((regAchPercent + regGrowthBonus).toFixed(2))))
+  let ratingLabel22 = '🔴 No Repeat Guests Recorded'
+  if (regularCustomersCount > 0) {
+    if (rule22Score >= 95) ratingLabel22 = '🌟 Loyal Guest Champion'
+    else if (rule22Score >= 75) ratingLabel22 = '🟢 Strong Repeat Base'
+    else if (rule22Score >= 50) ratingLabel22 = '🟡 Growing Regulars'
+    else ratingLabel22 = '🟠 Low Repeat Guest Retention'
+  }
+  const rule22Result: Rule22WaiterRegularCustomersResult = {
+    ruleTitle: regCustConfigRule?.title || '🤝 Regular Customer Retention & Growth',
+    score: rule22Score,
+    regularCustomersCount,
+    repeatVisitsCount: regularRepeatVisitsCount,
+    priorRegularCustomersCount,
+    improvementDelta: regImprovementDelta,
+    targetCount: regTargetCount,
+    achievementPercent: regAchPercent,
+    ratingLabel: ratingLabel22,
+  }
+
+  // Rule 23 Result: Counter & Table Cleaning Audit (waiter_cleaning)
+  const cleaningConfigRule = getConfiguredRule('waiter_cleaning')
+  const cleaningChecklistPercent =
+    cleaningTasksTotal > 0 ? (cleaningTasksCompleted / cleaningTasksTotal) * 100 : 100
+  const photoAuditAvgPercent =
+    photoAuditsTotal > 0 ? photoAuditScoreSum / photoAuditsTotal : 100
+  let cleaningCompliancePercent = 100
+  if (cleaningTasksTotal > 0 && photoAuditsTotal > 0) {
+    cleaningCompliancePercent = Number(
+      ((cleaningChecklistPercent * 0.5) + (photoAuditAvgPercent * 0.5)).toFixed(2),
+    )
+  } else if (photoAuditsTotal > 0) {
+    cleaningCompliancePercent = Number(photoAuditAvgPercent.toFixed(2))
+  } else if (cleaningTasksTotal > 0) {
+    cleaningCompliancePercent = Number(cleaningChecklistPercent.toFixed(2))
+  }
+  const rule23Score = Math.min(100, Math.max(0, cleaningCompliancePercent))
+  let ratingLabel23 = '⚪ No Cleaning Audits Assigned'
+  if (cleaningTasksTotal > 0 || photoAuditsTotal > 0) {
+    if (photoAuditsFlagged > 0 && rule23Score < 85) ratingLabel23 = '🟠 Flagged Cleaning Photo(s)'
+    else if (rule23Score >= 95) ratingLabel23 = '🌟 Spotless Counter & Tables'
+    else if (rule23Score >= 80) ratingLabel23 = '🟢 Clean & Verified'
+    else if (rule23Score >= 60) ratingLabel23 = '🟡 Minor Hygiene Gaps'
+    else ratingLabel23 = '🔴 Cleaning Non-Compliance'
+  }
+  const rule23Result: Rule23WaiterCleaningResult = {
+    ruleTitle: cleaningConfigRule?.title || '🧹 Counter & Table Cleaning Audit',
+    score: rule23Score,
+    cleaningTasksTotal,
+    cleaningTasksCompleted,
+    photoAuditsTotal,
+    photoAuditsVerified,
+    photoAuditsSubmitted,
+    photoAuditsFlagged,
+    compliancePercent: cleaningCompliancePercent,
+    ratingLabel: ratingLabel23,
   }
 
   // Active Rule Scores depending on role:
@@ -3754,6 +4361,11 @@ export async function calculateReportCardData(
     'chef_raw_material_usage',
     'chef_recipe_variance',
     'return_orders',
+    'waiter_stock_order',
+    'waiter_stock_receive',
+    'waiter_phone_capture',
+    'waiter_regular_customers',
+    'waiter_cleaning',
   ])
 
   const isRuleActive = (cat: string, defaultRoleEligible: boolean) => {
@@ -3775,6 +4387,13 @@ export async function calculateReportCardData(
       rule6Result.score,
       rule7Result.score,
     )
+    if (!isRuleExplicitlyDisabled('reviews')) activeRuleScores.push(rule11Result.score)
+    if (!isRuleExplicitlyDisabled('return_orders')) activeRuleScores.push(rule15Result.score)
+    if (!isRuleExplicitlyDisabled('waiter_stock_order')) activeRuleScores.push(rule19Result.score)
+    if (!isRuleExplicitlyDisabled('waiter_stock_receive')) activeRuleScores.push(rule20Result.score)
+    if (!isRuleExplicitlyDisabled('waiter_phone_capture')) activeRuleScores.push(rule21Result.score)
+    if (!isRuleExplicitlyDisabled('waiter_regular_customers')) activeRuleScores.push(rule22Result.score)
+    if (!isRuleExplicitlyDisabled('waiter_cleaning')) activeRuleScores.push(rule23Result.score)
   } else if (isCashier) {
     activeRuleScores.push(
       rule4Result.score,
@@ -3808,7 +4427,7 @@ export async function calculateReportCardData(
     activeRuleScores.push(rule5Result.score)
   }
 
-  if (!isChef && getConfiguredRule('return_orders')) {
+  if (!isChef && !isWaiter && getConfiguredRule('return_orders')) {
     activeRuleScores.push(rule15Result.score)
   }
 
@@ -4069,7 +4688,7 @@ export async function calculateReportCardData(
     })
   }
 
-  if (isKitchenChef && isRuleActive('reviews', true)) {
+  if ((isKitchenChef || isWaiter) && isRuleActive('reviews', true)) {
     const c11 = computeRuleScoreAndMax('reviews', rule11Result.score, rule11Result.ruleTitle)
     rule11Result.maxMarks = c11.maxMarks
     rule11Result.marks = c11.score
@@ -4195,7 +4814,9 @@ export async function calculateReportCardData(
 
   const returnOrdersEligible = isChef
     ? (isKitchenChef || isStockChef) && isRuleActive('return_orders', true)
-    : Boolean(getConfiguredRule('return_orders'))
+    : isWaiter
+      ? isRuleActive('return_orders', true)
+      : Boolean(getConfiguredRule('return_orders'))
 
   if (returnOrdersEligible) {
     const c15 = computeRuleScoreAndMax(
@@ -4217,9 +4838,139 @@ export async function calculateReportCardData(
       ratingLabel: rule15Result.ratingLabel,
       summary:
         rule15Result.returnedValue > 0
-          ? `₹${rule15Result.returnedValue.toLocaleString('en-IN')} returned (${rule15Result.returnRatePercent}% of ₹${rule15Result.suppliedValue.toLocaleString('en-IN')}) • -${rule15Result.deductedMarks} pts`
-          : `₹0 returned (${rule15Result.returnOrderCount} return orders)`,
+          ? `₹${rule15Result.returnedValue.toLocaleString('en-IN')} returned (${rule15Result.returnRatePercent}% of ₹${rule15Result.suppliedValue.toLocaleString('en-IN')}) • -${rule15Result.deductedMarks} pts${rejectedReturnOrdersCount > 0 ? ` (${rejectedReturnOrdersCount} rejected)` : ''}`
+          : rejectedReturnOrdersCount > 0
+            ? `0 value returned • ${rejectedReturnOrdersCount} rejected verification (-${rejectedPenaltyMarks} pts)`
+            : `₹0 returned (${rule15Result.returnOrderCount} return orders)`,
       details: rule15Result,
+    })
+  }
+
+  if (isWaiter && isRuleActive('waiter_stock_order', true)) {
+    const c19 = computeRuleScoreAndMax(
+      'waiter_stock_order',
+      rule19Result.score,
+      rule19Result.ruleTitle,
+    )
+    rule19Result.maxMarks = c19.maxMarks
+    rule19Result.marks = c19.score
+    rule19Result.ruleTitle = c19.title
+    if (c19.id) rule19Result.ruleId = c19.id
+
+    rulesList.push({
+      id: c19.id || 'rule-waiter-stock-order',
+      title: c19.title,
+      category: 'waiter_stock_order',
+      maxMarks: c19.maxMarks,
+      score: c19.score,
+      ratingLabel: rule19Result.ratingLabel,
+      summary:
+        rule19Result.branchBenchmarkQty > 0
+          ? `${rule19Result.totalRequestedQty} units across ${rule19Result.totalOrdersRequested} stock orders (benchmark ${rule19Result.branchBenchmarkQty} • ${rule19Result.achievementPercent}%)`
+          : '0 branch stock orders recorded in period',
+      details: rule19Result,
+    })
+  }
+
+  if (isWaiter && isRuleActive('waiter_stock_receive', true)) {
+    const c20 = computeRuleScoreAndMax(
+      'waiter_stock_receive',
+      rule20Result.score,
+      rule20Result.ruleTitle,
+    )
+    rule20Result.maxMarks = c20.maxMarks
+    rule20Result.marks = c20.score
+    rule20Result.ruleTitle = c20.title
+    if (c20.id) rule20Result.ruleId = c20.id
+
+    rulesList.push({
+      id: c20.id || 'rule-waiter-stock-receive',
+      title: c20.title,
+      category: 'waiter_stock_receive',
+      maxMarks: c20.maxMarks,
+      score: c20.score,
+      ratingLabel: rule20Result.ratingLabel,
+      summary:
+        rule20Result.totalItemsReceived > 0
+          ? `${rule20Result.exactMatchCount}/${rule20Result.totalItemsReceived} exact receipts (${rule20Result.receivedQty} vs ${rule20Result.expectedQty} expected • ${rule20Result.accuracyPercent}%)`
+          : '0 incoming stock items received in period',
+      details: rule20Result,
+    })
+  }
+
+  if (isWaiter && isRuleActive('waiter_phone_capture', true)) {
+    const c21 = computeRuleScoreAndMax(
+      'waiter_phone_capture',
+      rule21Result.score,
+      rule21Result.ruleTitle,
+    )
+    rule21Result.maxMarks = c21.maxMarks
+    rule21Result.marks = c21.score
+    rule21Result.ruleTitle = c21.title
+    if (c21.id) rule21Result.ruleId = c21.id
+
+    rulesList.push({
+      id: c21.id || 'rule-waiter-phone-capture',
+      title: c21.title,
+      category: 'waiter_phone_capture',
+      maxMarks: c21.maxMarks,
+      score: c21.score,
+      ratingLabel: rule21Result.ratingLabel,
+      summary:
+        rule21Result.totalBills > 0
+          ? `${rule21Result.billsWithPhone}/${rule21Result.totalBills} bills with phone (${rule21Result.captureRatePercent}% • ${rule21Result.uniquePhonesCount} unique)`
+          : '0 valid bills recorded in period',
+      details: rule21Result,
+    })
+  }
+
+  if (isWaiter && isRuleActive('waiter_regular_customers', true)) {
+    const c22 = computeRuleScoreAndMax(
+      'waiter_regular_customers',
+      rule22Result.score,
+      rule22Result.ruleTitle,
+    )
+    rule22Result.maxMarks = c22.maxMarks
+    rule22Result.marks = c22.score
+    rule22Result.ruleTitle = c22.title
+    if (c22.id) rule22Result.ruleId = c22.id
+
+    const deltaSign = rule22Result.improvementDelta >= 0 ? `+${rule22Result.improvementDelta}` : `${rule22Result.improvementDelta}`
+    rulesList.push({
+      id: c22.id || 'rule-waiter-regular-customers',
+      title: c22.title,
+      category: 'waiter_regular_customers',
+      maxMarks: c22.maxMarks,
+      score: c22.score,
+      ratingLabel: rule22Result.ratingLabel,
+      summary: `${rule22Result.regularCustomersCount} regular guests (${rule22Result.repeatVisitsCount} visits • ${deltaSign} vs prev ${rule22Result.priorRegularCustomersCount} • target ${rule22Result.targetCount})`,
+      details: rule22Result,
+    })
+  }
+
+  if (isWaiter && isRuleActive('waiter_cleaning', true)) {
+    const c23 = computeRuleScoreAndMax(
+      'waiter_cleaning',
+      rule23Result.score,
+      rule23Result.ruleTitle,
+    )
+    rule23Result.maxMarks = c23.maxMarks
+    rule23Result.marks = c23.score
+    rule23Result.ruleTitle = c23.title
+    if (c23.id) rule23Result.ruleId = c23.id
+
+    rulesList.push({
+      id: c23.id || 'rule-waiter-cleaning',
+      title: c23.title,
+      category: 'waiter_cleaning',
+      maxMarks: c23.maxMarks,
+      score: c23.score,
+      ratingLabel: rule23Result.ratingLabel,
+      summary:
+        rule23Result.photoAuditsTotal > 0 || rule23Result.cleaningTasksTotal > 0
+          ? `${rule23Result.cleaningTasksCompleted}/${rule23Result.cleaningTasksTotal} cleaning tasks • ${rule23Result.photoAuditsVerified}/${rule23Result.photoAuditsTotal} photos verified (${rule23Result.compliancePercent}%)`
+          : '0 cleaning tasks or photo audits in period',
+      details: rule23Result,
     })
   }
 
@@ -4243,6 +4994,11 @@ export async function calculateReportCardData(
     'chef_raw_material_usage',
     'chef_recipe_variance',
     'return_orders',
+    'waiter_stock_order',
+    'waiter_stock_receive',
+    'waiter_phone_capture',
+    'waiter_regular_customers',
+    'waiter_cleaning',
   ])
 
   for (const doc of configuredRulesDocs) {
@@ -4833,6 +5589,11 @@ export async function calculateReportCardData(
     rule16ChefKitchenQty: rule16Result,
     rule17ChefStockQty: rule17Result,
     rule18ChefRecipeVariance: rule18Result,
+    rule19WaiterStockOrder: rule19Result,
+    rule20WaiterStockReceive: rule20Result,
+    rule21WaiterPhoneCapture: rule21Result,
+    rule22WaiterRegularCustomers: rule22Result,
+    rule23WaiterCleaning: rule23Result,
     overallScore,
     totalScore,
     totalMaxMarks,

@@ -12,6 +12,11 @@ type CategoryKey =
   | 'billing'
   | 'billing_table'
   | 'billing_counter'
+  | 'waiter_stock_order'
+  | 'waiter_stock_receive'
+  | 'waiter_phone_capture'
+  | 'waiter_regular_customers'
+  | 'waiter_cleaning'
   | 'chef_kitchen_volume'
   | 'chef_kitchen_qty'
   | 'chef_new_products'
@@ -1196,11 +1201,11 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
     icon: '💬',
     title: 'Customer Feedback & Positive/Negative Reviews',
     description:
-      'Evaluates customer review sentiment (positive vs negative) from the Reviews collection linked to dishes prepared by the chef.',
+      'Evaluates customer review sentiment (positive vs negative) from the Reviews collection for Chef (food preparation) and Waiter (billing/service).',
     formulaDisplay:
       'Score = (Positive Reviews / (Positive + Negative Reviews)) × 100\nMarks = (Score / 100) × Max Marks',
     formulaExplanation:
-      'Matches Reviews.bill → billings.items.preparedBy for the chef and reads reviewStatus (positive / negative). If no classified reviews exist in the period, 100% clean score is retained.',
+      'Matches Reviews.bill → billings.items.preparedBy for Chef, and bill.createdBy/cashierId for Waiter. Admin/Supervisor responsibility overrides (chef / waiter / both) are respected. If 0 classified reviews exist, 100% clean score is retained.',
     metricLabel: 'Positive Review Ratio (%)',
     tiers: [
       {
@@ -1234,10 +1239,10 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
     ],
     roleNotes: [
       {
-        role: 'Waiter & Manager',
-        badge: '💬 Front of House',
-        slaTarget: '≥ 4.5 Stars',
-        criteria: 'Customer review survey submitted via QR code or checkout billing screen.',
+        role: 'Waiter, Chef & Manager',
+        badge: '💬 Food & Service Reviews',
+        slaTarget: '≥ 90% Positive',
+        criteria: 'Linked via bill (Waiter createdBy / Chef preparedBy) with optional Admin/Supervisor responsibility override.',
       },
     ],
     example: (maxMarks: number) => {
@@ -1247,6 +1252,141 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
       return {
         scenario: `Employee received 45 customer ratings with an average score of 4.6 out of 5 stars.`,
         calculation: `Score Index = (4.6 / 5.0) × 100 = 92\nMarks = (92 / 100) × ${maxMarks} = ${marks} Marks`,
+        finalMarks: marks,
+      }
+    },
+  },
+  waiter_stock_order: {
+    key: 'waiter_stock_order',
+    icon: '📝',
+    title: 'Stock Order Ordering (Branch Requisition)',
+    description:
+      'Evaluates Waiter/Floor staff consistency and volume in submitting branch stock order requisitions.',
+    formulaDisplay:
+      'Benchmark = Branch Total Ordered Qty / Active Staff (or Monthly Volume Target)\nScore = min(100, (Employee Ordered Qty / Benchmark) × 100)',
+    formulaExplanation:
+      'Counts stock-order items initiated by the waiter (createdBy / cashierId / requiredUpdatedBy) against branch average or configured target.',
+    metricLabel: 'Stock Ordering Completion (%)',
+    tiers: [
+      { threshold: '≥ 95%', score: 100, rating: '🌟 Proactive Stock Ordering', color: '#10b981', note: 'Consistent branch requisitions' },
+      { threshold: '80% – 94.9%', score: 85, rating: '🟢 Good Ordering Discipline', color: '#22c55e', note: 'Meets regular branch stock needs' },
+      { threshold: '60% – 79.9%', score: 70, rating: '🟡 Moderate Ordering', color: '#eab308', note: 'Lower stock request volume' },
+      { threshold: '< 60%', score: 45, rating: '🔴 Low Stock Ordering', color: '#ef4444', note: 'Insufficient branch stock ordering' },
+    ],
+    example: (maxMarks: number) => {
+      const score = 95
+      const marks = Math.round((score / 100) * maxMarks)
+      return {
+        scenario: 'Branch average is 200 ordered stock units per staff. Waiter ordered 190 units across 12 orders.',
+        calculation: `Achievement = (190 / 200) × 100 = 95%\nMarks = (95 / 100) × ${maxMarks} = ${marks} Marks`,
+        finalMarks: marks,
+      }
+    },
+  },
+  waiter_stock_receive: {
+    key: 'waiter_stock_receive',
+    icon: '📥',
+    title: 'Stock Order Receiving Accuracy',
+    description:
+      'Evaluates whether the Waiter receives and verifies incoming branch stock accurately against dispatched/picked quantities.',
+    formulaDisplay:
+      'Accuracy % = max(0, 100 - (∑ |ExpectedQty - ReceivedQty| / ExpectedTotalQty) × 100)\nMarks = (Accuracy % / 100) × Max Marks',
+    formulaExplanation:
+      'Compares stock-orders.items.receivedQty entered by receivedUpdatedBy against pickedQty/sendingQty.',
+    metricLabel: 'Stock Receiving Accuracy (%)',
+    tiers: [
+      { threshold: '≥ 98% Accurate', score: 100, rating: '🌟 Exact Receiving Match', color: '#10b981', note: 'All received quantities match dispatched stock' },
+      { threshold: '90% – 97.9%', score: 90, rating: '🟢 High Receiving Accuracy', color: '#22c55e', note: 'Minor variance on received stock' },
+      { threshold: '75% – 89.9%', score: 75, rating: '🟡 Moderate Discrepancy', color: '#eab308', note: 'Noticeable short/excess receiving entries' },
+      { threshold: '< 75%', score: 50, rating: '🔴 High Receiving Gap', color: '#ef4444', note: 'Frequent mismatch or unreceived stock' },
+    ],
+    example: (maxMarks: number) => {
+      const score = 96
+      const marks = Math.round((score / 100) * maxMarks)
+      return {
+        scenario: 'Waiter received 240 units out of 250 dispatched units with 10 units discrepancy.',
+        calculation: `Discrepancy = 10 / 250 = 4% → Accuracy = 96%\nMarks = (96 / 100) × ${maxMarks} = ${marks} Marks`,
+        finalMarks: marks,
+      }
+    },
+  },
+  waiter_phone_capture: {
+    key: 'waiter_phone_capture',
+    icon: '📱',
+    title: 'Customer Phone Number Capture',
+    description:
+      'Measures the percentage of valid bills punched by the Waiter where a customer mobile number is captured.',
+    formulaDisplay:
+      'Capture Rate % = (Bills With Valid Phone / Total Billed Orders) × 100\nMarks = (Capture Rate % / 100) × Max Marks',
+    formulaExplanation:
+      'Checks billings.customerDetails.phoneNumber (≥10 digits) on all non-cancelled bills created by the waiter.',
+    metricLabel: 'Phone Capture Rate (%)',
+    tiers: [
+      { threshold: '≥ 90% Captured', score: 100, rating: '🌟 Top CRM Collector', color: '#10b981', note: 'Almost every customer phone recorded' },
+      { threshold: '75% – 89.9%', score: 85, rating: '🟢 Strong Capture Rate', color: '#22c55e', note: 'Good phone capture discipline' },
+      { threshold: '50% – 74.9%', score: 65, rating: '🟡 Moderate Capture Rate', color: '#eab308', note: 'Needs improvement on counter/table bills' },
+      { threshold: '< 50%', score: 40, rating: '🔴 Low CRM Capture', color: '#ef4444', note: 'Majority of bills missing customer phone' },
+    ],
+    example: (maxMarks: number) => {
+      const score = 88
+      const marks = Math.round((score / 100) * maxMarks)
+      return {
+        scenario: 'Waiter completed 100 bills; 88 bills recorded customer phone numbers.',
+        calculation: `Capture Rate = (88 / 100) × 100 = 88%\nMarks = (88 / 100) × ${maxMarks} = ${marks} Marks`,
+        finalMarks: marks,
+      }
+    },
+  },
+  waiter_regular_customers: {
+    key: 'waiter_regular_customers',
+    icon: '🤝',
+    title: 'Regular Customer Count & Growth',
+    description:
+      'Tracks repeat customers (≥2 visits or returning from prior period) served by the Waiter and period-over-period growth.',
+    formulaDisplay:
+      'Score = min(100, (Regular Customers / Target Benchmark) × 100 + Growth Bonus)',
+    formulaExplanation:
+      'Identifies unique customer phone numbers served by the waiter that visited ≥2 times in the period or returned from the prior 30 days, and compares count against target/branch peer average.',
+    metricLabel: 'Regular Customer Achievement (%)',
+    tiers: [
+      { threshold: '≥ 100% + Growing', score: 100, rating: '🌟 Loyal Guest Builder', color: '#10b981', note: 'High & growing repeat customer base' },
+      { threshold: '80% – 99.9%', score: 85, rating: '🟢 Strong Repeat Base', color: '#22c55e', note: 'Consistent returning guests' },
+      { threshold: '55% – 79.9%', score: 65, rating: '🟡 Developing Regulars', color: '#eab308', note: 'Moderate repeat customer count' },
+      { threshold: '< 55%', score: 45, rating: '🔴 Low Repeat Visits', color: '#ef4444', note: 'Few returning guests tracked' },
+    ],
+    example: (maxMarks: number) => {
+      const score = 90
+      const marks = Math.round((score / 100) * maxMarks)
+      return {
+        scenario: 'Target is 15 regular customers this month. Waiter served 13 regulars (up from 10 last month → +5% growth bonus).',
+        calculation: `Base = (13 / 15) × 100 = 86.7% + Growth Bonus → Score = 90\nMarks = (90 / 100) × ${maxMarks} = ${marks} Marks`,
+        finalMarks: marks,
+      }
+    },
+  },
+  waiter_cleaning: {
+    key: 'waiter_cleaning',
+    icon: '🧹',
+    title: 'Counter & Table Cleaning Audit',
+    description:
+      'Evaluates table & counter cleaning photo audits (task-photo-audits) and cleaning checklist task completion.',
+    formulaDisplay:
+      'Score = (Verified×100 + Submitted×90 + Flagged×40 + CleaningTasksRate) / TotalChecks',
+    formulaExplanation:
+      'Combines photo audit results (verified/submitted/flagged) and cleaning-related daily tasks completed by the waiter.',
+    metricLabel: 'Cleaning Compliance (%)',
+    tiers: [
+      { threshold: '≥ 95% Clean', score: 100, rating: '🌟 Spotless Counter & Tables', color: '#10b981', note: 'All cleaning audits verified/passed' },
+      { threshold: '80% – 94.9%', score: 85, rating: '🟢 Clean Workstation', color: '#22c55e', note: 'Consistent counter/table upkeep' },
+      { threshold: '60% – 79.9%', score: 70, rating: '🟡 Minor Cleaning Gaps', color: '#eab308', note: 'Some audits pending or flagged' },
+      { threshold: '< 60%', score: 45, rating: '🔴 Hygiene Attention Needed', color: '#ef4444', note: 'Flagged or missed cleaning checks' },
+    ],
+    example: (maxMarks: number) => {
+      const score = 95
+      const marks = Math.round((score / 100) * maxMarks)
+      return {
+        scenario: 'Waiter submitted 10 counter/table cleaning photo audits: 9 verified, 1 submitted.',
+        calculation: `Score = (9×100 + 1×90) / 10 = 99% (rounded compliance)\nMarks = (95 / 100) × ${maxMarks} = ${marks} Marks`,
         finalMarks: marks,
       }
     },
