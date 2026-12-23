@@ -84,7 +84,7 @@ export const getChefTargetsHandler: PayloadHandler = async (req): Promise<Respon
 
     const userId = String(req.user.id || (req.user as any)._id || '')
 
-    // 1. Resolve chef's assigned categories from users (+ fallback to query params)
+    // 1. Resolve chef's assigned categories strictly from users document (fallback to query params only if userDoc fails)
     const assignedCatIds = new Set<string>(paramCatIds)
     try {
       const userDoc = await req.payload.findByID({
@@ -96,22 +96,14 @@ export const getChefTargetsHandler: PayloadHandler = async (req): Promise<Respon
       if (userDoc) {
         const stockCats = extractIds((userDoc as any).stockCategories)
         const kitchenCats = extractIds((userDoc as any).kitchenCategories)
+        assignedCatIds.clear()
         if (mode === 'stock') {
-          if (stockCats.length > 0) {
-            assignedCatIds.clear()
-            stockCats.forEach((id) => assignedCatIds.add(id))
-          }
+          stockCats.forEach((id) => assignedCatIds.add(id))
         } else if (mode === 'kitchen') {
-          if (kitchenCats.length > 0) {
-            assignedCatIds.clear()
-            kitchenCats.forEach((id) => assignedCatIds.add(id))
-          }
+          kitchenCats.forEach((id) => assignedCatIds.add(id))
         } else {
-          if (stockCats.length > 0 || kitchenCats.length > 0) {
-            assignedCatIds.clear()
-            stockCats.forEach((id) => assignedCatIds.add(id))
-            kitchenCats.forEach((id) => assignedCatIds.add(id))
-          }
+          stockCats.forEach((id) => assignedCatIds.add(id))
+          kitchenCats.forEach((id) => assignedCatIds.add(id))
         }
       }
     } catch (_uErr) {}
@@ -134,20 +126,28 @@ export const getChefTargetsHandler: PayloadHandler = async (req): Promise<Respon
     ])
 
     const plans = (plansRes.docs || []) as any[]
-    const activePlan =
-      plans.find((p) => p.isDefault && Array.isArray(p.targets) && p.targets.length > 0) ||
-      plans.find((p) => Array.isArray(p.targets) && p.targets.length > 0) ||
-      plans.find((p) => p.isDefault) ||
-      plans[0] ||
-      null
+    const defaultPlansWithTargets = plans.filter(
+      (p) => p.isDefault && Array.isArray(p.targets) && p.targets.length > 0,
+    )
+    const plansWithTargets =
+      defaultPlansWithTargets.length > 0
+        ? defaultPlansWithTargets
+        : plans.filter((p) => Array.isArray(p.targets) && p.targets.length > 0)
 
-    if (!activePlan || assignedCatIds.size === 0) {
+    const fallbackPlan =
+      plansWithTargets[0] || plans.find((p) => p.isDefault) || plans[0] || null
+
+    if (!fallbackPlan || assignedCatIds.size === 0) {
       return Response.json({
         success: true,
-        planId: activePlan ? String(activePlan.id) : null,
-        planTitle: activePlan?.title || 'Target',
-        targetStartDate: activePlan?.targetStartDate ? String(activePlan.targetStartDate).slice(0, 10) : null,
-        targetEndDate: activePlan?.targetEndDate ? String(activePlan.targetEndDate).slice(0, 10) : null,
+        planId: fallbackPlan ? String(fallbackPlan.id) : null,
+        planTitle: fallbackPlan?.title || 'Target',
+        targetStartDate: fallbackPlan?.targetStartDate
+          ? String(fallbackPlan.targetStartDate).slice(0, 10)
+          : null,
+        targetEndDate: fallbackPlan?.targetEndDate
+          ? String(fallbackPlan.targetEndDate).slice(0, 10)
+          : null,
         assignedCategoryCount: assignedCatIds.size,
         totalTargetQty: 0,
         totalProducedQty: 0,
@@ -167,52 +167,6 @@ export const getChefTargetsHandler: PayloadHandler = async (req): Promise<Respon
       prodMap.set(String(p._id || p.id), p)
     }
 
-    const pinnedDeptIds = new Set(extractIds(activePlan.pinnedDepartments))
-    const pinnedCatIds = new Set(extractIds(activePlan.pinnedCategories))
-    const pinnedProdIds = new Set(extractIds(activePlan.pinnedProducts))
-
-    // 2. Aggregate configured non-zero targets per product from plan.targets
-    // Prefer overall target (!t.branch) if set; otherwise sum branch-level targets.
-    const overallTargetByProd = new Map<
-      string,
-      { qty: number; targetDate: string | null; notes: string }
-    >()
-    const branchSumTargetByProd = new Map<
-      string,
-      { qty: number; targetDate: string | null; notes: string }
-    >()
-
-    for (const t of Array.isArray(activePlan.targets) ? activePlan.targets : []) {
-      const pid = getRelId(t.product)
-      if (!pid) continue
-
-      const prodTarget = Number(t.targetProductionQty) || 0
-      const legacyTarget = Number(t.targetQty) || 0
-      const salesTarget = Number(t.targetSalesQty) || 0
-      const resolvedQty =
-        prodTarget > 0 ? prodTarget : legacyTarget > 0 ? legacyTarget : salesTarget
-      if (resolvedQty <= 0) continue
-
-      const branchId = getRelId(t.branch)
-      const tDate = t.targetDate ? String(t.targetDate).slice(0, 10) : null
-      const notes = typeof t.notes === 'string' ? t.notes.trim() : ''
-
-      if (!branchId) {
-        overallTargetByProd.set(pid, {
-          qty: resolvedQty,
-          targetDate: tDate,
-          notes,
-        })
-      } else {
-        const existing = branchSumTargetByProd.get(pid)
-        branchSumTargetByProd.set(pid, {
-          qty: (existing?.qty || 0) + resolvedQty,
-          targetDate: existing?.targetDate || tDate,
-          notes: existing?.notes || notes,
-        })
-      }
-    }
-
     // Filter strictly to products that have target > 0 AND belong to chef's assigned categories (+ plan pinned filters)
     const targetEntryByProd = new Map<
       string,
@@ -227,37 +181,91 @@ export const getChefTargetsHandler: PayloadHandler = async (req): Promise<Respon
       }
     >()
 
-    const candidateProdIds = new Set<string>([
-      ...overallTargetByProd.keys(),
-      ...branchSumTargetByProd.keys(),
-    ])
+    let activePlan: any = fallbackPlan
+    for (const plan of plansWithTargets) {
+      const pinnedDeptIds = new Set(extractIds(plan.pinnedDepartments))
+      const pinnedCatIds = new Set(extractIds(plan.pinnedCategories))
+      const pinnedProdIds = new Set(extractIds(plan.pinnedProducts))
 
-    for (const pid of candidateProdIds) {
-      const tInfo = overallTargetByProd.get(pid) || branchSumTargetByProd.get(pid)
-      if (!tInfo || tInfo.qty <= 0) continue
+      const overallTargetByProd = new Map<
+        string,
+        { qty: number; targetDate: string | null; notes: string }
+      >()
+      const branchSumTargetByProd = new Map<
+        string,
+        { qty: number; targetDate: string | null; notes: string }
+      >()
 
-      const pDoc = prodMap.get(pid)
-      if (!pDoc) continue
+      for (const t of Array.isArray(plan.targets) ? plan.targets : []) {
+        const pid = getRelId(t.product)
+        if (!pid) continue
 
-      const catId = getRelId(pDoc.category)
-      if (!catId || !assignedCatIds.has(catId)) continue
+        const prodTarget = Number(t.targetProductionQty) || 0
+        const legacyTarget = Number(t.targetQty) || 0
+        const salesTarget = Number(t.targetSalesQty) || 0
+        const resolvedQty =
+          prodTarget > 0 ? prodTarget : legacyTarget > 0 ? legacyTarget : salesTarget
+        if (resolvedQty <= 0) continue
 
-      const catDoc = catMap.get(catId)
-      const deptId = catDoc ? getRelId(catDoc.department) : null
+        const branchId = getRelId(t.branch)
+        const tDate = t.targetDate ? String(t.targetDate).slice(0, 10) : null
+        const notes = typeof t.notes === 'string' ? t.notes.trim() : ''
 
-      if (pinnedDeptIds.size > 0 && (!deptId || !pinnedDeptIds.has(deptId))) continue
-      if (pinnedCatIds.size > 0 && !pinnedCatIds.has(catId)) continue
-      if (pinnedProdIds.size > 0 && !pinnedProdIds.has(pid)) continue
+        if (!branchId) {
+          overallTargetByProd.set(pid, {
+            qty: resolvedQty,
+            targetDate: tDate,
+            notes,
+          })
+        } else {
+          const existing = branchSumTargetByProd.get(pid)
+          branchSumTargetByProd.set(pid, {
+            qty: (existing?.qty || 0) + resolvedQty,
+            targetDate: existing?.targetDate || tDate,
+            notes: existing?.notes || notes,
+          })
+        }
+      }
 
-      targetEntryByProd.set(pid, {
-        productId: pid,
-        productName: pDoc.name || pid,
-        categoryId: catId,
-        categoryName: catDoc?.name || '-',
-        targetQty: Math.round(tInfo.qty * 100) / 100,
-        targetDate: tInfo.targetDate,
-        notes: tInfo.notes,
-      })
+      const candidateProdIds = new Set<string>([
+        ...overallTargetByProd.keys(),
+        ...branchSumTargetByProd.keys(),
+      ])
+
+      let matchedInThisPlan = false
+      for (const pid of candidateProdIds) {
+        if (targetEntryByProd.has(pid)) continue
+        const tInfo = overallTargetByProd.get(pid) || branchSumTargetByProd.get(pid)
+        if (!tInfo || tInfo.qty <= 0) continue
+
+        const pDoc = prodMap.get(pid)
+        if (!pDoc) continue
+
+        const catId = getRelId(pDoc.category)
+        if (!catId || !assignedCatIds.has(catId)) continue
+
+        const catDoc = catMap.get(catId)
+        const deptId = catDoc ? getRelId(catDoc.department) : null
+
+        if (pinnedDeptIds.size > 0 && (!deptId || !pinnedDeptIds.has(deptId))) continue
+        if (pinnedCatIds.size > 0 && !pinnedCatIds.has(catId)) continue
+        if (pinnedProdIds.size > 0 && !pinnedProdIds.has(pid)) continue
+
+        matchedInThisPlan = true
+        targetEntryByProd.set(pid, {
+          productId: pid,
+          productName: pDoc.name || pid,
+          categoryId: catId,
+          categoryName: catDoc?.name || '-',
+          targetQty: Math.round(tInfo.qty * 100) / 100,
+          targetDate: tInfo.targetDate,
+          notes: tInfo.notes,
+        })
+      }
+
+      if (matchedInThisPlan && activePlan === fallbackPlan) {
+        activePlan = plan
+      }
     }
 
     if (targetEntryByProd.size === 0) {

@@ -179,6 +179,7 @@ export default function SeasonReport() {
   const [lastSeasonDbUri, setLastSeasonDbUri] = useState<string>('')
   const [thisYearDbUri, setThisYearDbUri] = useState<string>('')
   const [rowLimit, setRowLimit] = useState<number>(100)
+  const [activeCatFilter, setActiveCatFilter] = useState<string>('ALL')
   const [isEditingTargets, setIsEditingTargets] = useState<boolean>(false)
   const [loading, setLoading] = useState<boolean>(false)
   const [saving, setSaving] = useState<boolean>(false)
@@ -484,10 +485,55 @@ export default function SeasonReport() {
     return reportData.branches.find((b) => b.branchId === activeTab)?.rows || []
   }, [reportData, activeTab])
 
+  const prodCatNameMap = useMemo(() => {
+    const cMap = new Map(categories.map((c) => [String(c.id), c.name]))
+    const m = new Map<string, string>()
+    for (const p of products) {
+      const cid = extractId((p as any).category)
+      m.set(String(p.id), cMap.get(cid) || 'Uncategorized')
+    }
+    return m
+  }, [categories, products])
+
+  const categorySummary = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; count: number; prodTarget: number; salesTarget: number; tyProd: number; tySales: number }
+    >()
+    for (const r of currentRows) {
+      const cname = r.categoryName || prodCatNameMap.get(r.productId) || 'Uncategorized'
+      const entry = targetMap[`${currentBranchId}::${r.productId}`]
+      const prev = map.get(cname) || {
+        name: cname,
+        count: 0,
+        prodTarget: 0,
+        salesTarget: 0,
+        tyProd: 0,
+        tySales: 0,
+      }
+      prev.count += 1
+      prev.prodTarget += Number(entry?.targetProductionQty) || 0
+      prev.salesTarget += Number(entry?.targetSalesQty) || 0
+      prev.tyProd += Number(r.thisYearPreparedQty) || 0
+      prev.tySales += Number(r.thisYearSoldQty) || 0
+      map.set(cname, prev)
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.prodTarget + b.salesTarget - (a.prodTarget + a.salesTarget) || a.name.localeCompare(b.name),
+    )
+  }, [currentRows, targetMap, currentBranchId, prodCatNameMap])
+
+  const filteredCurrentRows: SeasonRow[] = useMemo(() => {
+    if (activeCatFilter === 'ALL') return currentRows
+    return currentRows.filter(
+      (r) => (r.categoryName || prodCatNameMap.get(r.productId) || 'Uncategorized') === activeCatFilter,
+    )
+  }, [currentRows, activeCatFilter, prodCatNameMap])
+
   const displayedRows: SeasonRow[] = useMemo(() => {
-    if (rowLimit === 0) return currentRows
-    return currentRows.slice(0, rowLimit)
-  }, [currentRows, rowLimit])
+    if (rowLimit === 0) return filteredCurrentRows
+    return filteredCurrentRows.slice(0, rowLimit)
+  }, [filteredCurrentRows, rowLimit])
 
   const currentTotals: SeasonTotals | null = useMemo(() => {
     if (!reportData) return null
@@ -984,7 +1030,7 @@ export default function SeasonReport() {
               {activeTab !== 'overall'
                 ? ` — ${reportData?.branches.find((b) => b.branchId === activeTab)?.branchName || ''}`
                 : ''}{' '}
-              ({currentRows.length} Products)
+              ({filteredCurrentRows.length} Products)
             </h3>
             <div className="perf-actions">
               <select
@@ -1036,12 +1082,38 @@ export default function SeasonReport() {
             </div>
           </div>
 
+          {categorySummary.length > 0 && (
+            <div className="cat-target-strip">
+              <button
+                type="button"
+                className={activeCatFilter === 'ALL' ? 'cat-chip active' : 'cat-chip'}
+                onClick={() => setActiveCatFilter('ALL')}
+              >
+                All Categories ({currentRows.length})
+              </button>
+              {categorySummary.map((c) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  className={activeCatFilter === c.name ? 'cat-chip active' : 'cat-chip'}
+                  onClick={() => setActiveCatFilter(activeCatFilter === c.name ? 'ALL' : c.name)}
+                >
+                  <span className="cat-chip-name">{c.name}</span>
+                  <span className="cat-chip-meta">
+                    T: {fmtNum(c.prodTarget)}/{fmtNum(c.salesTarget)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="table-scroll">
             <table className="perf-table">
               <thead>
                 <tr>
                   <th>#</th>
                   <th>PRODUCT</th>
+                  <th>CATEGORY</th>
                   {viewMode === 'comparison' && (
                     <>
                       <th className="num">LAST SEASON PROD.</th>
@@ -1056,9 +1128,9 @@ export default function SeasonReport() {
                 </tr>
               </thead>
               <tbody>
-                {currentRows.length === 0 ? (
+                {filteredCurrentRows.length === 0 ? (
                   <tr>
-                    <td colSpan={viewMode === 'comparison' ? 9 : 7} className="empty-row">
+                    <td colSpan={viewMode === 'comparison' ? 10 : 8} className="empty-row">
                       {loading ? 'Loading season data...' : 'No records found for selected filters.'}
                     </td>
                   </tr>
@@ -1068,10 +1140,12 @@ export default function SeasonReport() {
                     const pTarget = Number(entry?.targetProductionQty) || 0
                     const sTarget = Number(entry?.targetSalesQty) || 0
                     const pct = sTarget > 0 ? Math.min(100, Math.round((row.thisYearSoldQty / sTarget) * 100)) : 0
+                    const catLabel = row.categoryName || prodCatNameMap.get(row.productId) || '-'
                     return (
                       <tr key={row.productId}>
                         <td>{idx + 1}</td>
                         <td className="prod-cell">{row.productName}</td>
+                        <td><span className="cat-badge">{catLabel}</span></td>
                         {viewMode === 'comparison' && (
                           <>
                             <td className="num">{fmtNum(row.preparedQty)}</td>
@@ -1132,7 +1206,7 @@ export default function SeasonReport() {
               {currentTotals && currentRows.length > 0 && (
                 <tfoot>
                   <tr>
-                    <td colSpan={2}>TOTAL</td>
+                    <td colSpan={3}>TOTAL</td>
                     {viewMode === 'comparison' && (
                       <>
                         <td className="num">{fmtNum(lsProd)}</td>

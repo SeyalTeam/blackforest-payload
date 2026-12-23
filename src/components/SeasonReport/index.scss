@@ -820,6 +820,50 @@
         }
       }
 
+      .cat-target-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 12px;
+
+        .cat-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 5px 10px;
+          border-radius: 999px;
+          border: 1px solid var(--theme-elevation-200);
+          background: var(--theme-elevation-50);
+          color: var(--theme-text);
+          font-size: 11.5px;
+          font-weight: 600;
+          cursor: pointer;
+
+          .cat-chip-meta {
+            opacity: 0.78;
+            font-size: 10.5px;
+            font-weight: 700;
+          }
+
+          &.active {
+            background: #2563eb;
+            color: #fff;
+            border-color: #2563eb;
+          }
+        }
+      }
+
+      .cat-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--theme-elevation-100);
+        border: 1px solid var(--theme-elevation-200);
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
       .table-scroll {
         overflow-x: auto;
         max-height: 520px;
