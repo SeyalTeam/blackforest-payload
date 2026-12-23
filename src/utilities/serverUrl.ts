@@ -47,5 +47,5 @@ export const getPublicServerURL = (): string => {
     }
   }
 
-  return 'https://admin.theblackforestcakes.com'
+  return ''
 }

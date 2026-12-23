@@ -801,11 +801,9 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     'http://localhost:3001', // standalone frontend (dev)
     'http://127.0.0.1',
     process.env.FRONTEND_URL || '',
-    'https://app.theblackforestcakes.com',
+    'https://bfc.theblackforestcakes.com',
     'https://blackforest-api.vseyal.com',
-    'https://admin.theblackforestcakes.com',
-    'https://superadmin.theblackforestcakes.com',
-    'https://theblackforestcakes.com',
+    'https://blackforest.vseyal.com',
   ].filter(Boolean) as string[],
 
   csrf: [
@@ -813,11 +811,9 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     'http://localhost:3001', // standalone frontend (dev)
     'http://127.0.0.1',
     process.env.FRONTEND_URL || '',
-    'https://app.theblackforestcakes.com',
+    'https://bfc.theblackforestcakes.com',
     'https://blackforest-api.vseyal.com',
-    'https://admin.theblackforestcakes.com',
-    'https://superadmin.theblackforestcakes.com',
-    'https://theblackforestcakes.com',
+    'https://blackforest.vseyal.com',
   ].filter(Boolean) as string[],
 
   graphQL: {
