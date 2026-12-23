@@ -80,14 +80,17 @@ import { getAttendanceReportHandler } from './endpoints/getAttendanceReport'
 import { InventoryReportGlobal } from './globals/InventoryReport'
 import { getInventoryReportHandler } from './endpoints/getInventoryReport'
 import { StockOrderReportGlobal } from './globals/StockOrderReport'
+import { StockOrderInvoiceReportGlobal } from './globals/StockOrderInvoiceReport'
 import { SeasonReportGlobal } from './globals/SeasonReport'
 import { getSeasonReportHandler } from './endpoints/getSeasonReport'
 import { getChefTargetsHandler } from './endpoints/getChefTargets'
 import { getStockOrderReportHandler } from './endpoints/getStockOrderReport'
 import {
   getStockOrderInvoiceHandler,
+  getStockOrderInvoiceReportHandler,
   getStockOrderInvoiceSummaryHandler,
   verifyStockOrderInvoiceHandler,
+  verifyStockOrderInvoiceStepHandler,
 } from './endpoints/getStockOrderInvoice'
 import { getProductTimeInvoiceHandler } from './endpoints/getProductTimeInvoice'
 import { getAfterstockCustomerReportHandler } from './endpoints/getAfterstockCustomerReport'
@@ -675,6 +678,7 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
     CheckingReportGlobal,
     InventoryReportGlobal,
     StockOrderReportGlobal,
+    StockOrderInvoiceReportGlobal,
     SeasonReportGlobal,
     AfterstockCustomerReportGlobal,
     ReviewReportGlobal,
@@ -929,6 +933,16 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       path: '/reports/stock-order/invoice/summary',
       method: 'get',
       handler: withReportSecondDb('stock-order', getStockOrderInvoiceSummaryHandler),
+    },
+    {
+      path: '/reports/stock-order/invoice/report',
+      method: 'get',
+      handler: withReportSecondDb('stock-order', getStockOrderInvoiceReportHandler),
+    },
+    {
+      path: '/reports/stock-order/invoice/verify-step',
+      method: 'post',
+      handler: withReportSecondDb('stock-order', verifyStockOrderInvoiceStepHandler),
     },
     {
       path: '/reports/product-time/invoice',

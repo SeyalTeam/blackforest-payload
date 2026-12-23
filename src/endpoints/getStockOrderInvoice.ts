@@ -121,24 +121,23 @@ export const buildStockOrderInvoicePDF = async (invoice: StockOrderInvoiceData):
     let y = 64
     doc.fillColor('#0f172a')
 
-    // Seller (+ QR on right of SUPPLIER block) & Invoice Meta 2-column block
-    const leftColW = contentWidth * 0.54
-    const qrSize = qrBuffer ? 58 : 0
-    const leftTextW = qrBuffer ? leftColW - qrSize - 10 : leftColW
-    const rightColX = pageLeft + leftColW + 12
-    const rightColW = contentWidth - leftColW - 12
+    // Seller & Invoice Meta (+ QR on right of Invoice No) 2-column block
+    const leftColW = contentWidth * 0.46
+    const rightColX = pageLeft + leftColW + 10
+    const qrSize = qrBuffer ? 56 : 0
+    const rightColW = contentWidth - leftColW - 10 - (qrBuffer ? qrSize + 8 : 0)
 
     doc.font(fontBold).fontSize(8.5).fillColor('#475569').text('SUPPLIER (FACTORY)', pageLeft, y, {
-      width: leftTextW,
+      width: leftColW,
     })
     let leftY = doc.y + 2
     doc.font(fontBold).fontSize(12).fillColor('#0f172a').text(invoice.seller.name, pageLeft, leftY, {
-      width: leftTextW,
+      width: leftColW,
     })
     leftY = doc.y + 2
     doc.font(fontRegular).fontSize(8.5).fillColor('#334155')
     if (invoice.seller.address) {
-      doc.text(invoice.seller.address, pageLeft, leftY, { width: leftTextW })
+      doc.text(invoice.seller.address, pageLeft, leftY, { width: leftColW })
       leftY = doc.y + 2
     }
     const sellerContactLine = [
@@ -148,7 +147,7 @@ export const buildStockOrderInvoicePDF = async (invoice: StockOrderInvoiceData):
       .filter(Boolean)
       .join('  |  ')
     if (sellerContactLine) {
-      doc.text(sellerContactLine, pageLeft, leftY, { width: leftTextW })
+      doc.text(sellerContactLine, pageLeft, leftY, { width: leftColW })
       leftY = doc.y + 2
     }
     const sellerTaxLine = [
@@ -158,19 +157,8 @@ export const buildStockOrderInvoicePDF = async (invoice: StockOrderInvoiceData):
       .filter(Boolean)
       .join('  |  ')
     if (sellerTaxLine) {
-      doc.font(fontBold).text(sellerTaxLine, pageLeft, leftY, { width: leftTextW })
+      doc.font(fontBold).text(sellerTaxLine, pageLeft, leftY, { width: leftColW })
       leftY = doc.y + 2
-    }
-
-    if (qrBuffer) {
-      const qrX = pageLeft + leftColW - qrSize - 2
-      doc.image(qrBuffer, qrX, y, { width: qrSize, height: qrSize })
-      doc
-        .font(fontRegular)
-        .fontSize(6.5)
-        .fillColor('#64748b')
-        .text('Scan to Verify', qrX, y + qrSize + 2, { width: qrSize, align: 'center' })
-      leftY = Math.max(leftY, y + qrSize + 12)
     }
 
     doc.font(fontRegular).fontSize(8.5).fillColor('#0f172a')
@@ -183,9 +171,20 @@ export const buildStockOrderInvoicePDF = async (invoice: StockOrderInvoiceData):
       ['GST Mode:', invoice.gstMode === 'exclusive' ? 'Exclusive (+ GST)' : 'Inclusive'],
     ]
     for (const [label, val] of metaRows) {
-      doc.font(fontBold).text(label, rightColX, rightY, { width: 78 })
-      doc.font(fontRegular).text(val, rightColX + 80, rightY, { width: Math.max(40, rightColW - 80) })
+      doc.font(fontBold).text(label, rightColX, rightY, { width: 72 })
+      doc.font(fontRegular).text(val, rightColX + 74, rightY, { width: Math.max(40, rightColW - 74) })
       rightY = Math.max(rightY + 13, doc.y + 1)
+    }
+
+    if (qrBuffer) {
+      const qrX = pageRight - qrSize
+      doc.image(qrBuffer, qrX, y, { width: qrSize, height: qrSize })
+      doc
+        .font(fontRegular)
+        .fontSize(6.5)
+        .fillColor('#64748b')
+        .text('Scan to Verify', qrX, y + qrSize + 2, { width: qrSize, align: 'center' })
+      rightY = Math.max(rightY, y + qrSize + 12)
     }
 
     y = Math.max(leftY, rightY) + 8
@@ -457,13 +456,14 @@ export const getStockOrderInvoiceHandler: PayloadHandler = async (req): Promise<
 
   const url = new URL(req.url)
   const format = url.searchParams.get('format') || 'json'
-  const billNumber = url.searchParams.get('billNumber')
+  const billNumber = (url.searchParams.get('billNumber') || '').trim() || null
   const finalizeParam = url.searchParams.get('finalize')
   const finalize =
-    req.method === 'POST' ||
-    finalizeParam === 'true' ||
-    finalizeParam === '1' ||
-    (format === 'pdf' && !billNumber)
+    !billNumber &&
+    (req.method === 'POST' ||
+      finalizeParam === 'true' ||
+      finalizeParam === '1' ||
+      format === 'pdf')
 
   try {
     const data = await getStockOrderInvoiceData(req, {
@@ -555,22 +555,37 @@ export const verifyStockOrderInvoiceHandler: PayloadHandler = async (req): Promi
 
     const orders = ordersRes?.docs || []
     const stepStatus = (step: 'supervisor' | 'watcher' | 'manager') => {
-      if (orders.length === 0) return { ok: false, label: 'Pending', by: '' }
-      const allVerified = orders.every(
-        (o: any) => o?.verification?.[step]?.status === 'verified',
-      )
-      const names = Array.from(
-        new Set(
-          orders
-            .map((o: any) => String(o?.verification?.[step]?.verifiedByName || '').trim())
-            .filter(Boolean),
-        ),
-      )
-      return {
-        ok: allVerified,
-        label: allVerified ? 'Verified' : 'Not Verified',
-        by: names.join(', '),
+      const invStep = invDoc?.verification?.[step]
+      if (invStep?.status === 'verified') {
+        return {
+          ok: true,
+          label: 'Verified',
+          by: String(invStep?.verifiedByName || '').trim(),
+        }
       }
+      if (invStep?.status === 'rejected') {
+        return {
+          ok: false,
+          label: 'Rejected',
+          by: String(invStep?.verifiedByName || '').trim(),
+        }
+      }
+      if (orders.length > 0 && (!invStep?.status || invStep?.status === 'pending')) {
+        const allOrderVerified = orders.every(
+          (o: any) => o?.verification?.[step]?.status === 'verified',
+        )
+        if (allOrderVerified) {
+          const names = Array.from(
+            new Set(
+              orders
+                .map((o: any) => String(o?.verification?.[step]?.verifiedByName || '').trim())
+                .filter(Boolean),
+            ),
+          )
+          return { ok: true, label: 'Verified', by: names.join(', ') }
+        }
+      }
+      return { ok: false, label: 'Not Verified', by: '' }
     }
 
     const sup = stepStatus('supervisor')
@@ -725,10 +740,19 @@ export const getStockOrderInvoiceSummaryHandler: PayloadHandler = async (
         typeof bObj === 'object' && bObj !== null
           ? String(bObj.name || 'Branch')
           : 'Branch'
+      const rawDiscount =
+        typeof bObj === 'object' && bObj !== null
+          ? Number(bObj.factoryDiscountPercentage || 0)
+          : 0
+      const discountPct = Number.isFinite(rawDiscount)
+        ? Math.min(100, Math.max(0, rawDiscount))
+        : 0
+      const discountFactor = 1 - discountPct / 100
 
       const entry = branchMap.get(bId) || {
         branchId: bId,
         branchName: bName,
+        discountPercentage: discountPct,
         orderCount: 0,
         preparedQty: 0,
         preparedAmount: 0,
@@ -748,9 +772,9 @@ export const getStockOrderInvoiceSummaryHandler: PayloadHandler = async (
             ? String(item.product.id || item.product._id || '')
             : String(item.product || '')
         const sendingQty = Number(item.sendingQty || 0)
-        const sendingAmt = Number(item.sendingAmount || 0)
+        const sendingAmt = Number((Number(item.sendingAmount || 0) * discountFactor).toFixed(2))
         const confirmedQty = Number(item.confirmedQty || 0)
-        const confirmedAmt = Number(item.confirmedAmount || 0)
+        const confirmedAmt = Number((Number(item.confirmedAmount || 0) * discountFactor).toFixed(2))
         const lockedQty = pid ? (lockedByOrderProduct.get(`${orderIdStr}:${pid}`) ?? 0) : 0
         const remQty = Math.max(0, confirmedQty - lockedQty)
 
@@ -775,6 +799,222 @@ export const getStockOrderInvoiceSummaryHandler: PayloadHandler = async (
   } catch (err: any) {
     return Response.json(
       { message: err?.message || 'Failed to load invoice summary' },
+      { status: 400 },
+    )
+  }
+}
+
+export const getStockOrderInvoiceReportHandler: PayloadHandler = async (
+  req,
+): Promise<Response> => {
+  if (!req.user) {
+    return Response.json({ message: 'Unauthorized' }, { status: 401 })
+  }
+  if (!req.url) {
+    return Response.json({ message: 'Invalid URL' }, { status: 400 })
+  }
+
+  const url = new URL(req.url)
+  const startParam = url.searchParams.get('startDate')
+  const endParam = url.searchParams.get('endDate')
+  const branchParam = (url.searchParams.get('branch') || '').trim()
+  const statusParam = (url.searchParams.get('status') || '').trim()
+  const searchParam = (url.searchParams.get('search') || '').trim().toLowerCase()
+
+  const where: any = {}
+  if (startParam || endParam) {
+    const start = startParam
+      ? dayjs.tz(startParam, 'Asia/Kolkata').startOf('day')
+      : dayjs().tz('Asia/Kolkata').startOf('day')
+    const end = endParam
+      ? dayjs.tz(endParam, 'Asia/Kolkata').endOf('day')
+      : dayjs().tz('Asia/Kolkata').endOf('day')
+    where.generatedAt = {
+      greater_than_equal: start.toISOString(),
+      less_than_equal: end.toISOString(),
+    }
+  }
+  if (branchParam && branchParam !== 'all') {
+    where.branch = { equals: branchParam }
+  }
+  if (statusParam && statusParam !== 'all') {
+    where['verification.overallStatus'] = { equals: statusParam }
+  }
+
+  try {
+    const [branchesRes, invRes] = await Promise.all([
+      req.payload.find({
+        collection: 'branches',
+        limit: 500,
+        depth: 0,
+        sort: 'name',
+        overrideAccess: true,
+      }),
+      req.payload.find({
+        collection: 'stock-order-invoices',
+        where,
+        sort: '-sequenceNumber',
+        limit: 500,
+        depth: 1,
+        overrideAccess: true,
+      }),
+    ])
+
+    const branches = (branchesRes?.docs || []).map((b: any) => ({
+      id: String(b.id),
+      name: String(b.name || 'Branch'),
+    }))
+
+    const rows = (invRes?.docs || [])
+      .map((doc: any) => {
+        const snap = doc.invoiceSnapshot || {}
+        const bObj = doc.branch
+        const branchId =
+          typeof bObj === 'object' && bObj !== null
+            ? String(bObj.id || bObj._id || '')
+            : String(bObj || '')
+        const branchName =
+          typeof bObj === 'object' && bObj !== null
+            ? String(bObj.name || snap?.buyer?.name || 'Branch')
+            : String(snap?.buyer?.name || 'Branch')
+
+        const sup = doc.verification?.supervisor || {}
+        const wat = doc.verification?.watcher || {}
+        const mgr = doc.verification?.manager || {}
+        const overallStatus = String(doc.verification?.overallStatus || 'pending')
+
+        return {
+          id: String(doc.id),
+          invoiceNumber: String(doc.invoiceNumber || ''),
+          branchId,
+          branchName,
+          includedOrderNumbers: Array.isArray(doc.includedOrderNumbers)
+            ? doc.includedOrderNumbers.map((n: unknown) => String(n))
+            : [],
+          qtyBasis: String(doc.qtyBasis || 'confirmed'),
+          totalLines: Number(snap?.totals?.totalLines ?? 0),
+          totalQty: Number(snap?.totals?.totalQty ?? 0),
+          grandTotal: Number(snap?.totals?.grandTotal ?? 0),
+          generatedAt: String(doc.generatedAt || doc.createdAt || ''),
+          generatedByName:
+            typeof doc.generatedBy === 'object' && doc.generatedBy !== null
+              ? String(doc.generatedBy.name || doc.generatedBy.email || '')
+              : '',
+          verificationUrl: `https://blackforest-api.vseyal.com/api/reports/stock-order/invoice/verify?bill=${encodeURIComponent(String(doc.invoiceNumber || ''))}`,
+          verification: {
+            overallStatus,
+            supervisor: {
+              status: String(sup.status || 'pending'),
+              verifiedByName: String(sup.verifiedByName || ''),
+              verifiedAt: String(sup.verifiedAt || ''),
+              notes: String(sup.notes || ''),
+            },
+            watcher: {
+              status: String(wat.status || 'pending'),
+              verifiedByName: String(wat.verifiedByName || ''),
+              verifiedAt: String(wat.verifiedAt || ''),
+              notes: String(wat.notes || ''),
+            },
+            manager: {
+              status: String(mgr.status || 'pending'),
+              verifiedByName: String(mgr.verifiedByName || ''),
+              verifiedAt: String(mgr.verifiedAt || ''),
+              notes: String(mgr.notes || ''),
+            },
+          },
+        }
+      })
+      .filter((r: any) => {
+        if (!searchParam) return true
+        return (
+          r.invoiceNumber.toLowerCase().includes(searchParam) ||
+          r.branchName.toLowerCase().includes(searchParam) ||
+          r.includedOrderNumbers.some((o: string) => o.toLowerCase().includes(searchParam))
+        )
+      })
+
+    return Response.json({
+      branches,
+      invoices: rows,
+    })
+  } catch (err: any) {
+    return Response.json(
+      { message: err?.message || 'Failed to load stock order invoice report' },
+      { status: 400 },
+    )
+  }
+}
+
+export const verifyStockOrderInvoiceStepHandler: PayloadHandler = async (
+  req,
+): Promise<Response> => {
+  if (!req.user) {
+    return Response.json({ message: 'Unauthorized' }, { status: 401 })
+  }
+  try {
+    const body = (await (req as any).json?.()) || {}
+    const invoiceId = String(body.invoiceId || '').trim()
+    const step = String(body.step || '').trim() as 'supervisor' | 'watcher' | 'manager'
+    const status = String(body.status || 'verified').trim() as 'verified' | 'rejected' | 'pending'
+    const notes = typeof body.notes === 'string' ? body.notes.trim() : ''
+
+    if (!invoiceId || !['supervisor', 'watcher', 'manager'].includes(step)) {
+      return Response.json({ message: 'Invalid invoiceId or step' }, { status: 400 })
+    }
+    if (!['verified', 'rejected', 'pending'].includes(status)) {
+      return Response.json({ message: 'Invalid verification status' }, { status: 400 })
+    }
+
+    const existing = (await req.payload.findByID({
+      collection: 'stock-order-invoices',
+      id: invoiceId,
+      depth: 0,
+      overrideAccess: true,
+    })) as any
+
+    if (!existing) {
+      return Response.json({ message: 'Invoice not found' }, { status: 404 })
+    }
+
+    const prevVerification = existing.verification || {}
+    const nextVerification: any = {
+      ...prevVerification,
+      [step]: {
+        status,
+        notes,
+        verifiedBy: req.user.id,
+        verifiedByName: String((req.user as any)?.name || (req.user as any)?.email || ''),
+        verifiedAt: new Date().toISOString(),
+      },
+    }
+
+    const s1 = nextVerification.supervisor?.status || 'pending'
+    const s2 = nextVerification.watcher?.status || 'pending'
+    const s3 = nextVerification.manager?.status || 'pending'
+    if (s1 === 'rejected' || s2 === 'rejected' || s3 === 'rejected') {
+      nextVerification.overallStatus = 'rejected'
+    } else if (s1 === 'verified' && s2 === 'verified' && s3 === 'verified') {
+      nextVerification.overallStatus = 'verified'
+    } else {
+      nextVerification.overallStatus = 'pending'
+    }
+
+    const updated = (await (req.payload as any).update({
+      collection: 'stock-order-invoices',
+      id: invoiceId,
+      data: {
+        verification: nextVerification,
+      },
+      overrideAccess: true,
+    })) as any
+
+    return Response.json({
+      id: String(updated?.id || invoiceId),
+      verification: updated?.verification || nextVerification,
+    })
+  } catch (err: any) {
+    return Response.json(
+      { message: err?.message || 'Failed to update verification' },
       { status: 400 },
     )
   }

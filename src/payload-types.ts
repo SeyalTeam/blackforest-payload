@@ -212,6 +212,7 @@ export interface Config {
     'checking-report': CheckingReport;
     'inventory-report': InventoryReport;
     'stock-order-report': StockOrderReport;
+    'stock-order-invoice-report': StockOrderInvoiceReport;
     'season-report': SeasonReport;
     'afterstock-customer-report': AfterstockCustomerReport;
     'review-report': ReviewReport;
@@ -264,6 +265,7 @@ export interface Config {
     'checking-report': CheckingReportSelect<false> | CheckingReportSelect<true>;
     'inventory-report': InventoryReportSelect<false> | InventoryReportSelect<true>;
     'stock-order-report': StockOrderReportSelect<false> | StockOrderReportSelect<true>;
+    'stock-order-invoice-report': StockOrderInvoiceReportSelect<false> | StockOrderInvoiceReportSelect<true>;
     'season-report': SeasonReportSelect<false> | SeasonReportSelect<true>;
     'afterstock-customer-report': AfterstockCustomerReportSelect<false> | AfterstockCustomerReportSelect<true>;
     'review-report': ReviewReportSelect<false> | ReviewReportSelect<true>;
@@ -2083,6 +2085,30 @@ export interface StockOrderInvoice {
         id?: string | null;
       }[]
     | null;
+  verification?: {
+    overallStatus?: ('pending' | 'verified' | 'rejected') | null;
+    supervisor?: {
+      status?: ('pending' | 'verified' | 'rejected') | null;
+      notes?: string | null;
+      verifiedBy?: (string | null) | User;
+      verifiedByName?: string | null;
+      verifiedAt?: string | null;
+    };
+    watcher?: {
+      status?: ('pending' | 'verified' | 'rejected') | null;
+      notes?: string | null;
+      verifiedBy?: (string | null) | User;
+      verifiedByName?: string | null;
+      verifiedAt?: string | null;
+    };
+    manager?: {
+      status?: ('pending' | 'verified' | 'rejected') | null;
+      notes?: string | null;
+      verifiedBy?: (string | null) | User;
+      verifiedByName?: string | null;
+      verifiedAt?: string | null;
+    };
+  };
   invoiceSnapshot:
     | {
         [k: string]: unknown;
@@ -4829,6 +4855,38 @@ export interface StockOrderInvoicesSelect<T extends boolean = true> {
         lineTotal?: T;
         id?: T;
       };
+  verification?:
+    | T
+    | {
+        overallStatus?: T;
+        supervisor?:
+          | T
+          | {
+              status?: T;
+              notes?: T;
+              verifiedBy?: T;
+              verifiedByName?: T;
+              verifiedAt?: T;
+            };
+        watcher?:
+          | T
+          | {
+              status?: T;
+              notes?: T;
+              verifiedBy?: T;
+              verifiedByName?: T;
+              verifiedAt?: T;
+            };
+        manager?:
+          | T
+          | {
+              status?: T;
+              notes?: T;
+              verifiedBy?: T;
+              verifiedByName?: T;
+              verifiedAt?: T;
+            };
+      };
   invoiceSnapshot?: T;
   updatedAt?: T;
   createdAt?: T;
@@ -6016,6 +6074,15 @@ export interface InventoryReport {
  * via the `definition` "stock-order-report".
  */
 export interface StockOrderReport {
+  id: string;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "stock-order-invoice-report".
+ */
+export interface StockOrderInvoiceReport {
   id: string;
   updatedAt?: string | null;
   createdAt?: string | null;
@@ -7614,6 +7681,7 @@ export interface MenuSetting {
               | 'report-verification-settings'
               | 'return-order-report'
               | 'review-report'
+              | 'stock-order-invoice-report'
               | 'stock-order-report'
               | 'season-report'
               | 'time-wise-report'
@@ -8039,6 +8107,15 @@ export interface InventoryReportSelect<T extends boolean = true> {
  * via the `definition` "stock-order-report_select".
  */
 export interface StockOrderReportSelect<T extends boolean = true> {
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "stock-order-invoice-report_select".
+ */
+export interface StockOrderInvoiceReportSelect<T extends boolean = true> {
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;

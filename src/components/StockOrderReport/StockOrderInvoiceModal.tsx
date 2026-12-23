@@ -22,6 +22,7 @@ type StockOrderInvoiceModalProps = {
   isOpen: boolean
   onClose: () => void
   initialInvoice?: string
+  initialBillNumber?: string
   initialBranchId?: string
   startDate: string
   endDate: string
@@ -63,6 +64,7 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
   isOpen,
   onClose,
   initialInvoice = '',
+  initialBillNumber = '',
   initialBranchId = '',
   startDate,
   endDate,
@@ -84,17 +86,17 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
   const [qtyBasis, setQtyBasis] = useState<
     'sending' | 'confirmed' | 'picked' | 'received' | 'ordered'
   >('confirmed')
-  const [gstMode, setGstMode] = useState<'auto' | 'exclusive' | 'inclusive'>('auto')
+  const [gstMode] = useState<'auto' | 'exclusive' | 'inclusive'>('auto')
   const [loading, setLoading] = useState(false)
   const [finalizing, setFinalizing] = useState(false)
   const [error, setError] = useState('')
   const [invoiceData, setInvoiceData] = useState<StockOrderInvoiceData | null>(null)
-  const [selectedBillNumber, setSelectedBillNumber] = useState('')
+  const [selectedBillNumber, setSelectedBillNumber] = useState(initialBillNumber)
   const [qrDataUrl, setQrDataUrl] = useState('')
 
   useEffect(() => {
     if (!isOpen) return
-    setSelectedBillNumber('')
+    setSelectedBillNumber(initialBillNumber)
     setTargetInvoice(initialInvoice)
     if (initialBranchId) {
       setTargetBranchId(initialBranchId)
@@ -304,23 +306,6 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                 </label>
               )}
 
-              <label>
-                <span>GST Mode</span>
-                <select
-                  value={gstMode}
-                  onChange={(e) => setGstMode(e.target.value as any)}
-                >
-                  <option value="auto">
-                    Branch Default (
-                    {invoiceData?.branchDefaultGstMode === 'exclusive'
-                      ? 'Exclusive'
-                      : 'Inclusive'}
-                    )
-                  </option>
-                  <option value="exclusive">Exclusive (+ GST)</option>
-                  <option value="inclusive">Inclusive (GST Incl.)</option>
-                </select>
-              </label>
             </div>
           </div>
 
@@ -393,8 +378,32 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
               <div className="sheet-banner">TAX INVOICE — FACTORY STOCK SUPPLY</div>
 
               <div className="sheet-parties">
+                <div className="sheet-party-box">
+                  <div className="party-label">SUPPLIER (FACTORY)</div>
+                  <div className="party-name">{invoiceData.seller.name}</div>
+                  {invoiceData.seller.address && (
+                    <div className="party-line">{invoiceData.seller.address}</div>
+                  )}
+                  {(invoiceData.seller.phone || invoiceData.seller.email) && (
+                    <div className="party-line">
+                      {invoiceData.seller.phone ? `Ph: ${invoiceData.seller.phone}` : ''}
+                      {invoiceData.seller.phone && invoiceData.seller.email ? '  |  ' : ''}
+                      {invoiceData.seller.email ? `Email: ${invoiceData.seller.email}` : ''}
+                    </div>
+                  )}
+                  {(invoiceData.seller.gstin || invoiceData.seller.fssaiNumber) && (
+                    <div className="party-line bold">
+                      {invoiceData.seller.gstin ? `GSTIN: ${invoiceData.seller.gstin}` : ''}
+                      {invoiceData.seller.gstin && invoiceData.seller.fssaiNumber ? '  |  ' : ''}
+                      {invoiceData.seller.fssaiNumber
+                        ? `FSSAI: ${invoiceData.seller.fssaiNumber}`
+                        : ''}
+                    </div>
+                  )}
+                </div>
+
                 <div
-                  className="sheet-party-box"
+                  className="sheet-meta-box"
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -402,44 +411,7 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                     gap: 12,
                   }}
                 >
-                  <div>
-                    <div className="party-label">SUPPLIER (FACTORY)</div>
-                    <div className="party-name">{invoiceData.seller.name}</div>
-                    {invoiceData.seller.address && (
-                      <div className="party-line">{invoiceData.seller.address}</div>
-                    )}
-                    {(invoiceData.seller.phone || invoiceData.seller.email) && (
-                      <div className="party-line">
-                        {invoiceData.seller.phone ? `Ph: ${invoiceData.seller.phone}` : ''}
-                        {invoiceData.seller.phone && invoiceData.seller.email ? '  |  ' : ''}
-                        {invoiceData.seller.email ? `Email: ${invoiceData.seller.email}` : ''}
-                      </div>
-                    )}
-                    {(invoiceData.seller.gstin || invoiceData.seller.fssaiNumber) && (
-                      <div className="party-line bold">
-                        {invoiceData.seller.gstin ? `GSTIN: ${invoiceData.seller.gstin}` : ''}
-                        {invoiceData.seller.gstin && invoiceData.seller.fssaiNumber ? '  |  ' : ''}
-                        {invoiceData.seller.fssaiNumber
-                          ? `FSSAI: ${invoiceData.seller.fssaiNumber}`
-                          : ''}
-                      </div>
-                    )}
-                  </div>
-                  {qrDataUrl && (
-                    <div style={{ textAlign: 'center', flexShrink: 0 }}>
-                      <img
-                        src={qrDataUrl}
-                        alt="Verify Invoice QR"
-                        style={{ width: 76, height: 76, display: 'block' }}
-                      />
-                      <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
-                        Scan to Verify
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="sheet-meta-box">
+                  <div style={{ flex: 1 }}>
                   <div>
                     <span>Invoice No:</span>
                     <strong>{invoiceData.invoiceNumber}</strong>
@@ -478,6 +450,19 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                     <div>
                       <span>Orders Included:</span>
                       <span>{invoiceData.orderCount}</span>
+                    </div>
+                  )}
+                  </div>
+                  {qrDataUrl && (
+                    <div style={{ textAlign: 'center', flexShrink: 0 }}>
+                      <img
+                        src={qrDataUrl}
+                        alt="Verify Invoice QR"
+                        style={{ width: 76, height: 76, display: 'block' }}
+                      />
+                      <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
+                        Scan to Verify
+                      </div>
                     </div>
                   )}
                 </div>

@@ -1,5 +1,26 @@
 import type { CollectionConfig } from 'payload'
 
+const createInvoiceVerificationStep = (label: string) => ({
+  type: 'group' as const,
+  label,
+  fields: [
+    {
+      name: 'status',
+      type: 'select' as const,
+      defaultValue: 'pending',
+      options: [
+        { label: 'Pending', value: 'pending' },
+        { label: 'Verified', value: 'verified' },
+        { label: 'Rejected', value: 'rejected' },
+      ],
+    },
+    { name: 'notes', type: 'textarea' as const },
+    { name: 'verifiedBy', type: 'relationship' as const, relationTo: 'users' as const },
+    { name: 'verifiedByName', type: 'text' as const },
+    { name: 'verifiedAt', type: 'date' as const },
+  ],
+})
+
 export const StockOrderInvoices: CollectionConfig = {
   slug: 'stock-order-invoices',
   labels: {
@@ -14,7 +35,13 @@ export const StockOrderInvoices: CollectionConfig = {
   access: {
     read: ({ req }) => Boolean(req.user),
     create: ({ req }) => Boolean(req.user),
-    update: ({ req }) => Boolean(req.user && ['superadmin', 'admin', 'company'].includes(req.user.role)),
+    update: ({ req }) =>
+      Boolean(
+        req.user &&
+          ['superadmin', 'admin', 'company', 'supervisor', 'watcher', 'manager'].includes(
+            req.user.role,
+          ),
+      ),
     delete: ({ req }) => Boolean(req.user && ['superadmin', 'admin'].includes(req.user.role)),
   },
   fields: [
@@ -134,6 +161,26 @@ export const StockOrderInvoices: CollectionConfig = {
           name: 'lineTotal',
           type: 'number',
         },
+      ],
+    },
+    {
+      name: 'verification',
+      type: 'group',
+      label: 'Three-Step Verification',
+      fields: [
+        {
+          name: 'overallStatus',
+          type: 'select',
+          defaultValue: 'pending',
+          options: [
+            { label: 'Pending', value: 'pending' },
+            { label: 'Verified', value: 'verified' },
+            { label: 'Rejected', value: 'rejected' },
+          ],
+        },
+        { name: 'supervisor', ...createInvoiceVerificationStep('Supervisor Verification (Step 1)') },
+        { name: 'watcher', ...createInvoiceVerificationStep('Watcher Verification (Step 2)') },
+        { name: 'manager', ...createInvoiceVerificationStep('Manager Verification (Step 3)') },
       ],
     },
     {

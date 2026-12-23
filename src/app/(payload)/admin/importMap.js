@@ -24,6 +24,7 @@ import { default as default_b51e082074374ab0251bc405d2b0e71e } from '../../../co
 import { default as default_6e5f4d32064f1832c75a514228dc9826 } from '../../../components/CheckingReport/index.tsx'
 import { default as default_7c4eca9b024572db8dabeb53bf36c0e7 } from '../../../components/InventoryReport/index.tsx'
 import { default as default_f6297d9a270bdbbca7736c61f9f4f1e9 } from '../../../components/StockOrderReport/index.tsx'
+import { default as default_d149078ac19e35191271e14e9e7188a0 } from '../../../components/StockOrderInvoiceReport/index.tsx'
 import { default as default_356031479ca3c1c86bc34259f57e36da } from '../../../components/SeasonReport/index.tsx'
 import { default as default_b041205a7c55420476e32a6bc72ba118 } from '../../../components/AfterstockCustomerReport/index.tsx'
 import { default as default_140b8e69630a9ff5b0533c7021cd6bfe } from '../../../components/ReviewReport/index.tsx'
@@ -76,6 +77,7 @@ export const importMap = {
   "/components/CheckingReport/index.tsx#default": default_6e5f4d32064f1832c75a514228dc9826,
   "/components/InventoryReport/index.tsx#default": default_7c4eca9b024572db8dabeb53bf36c0e7,
   "/components/StockOrderReport/index.tsx#default": default_f6297d9a270bdbbca7736c61f9f4f1e9,
+  "/components/StockOrderInvoiceReport/index.tsx#default": default_d149078ac19e35191271e14e9e7188a0,
   "/components/SeasonReport/index.tsx#default": default_356031479ca3c1c86bc34259f57e36da,
   "/components/AfterstockCustomerReport/index.tsx#default": default_b041205a7c55420476e32a6bc72ba118,
   "/components/ReviewReport/index.tsx#default": default_140b8e69630a9ff5b0533c7021cd6bfe,

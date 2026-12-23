@@ -273,14 +273,33 @@ export const allocateNextFactoryInvoiceNumber = async (
 
 const buildVerificationUrl = (req: PayloadRequest, invoiceNumber: string): string => {
   const cleanInv = encodeURIComponent(invoiceNumber)
+  const isLocal = (val: string) =>
+    !val || val.includes('localhost') || val.includes('127.0.0.1') || val.includes('0.0.0.0')
+
   try {
+    const fwdHost = req.headers?.get?.('x-forwarded-host') || ''
+    const fwdProto = req.headers?.get?.('x-forwarded-proto') || 'https'
+    if (fwdHost && !isLocal(fwdHost)) {
+      return `${fwdProto}://${fwdHost.split(',')[0].trim()}/api/reports/stock-order/invoice/verify?bill=${cleanInv}`
+    }
+    const hostHeader = req.headers?.get?.('host') || ''
+    if (hostHeader && !isLocal(hostHeader)) {
+      return `https://${hostHeader}/api/reports/stock-order/invoice/verify?bill=${cleanInv}`
+    }
     if (req.url) {
       const u = new URL(req.url)
-      return `${u.origin}/api/reports/stock-order/invoice/verify?bill=${cleanInv}`
+      if (!isLocal(u.hostname)) {
+        return `${u.origin}/api/reports/stock-order/invoice/verify?bill=${cleanInv}`
+      }
     }
   } catch (_) {}
-  const base = process.env.NEXT_PUBLIC_SERVER_URL || 'https://bfc.theblackforestcakes.com'
-  return `${base.replace(/\/$/, '')}/api/reports/stock-order/invoice/verify?bill=${cleanInv}`
+
+  const envBase =
+    process.env.PAYLOAD_PUBLIC_SERVER_URL || process.env.NEXT_PUBLIC_SERVER_URL || ''
+  if (envBase && !isLocal(envBase)) {
+    return `${envBase.replace(/\/$/, '')}/api/reports/stock-order/invoice/verify?bill=${cleanInv}`
+  }
+  return `https://blackforest-api.vseyal.com/api/reports/stock-order/invoice/verify?bill=${cleanInv}`
 }
 
 export const getStockOrderInvoiceData = async (
@@ -333,11 +352,14 @@ export const getStockOrderInvoiceData = async (
           : [],
       }))
     }
+    const savedUrl = snap.verificationUrl || ''
+    const needsRebuild =
+      !savedUrl || savedUrl.includes('localhost') || savedUrl.includes('127.0.0.1')
     return {
       ...snap,
       isPreview: false,
       isLocked: true,
-      verificationUrl: snap.verificationUrl || buildVerificationUrl(req, snap.invoiceNumber),
+      verificationUrl: needsRebuild ? buildVerificationUrl(req, snap.invoiceNumber) : savedUrl,
       history,
     }
   }
