@@ -299,8 +299,9 @@ export async function GET(req: NextRequest) {
       console.error('Error fetching driver-routes in work-gps route:', err)
     }
 
-    // Build set of active punched-in userIds today
+    // Build map of active punched-in attendance docs by userId today
     const activeUserIds = new Set<string>()
+    const activeAttendanceByUser = new Map<string, { att: any; liveSess: any }>()
     for (const att of attendanceDocs) {
       const attUserId = String(typeof att.user === 'object' ? att.user?.id : att.user || '')
       if (!attUserId) continue
@@ -310,10 +311,22 @@ export async function GET(req: NextRequest) {
         .reverse()
         .find((a: any) => (a.type === 'session' || !a.type) && a.status === 'active' && !a.punchOut)
       const isLiveActive = acts.length > 0 ? !!liveSess : att.status === 'active' && !att.punchOut
-      if (isLiveActive) activeUserIds.add(attUserId)
+      if (isLiveActive) {
+        activeUserIds.add(attUserId)
+        activeAttendanceByUser.set(attUserId, { att, liveSess })
+      }
     }
 
-    const drivers = driverRouteDocs
+    const userHasDriverRole = (u: any, emp: any): boolean => {
+      const primary = String(u?.role || emp?.team || '').trim().toLowerCase()
+      if (primary === 'driver') return true
+      const extra = Array.isArray(u?.additionalRoles) ? u.additionalRoles : []
+      return extra.some((r: unknown) => String(r || '').trim().toLowerCase() === 'driver')
+    }
+
+    const seenDriverUserIds = new Set<string>()
+
+    const driversFromRoutes = driverRouteDocs
       .map((routeDoc: any) => {
         const u =
           typeof routeDoc.user === 'object' ? routeDoc.user : userMap.get(String(routeDoc.user || ''))
@@ -324,6 +337,8 @@ export async function GET(req: NextRequest) {
             ? employeeMap.get(String(routeDoc.employee))
             : null
         const userId = String(u?.id || routeDoc.user || '')
+        if (userId) seenDriverUserIds.add(userId)
+
         const photoUrl =
           typeof emp?.photo === 'object' && emp.photo?.url
             ? emp.photo.url
@@ -370,6 +385,74 @@ export async function GET(req: NextRequest) {
         }
       })
       .filter((d: any) => d.latitude !== null && d.longitude !== null)
+
+    // Fallback: include active clocked-in drivers who don't have a driver-routes doc yet
+    const driversFromActiveAttendance: any[] = []
+    for (const [attUserId, { att, liveSess }] of activeAttendanceByUser.entries()) {
+      if (seenDriverUserIds.has(attUserId)) continue
+      const u = typeof att.user === 'object' ? att.user : userMap.get(attUserId)
+      const emp =
+        typeof att.employee === 'object'
+          ? att.employee
+          : att.employee
+          ? employeeMap.get(String(att.employee))
+          : null
+      if (!userHasDriverRole(u, emp)) continue
+
+      const sessionLat =
+        typeof liveSess?.latitude === 'number'
+          ? liveSess.latitude
+          : typeof att.location?.latitude === 'number'
+          ? att.location.latitude
+          : null
+      const sessionLng =
+        typeof liveSess?.longitude === 'number'
+          ? liveSess.longitude
+          : typeof att.location?.longitude === 'number'
+          ? att.location.longitude
+          : null
+
+      const loginBranchId = String(
+        (typeof att.loginBranch === 'object' ? att.loginBranch?.id : att.loginBranch) ||
+          (typeof u?.lastLoginBranch === 'object' ? u.lastLoginBranch?.id : u?.lastLoginBranch) ||
+          (typeof u?.branch === 'object' ? u.branch?.id : u?.branch) ||
+          '',
+      )
+      const branchGeo = loginBranchId ? branchGeoMap.get(loginBranchId) : undefined
+
+      const lat = sessionLat ?? branchGeo?.latitude ?? null
+      const lng = sessionLng ?? branchGeo?.longitude ?? null
+      if (lat === null || lng === null) continue
+
+      const punchInTs = liveSess?.punchIn || att.firstPunchIn || att.createdAt || null
+      const photoUrl =
+        typeof liveSess?.capturedImage === 'object' && liveSess.capturedImage?.url
+          ? liveSess.capturedImage.url
+          : typeof emp?.photo === 'object' && emp.photo?.url
+          ? emp.photo.url
+          : typeof u?.photo === 'object' && u.photo?.url
+          ? u.photo.url
+          : null
+
+      driversFromActiveAttendance.push({
+        id: `att-${attUserId}`,
+        userId: attUserId,
+        employeeId: emp?.employeeId || null,
+        name: emp?.name || u?.name || 'Driver',
+        phoneNumber: emp?.phoneNumber || u?.phoneNumber || '',
+        photoUrl,
+        isLive: true,
+        isPunchedIn: true,
+        latitude: lat,
+        longitude: lng,
+        speed: null,
+        lastUpdatedAt: punchInTs,
+        pointCount: 1,
+        points: [{ lat, lng, ts: punchInTs || '' }],
+      })
+    }
+
+    const drivers = [...driversFromRoutes, ...driversFromActiveAttendance]
 
     // Calculate aggregate summary
     const totalBranches = branches.length

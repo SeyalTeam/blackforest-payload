@@ -403,7 +403,8 @@ export const buildStockOrderInvoicePDF = async (invoice: StockOrderInvoiceData):
 
     if (qrBuffer) {
       const qrSize = 58
-      const qrY = slabY + 12
+      const grandTotalBottomY = totY - 6
+      const qrY = Math.max(slabY + 14, grandTotalBottomY - qrSize - 8)
       doc.image(qrBuffer, pageLeft, qrY, { width: qrSize, height: qrSize })
       doc
         .font(fontRegular)

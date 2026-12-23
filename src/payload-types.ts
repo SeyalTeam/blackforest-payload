@@ -2441,6 +2441,10 @@ export interface Review {
          * Admin team classification: positive or negative review
          */
         reviewStatus?: ('pending' | 'positive' | 'negative') | null;
+        /**
+         * Admin/Supervisor attribution for report card scoring: Food issue (Chef), Service issue (Waiter), or Both.
+         */
+        responsibility?: ('auto' | 'chef' | 'waiter' | 'both') | null;
         id?: string | null;
       }[]
     | null;
@@ -3349,6 +3353,11 @@ export interface ReportCardRule {
     | 'billing'
     | 'billing_table'
     | 'billing_counter'
+    | 'waiter_stock_order'
+    | 'waiter_stock_receive'
+    | 'waiter_phone_capture'
+    | 'waiter_regular_customers'
+    | 'waiter_cleaning'
     | 'chef_kitchen_volume'
     | 'chef_kitchen_qty'
     | 'chef_new_products'
@@ -5186,6 +5195,7 @@ export interface ReviewsSelect<T extends boolean = true> {
         repliedAt?: T;
         status?: T;
         reviewStatus?: T;
+        responsibility?: T;
         id?: T;
       };
   customerName?: T;

@@ -600,37 +600,53 @@ export const StockOrderInvoiceModal: React.FC<StockOrderInvoiceModalProps> = ({
                     </tbody>
                   </table>
 
-                  <div className="sheet-bottom">
-                    <div className="sheet-gst-summary">
-                      <div className="sub-heading">GST TAX BREAKDOWN</div>
-                      <table>
-                        <thead>
-                          <tr>
-                            <th style={{ textAlign: 'left' }}>GST Slab</th>
-                            <th style={{ textAlign: 'right' }}>Taxable (₹)</th>
-                            <th style={{ textAlign: 'right' }}>CGST (₹)</th>
-                            <th style={{ textAlign: 'right' }}>SGST (₹)</th>
-                            <th style={{ textAlign: 'right' }}>Total GST (₹)</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {invoiceData.gstSummary.map((slab) => (
-                            <tr key={slab.gstRate}>
-                              <td>{slab.gstRate}%</td>
-                              <td style={{ textAlign: 'right' }}>
-                                {formatMoney(slab.taxableAmount)}
-                              </td>
-                              <td style={{ textAlign: 'right' }}>{formatMoney(slab.cgstAmount)}</td>
-                              <td style={{ textAlign: 'right' }}>{formatMoney(slab.sgstAmount)}</td>
-                              <td style={{ textAlign: 'right', fontWeight: 600 }}>
-                                {formatMoney(slab.gstAmount)}
-                              </td>
+                  <div className="sheet-bottom" style={{ alignItems: 'stretch' }}>
+                    <div
+                      className="sheet-gst-summary"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <div>
+                        <div className="sub-heading">GST TAX BREAKDOWN</div>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th style={{ textAlign: 'left' }}>GST Slab</th>
+                              <th style={{ textAlign: 'right' }}>Taxable (₹)</th>
+                              <th style={{ textAlign: 'right' }}>CGST (₹)</th>
+                              <th style={{ textAlign: 'right' }}>SGST (₹)</th>
+                              <th style={{ textAlign: 'right' }}>Total GST (₹)</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {invoiceData.gstSummary.map((slab) => (
+                              <tr key={slab.gstRate}>
+                                <td>{slab.gstRate}%</td>
+                                <td style={{ textAlign: 'right' }}>
+                                  {formatMoney(slab.taxableAmount)}
+                                </td>
+                                <td style={{ textAlign: 'right' }}>{formatMoney(slab.cgstAmount)}</td>
+                                <td style={{ textAlign: 'right' }}>{formatMoney(slab.sgstAmount)}</td>
+                                <td style={{ textAlign: 'right', fontWeight: 600 }}>
+                                  {formatMoney(slab.gstAmount)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                       {qrDataUrl && (
-                        <div style={{ marginTop: 14, display: 'inline-block', textAlign: 'center' }}>
+                        <div
+                          style={{
+                            marginTop: 'auto',
+                            paddingTop: 16,
+                            alignSelf: 'flex-start',
+                            textAlign: 'center',
+                          }}
+                        >
                           <img
                             src={qrDataUrl}
                             alt="Verify Invoice QR"
