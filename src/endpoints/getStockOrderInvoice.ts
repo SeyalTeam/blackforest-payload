@@ -605,7 +605,7 @@ export const verifyStockOrderInvoiceHandler: PayloadHandler = async (req): Promi
     const row = (title: string, s: { ok: boolean; label: string; by: string }) =>
       `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:8px;"><div><div style="font-weight:600;color:#0f172a;font-size:14px;">${title}</div>${s.by ? `<div style="font-size:12px;color:#64748b;">By: ${escapeHtml(s.by)}</div>` : ''}</div><span style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:${s.ok ? '#dcfce7' : '#fee2e2'};color:${s.ok ? '#15803d' : '#b91c1c'};">${s.ok ? '✓ Verified' : '✕ Pending'}</span></div>`
 
-    const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(bill)} — Verification</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#f1f5f9;margin:0;padding:20px;display:flex;justify-content:center;align-items:flex-start;min-height:100vh;"><div style="max-width:440px;width:100%;background:#fff;border-radius:18px;padding:24px;box-shadow:0 12px 32px rgba(15,23,42,.1);"><div style="text-align:center;">${badgeSvg}<h2 style="margin:12px 0 4px;color:${allThreeVerified ? '#15803d' : '#b91c1c'};font-size:22px;">${allThreeVerified ? 'VERIFIED INVOICE' : 'NOT VERIFIED'}</h2><div style="font-size:14px;color:#475569;margin-bottom:16px;">${allThreeVerified ? 'All 3-step verifications completed' : '3-step verification is incomplete'}</div></div><div style="background:#0f172a;color:#fff;border-radius:12px;padding:14px;margin-bottom:16px;font-size:13px;"><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:#94a3b8;">Invoice No:</span><strong>${escapeHtml(bill)}</strong></div><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:#94a3b8;">Branch:</span><span>${escapeHtml(buyerName)}</span></div><div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Qty / Total:</span><strong>${escapeHtml(totalQty)} pcs • ₹${escapeHtml(Number(grandTotal).toLocaleString('en-IN'))}</strong></div></div><div style="font-size:12px;font-weight:700;color:#64748b;letter-spacing:.5px;margin-bottom:8px;">3-STEP VERIFICATION</div>${row('1. Supervisor Verification', sup)}${row('2. Watcher Verification', wat)}${row('3. Manager Verification', mgr)}</div></body></html>`
+    const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(bill)} — Verification</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#f1f5f9;margin:0;padding:20px;display:flex;justify-content:center;align-items:flex-start;min-height:100vh;"><div style="max-width:440px;width:100%;background:#fff;border-radius:18px;padding:24px;box-shadow:0 12px 32px rgba(15,23,42,.1);"><div style="text-align:center;">${badgeSvg}<h2 style="margin:12px 0 4px;color:${allThreeVerified ? '#15803d' : '#b91c1c'};font-size:22px;">${allThreeVerified ? 'VERIFIED INVOICE' : 'NOT VERIFIED'}</h2><div style="font-size:14px;color:#475569;margin-bottom:16px;">${allThreeVerified ? 'All 3-step verifications completed' : '3-step verification is incomplete'}</div></div><div style="background:#0f172a;color:#fff;border-radius:12px;padding:14px;margin-bottom:16px;font-size:13px;"><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:#94a3b8;">Invoice No:</span><strong>${escapeHtml(bill)}</strong></div><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:#94a3b8;">Branch:</span><span>${escapeHtml(buyerName)}</span></div><div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">Qty / Total:</span><strong>${escapeHtml(totalQty)} pcs • ₹${escapeHtml(Number(grandTotal).toLocaleString('en-IN'))}</strong></div></div><div style="font-size:12px;font-weight:700;color:#64748b;letter-spacing:.5px;margin-bottom:8px;">3-STEP VERIFICATION</div>${row('1. Accountant Verification', sup)}${row('2. Watcher Verification', wat)}${row('3. Manager Verification', mgr)}</div></body></html>`
 
     return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
   } catch (err: any) {
@@ -884,6 +884,113 @@ export const getStockOrderInvoiceReportHandler: PayloadHandler = async (
         const mgr = doc.verification?.manager || {}
         const overallStatus = String(doc.verification?.overallStatus || 'pending')
 
+        const unitRateByProd = new Map<string, number>()
+        const productNameByProd = new Map<string, string>()
+        const snapItems = Array.isArray(snap?.items) ? snap.items : []
+        for (const si of snapItems) {
+          const pid = String(si?.productId || '').trim()
+          if (!pid) continue
+          const q = Number(si?.qty || 0)
+          const lt = Number(si?.lineTotal || 0)
+          const fallbackUnit = Number(si?.discountedUnitPrice || si?.mrpUnitPrice || 0)
+          unitRateByProd.set(pid, q > 0 ? lt / q : fallbackUnit)
+          if (si?.productName) {
+            productNameByProd.set(pid, String(si.productName))
+          }
+        }
+
+        let pickedQty = 0
+        let pickedAmount = 0
+        let receivedQty = 0
+        let receivedAmount = 0
+        const orderBreakdowns: Array<{
+          orderId: string
+          orderNumber: string
+          confirmedQty: number
+          confirmedAmount: number
+          pickedQty: number
+          pickedAmount: number
+          receivedQty: number
+          receivedAmount: number
+          items: Array<{
+            productId: string
+            productName: string
+            confirmedQty: number
+            pickedQty: number
+            receivedQty: number
+          }>
+        }> = []
+        const linkedOrders = Array.isArray(doc.stockOrders) ? doc.stockOrders : []
+        for (const ord of linkedOrders) {
+          if (!ord || typeof ord !== 'object') continue
+          const ordItems = Array.isArray(ord.items) ? ord.items : []
+          let ordConfQ = 0
+          let ordConfAmt = 0
+          let ordPickQ = 0
+          let ordPickAmt = 0
+          let ordRecQ = 0
+          let ordRecAmt = 0
+          const breakdownItems: Array<{
+            productId: string
+            productName: string
+            confirmedQty: number
+            pickedQty: number
+            receivedQty: number
+          }> = []
+          for (const oi of ordItems) {
+            const rawProd = oi?.product
+            const pid =
+              typeof rawProd === 'object' && rawProd !== null
+                ? String(rawProd.id || rawProd._id || '')
+                : String(rawProd || '')
+            if (!pid || (unitRateByProd.size > 0 && !unitRateByProd.has(pid))) continue
+            const pName =
+              productNameByProd.get(pid) ||
+              (typeof rawProd === 'object' && rawProd !== null ? String(rawProd.name || '') : '') ||
+              String(oi?.name || pid)
+            const rate = unitRateByProd.get(pid) ?? Number(oi?.unitPrice || 0)
+            const cQ = Number(oi?.confirmedQty || 0)
+            const pQ = Number(oi?.pickedQty || 0)
+            const rQ = Number(oi?.receivedQty || 0)
+            if (cQ > 0 || pQ > 0 || rQ > 0) {
+              breakdownItems.push({
+                productId: pid,
+                productName: pName,
+                confirmedQty: Math.round(cQ * 100) / 100,
+                pickedQty: Math.round(pQ * 100) / 100,
+                receivedQty: Math.round(rQ * 100) / 100,
+              })
+            }
+            if (cQ > 0) {
+              ordConfQ += cQ
+              ordConfAmt += cQ * rate
+            }
+            if (pQ > 0) {
+              pickedQty += pQ
+              pickedAmount += pQ * rate
+              ordPickQ += pQ
+              ordPickAmt += pQ * rate
+            }
+            if (rQ > 0) {
+              receivedQty += rQ
+              receivedAmount += rQ * rate
+              ordRecQ += rQ
+              ordRecAmt += rQ * rate
+            }
+          }
+          orderBreakdowns.push({
+            orderId: String(ord.id || ord._id || ''),
+            orderNumber: String(ord.invoiceNumber || ord.id || '-'),
+            confirmedQty: Math.round(ordConfQ * 100) / 100,
+            confirmedAmount: Math.round(ordConfAmt),
+            pickedQty: Math.round(ordPickQ * 100) / 100,
+            pickedAmount: Math.round(ordPickAmt),
+            receivedQty: Math.round(ordRecQ * 100) / 100,
+            receivedAmount: Math.round(ordRecAmt),
+            items: breakdownItems,
+          })
+        }
+
         return {
           id: String(doc.id),
           invoiceNumber: String(doc.invoiceNumber || ''),
@@ -892,10 +999,15 @@ export const getStockOrderInvoiceReportHandler: PayloadHandler = async (
           includedOrderNumbers: Array.isArray(doc.includedOrderNumbers)
             ? doc.includedOrderNumbers.map((n: unknown) => String(n))
             : [],
+          orderBreakdowns,
           qtyBasis: String(doc.qtyBasis || 'confirmed'),
           totalLines: Number(snap?.totals?.totalLines ?? 0),
           totalQty: Number(snap?.totals?.totalQty ?? 0),
           grandTotal: Number(snap?.totals?.grandTotal ?? 0),
+          pickedQty: Math.round(pickedQty * 100) / 100,
+          pickedAmount: Math.round(pickedAmount),
+          receivedQty: Math.round(receivedQty * 100) / 100,
+          receivedAmount: Math.round(receivedAmount),
           generatedAt: String(doc.generatedAt || doc.createdAt || ''),
           generatedByName:
             typeof doc.generatedBy === 'object' && doc.generatedBy !== null
@@ -955,7 +1067,11 @@ export const verifyStockOrderInvoiceStepHandler: PayloadHandler = async (
   try {
     const body = (await (req as any).json?.()) || {}
     const invoiceId = String(body.invoiceId || '').trim()
-    const step = String(body.step || '').trim() as 'supervisor' | 'watcher' | 'manager'
+    const rawStep = String(body.step || '').trim()
+    const step = (rawStep === 'accountant' ? 'supervisor' : rawStep) as
+      | 'supervisor'
+      | 'watcher'
+      | 'manager'
     const status = String(body.status || 'verified').trim() as 'verified' | 'rejected' | 'pending'
     const notes = typeof body.notes === 'string' ? body.notes.trim() : ''
 
@@ -964,6 +1080,29 @@ export const verifyStockOrderInvoiceStepHandler: PayloadHandler = async (
     }
     if (!['verified', 'rejected', 'pending'].includes(status)) {
       return Response.json({ message: 'Invalid verification status' }, { status: 400 })
+    }
+
+    const userRole = String((req.user as any)?.role || '').trim()
+    const isAdmin = userRole === 'superadmin' || userRole === 'admin'
+    if (!isAdmin) {
+      if (step === 'supervisor' && userRole !== 'account') {
+        return Response.json(
+          { message: 'Only Accountant or Admin can verify Step 1' },
+          { status: 403 },
+        )
+      }
+      if (step === 'watcher' && userRole !== 'watcher') {
+        return Response.json(
+          { message: 'Only Watcher or Admin can verify Step 2' },
+          { status: 403 },
+        )
+      }
+      if (step === 'manager' && userRole !== 'manager') {
+        return Response.json(
+          { message: 'Only Manager or Admin can verify Step 3' },
+          { status: 403 },
+        )
+      }
     }
 
     let updated: any = null
