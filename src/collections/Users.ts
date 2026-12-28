@@ -876,24 +876,29 @@ export const Users: CollectionConfig = {
           if (isChefOrKitchen && loginBranchId) {
             const currentBranchId = getRelationshipID((user as any).branch)
             const currentKitchenBranches = getRelationshipIDs((user as any).kitchenBranches)
-            const needsBranchSync =
-              currentBranchId !== loginBranchId ||
+            const kitchenBranchChanged =
               currentKitchenBranches.length !== 1 ||
               currentKitchenBranches[0] !== loginBranchId
+            const needsBranchFieldSync = currentBranchId !== loginBranchId
 
-            if (needsBranchSync) {
+            if (kitchenBranchChanged) {
               updateData.branch = loginBranchId
               updateData.kitchenBranches = [loginBranchId]
               updateData.kitchen = []
               updateData.categories = []
+            } else if (needsBranchFieldSync) {
+              updateData.branch = loginBranchId
             }
           }
 
           if (Object.keys(updateData).length > 0) {
+            const skipChefSync =
+              updateData.kitchen === undefined && updateData.categories === undefined
             await req.payload.update({
               collection: 'users',
               id: user.id,
               data: updateData as any, // Cast to any to bypass type check until types are regenerated
+              context: skipChefSync ? { skipChefCategorySync: true } : undefined,
               overrideAccess: true,
             })
           }

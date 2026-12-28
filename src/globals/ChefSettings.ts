@@ -501,7 +501,12 @@ export const ChefSettingsGlobal: GlobalConfig = {
             const curCats = getRelationshipIDs(currentChef?.categories)
             const curStockCats = getRelationshipIDs((currentChef as any)?.stockCategories)
 
-            const targetBranch = safeIsKitchen && kitchenBranches.length > 0 ? null : branch
+            const targetBranch =
+              safeIsKitchen && kitchenBranches.length > 0
+                ? kitchenBranches.length === 1
+                  ? kitchenBranches[0]
+                  : null
+                : branch
             const targetBranches = safeIsKitchen ? kitchenBranches : []
             const targetKitchen = safeIsKitchen ? kitchen : []
             const targetCats = safeIsKitchen ? kitchenCategories : []

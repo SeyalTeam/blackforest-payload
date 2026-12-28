@@ -215,6 +215,7 @@ const Attendance: CollectionConfig = {
                   extraRoles.includes('kitchen') ||
                   Boolean(targetUser?.isKitchen);
 
+                let skipChefSync = false;
                 if (isChefOrKitchen) {
                   const curBranch =
                     typeof targetUser?.branch === 'string'
@@ -225,16 +226,20 @@ const Attendance: CollectionConfig = {
                         typeof b === 'string' ? b : b?.id,
                       )
                     : [];
-                  const needsSync =
-                    curBranch !== branchId ||
+                  const kitchenBranchChanged =
                     curKitchenBranches.length !== 1 ||
                     curKitchenBranches[0] !== branchId;
 
-                  if (needsSync) {
+                  if (kitchenBranchChanged) {
                     updatePayload.branch = branchId;
                     updatePayload.kitchenBranches = [branchId];
                     updatePayload.kitchen = [];
                     updatePayload.categories = [];
+                  } else if (curBranch !== branchId) {
+                    updatePayload.branch = branchId;
+                    skipChefSync = true;
+                  } else {
+                    skipChefSync = true;
                   }
                 }
 
@@ -242,6 +247,7 @@ const Attendance: CollectionConfig = {
                   collection: 'users',
                   id: userId,
                   data: updatePayload as any,
+                  context: skipChefSync ? { skipChefCategorySync: true } : undefined,
                   overrideAccess: true,
                 });
               } catch (e) {
