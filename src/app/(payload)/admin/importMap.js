@@ -44,6 +44,8 @@ import { default as default_5e6a0e56c42edcb4e104ac5a24108eec } from '../../../co
 import { default as default_3005347841fa10396ea6b3f07ad955e3 } from '../../../components/BranchGPSView/index.tsx'
 import { default as default_b07b651643e9d499f934280c75fe9e9c } from '../../../components/MessageChat/index.tsx'
 import { KotTimeRowLabel as KotTimeRowLabel_58da7ac8fde1c469974277b2989eced7 } from '../../../components/KotTimeRowLabel/index.tsx'
+import { ChefAssignmentsFilter as ChefAssignmentsFilter_145993de8e3b2a43c04bc4d9814d1ecf } from '../../../components/ChefAssignmentsFilter/index.tsx'
+import { ChefCategoryQuickActions as ChefCategoryQuickActions_a20e3476cc33ebcd150fe620c397d412 } from '../../../components/ChefCategoryQuickActions/index.tsx'
 import { ChefRowLabel as ChefRowLabel_2b435c2e758764fa8160bdf8b653a3b9 } from '../../../components/ChefRowLabel/index.tsx'
 import { default as default_9d3655b89916d2f940cbc55b66e28263 } from '../../../components/AdminCollapsedNavBehavior/index.tsx'
 import { default as default_e04ce9e34c25e17bc4d7f3780386b59d } from '../../../components/AdminCollectionsNavLink/index.tsx'
@@ -97,6 +99,8 @@ export const importMap = {
   "/components/BranchGPSView/index.tsx#default": default_3005347841fa10396ea6b3f07ad955e3,
   "/components/MessageChat/index.tsx#default": default_b07b651643e9d499f934280c75fe9e9c,
   "/components/KotTimeRowLabel/index.tsx#KotTimeRowLabel": KotTimeRowLabel_58da7ac8fde1c469974277b2989eced7,
+  "/components/ChefAssignmentsFilter/index.tsx#ChefAssignmentsFilter": ChefAssignmentsFilter_145993de8e3b2a43c04bc4d9814d1ecf,
+  "/components/ChefCategoryQuickActions/index.tsx#ChefCategoryQuickActions": ChefCategoryQuickActions_a20e3476cc33ebcd150fe620c397d412,
   "/components/ChefRowLabel/index.tsx#ChefRowLabel": ChefRowLabel_2b435c2e758764fa8160bdf8b653a3b9,
   "/components/AdminCollapsedNavBehavior/index.tsx#default": default_9d3655b89916d2f940cbc55b66e28263,
   "/components/AdminCollectionsNavLink/index.tsx#default": default_e04ce9e34c25e17bc4d7f3780386b59d,

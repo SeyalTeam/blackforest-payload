@@ -697,6 +697,15 @@ export const ChefSettingsGlobal: GlobalConfig = {
   },
   fields: [
     {
+      name: 'chefAssignmentsFilter',
+      type: 'ui',
+      admin: {
+        components: {
+          Field: '/components/ChefAssignmentsFilter/index.tsx#ChefAssignmentsFilter',
+        },
+      },
+    },
+    {
       name: 'chefAssignments',
       type: 'array',
       label: 'Chef Assignments',
@@ -705,6 +714,7 @@ export const ChefSettingsGlobal: GlobalConfig = {
         plural: 'Chef Assignments',
       },
       admin: {
+        initCollapsed: true,
         description:
           'Assign each chef for Stock Order, Kitchen, or Both. For Kitchen, assign branch, kitchen, and categories. For Stock Order, assign stock categories.',
         components: {
@@ -786,7 +796,7 @@ export const ChefSettingsGlobal: GlobalConfig = {
           admin: {
             condition: (_data, siblingData) =>
               siblingData?.assignmentType === 'kitchen' || siblingData?.assignmentType === 'both',
-            initCollapsed: false,
+            initCollapsed: true,
           },
           fields: [
             {
@@ -906,6 +916,15 @@ export const ChefSettingsGlobal: GlobalConfig = {
                 },
               ],
             },
+            {
+              name: 'kitchenCategoryQuickActions',
+              type: 'ui',
+              admin: {
+                components: {
+                  Field: '/components/ChefCategoryQuickActions/index.tsx#ChefCategoryQuickActions',
+                },
+              },
+            },
           ],
         },
         // Stock Order Configuration Section
@@ -915,7 +934,7 @@ export const ChefSettingsGlobal: GlobalConfig = {
           admin: {
             condition: (_data, siblingData) =>
               siblingData?.assignmentType === 'stock' || siblingData?.assignmentType === 'both',
-            initCollapsed: false,
+            initCollapsed: true,
           },
           fields: [
             {

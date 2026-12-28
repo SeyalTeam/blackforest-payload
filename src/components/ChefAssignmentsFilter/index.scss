@@ -1,0 +1,119 @@
+.chef-settings-filter-card {
+  background: var(--theme-elevation-50, #f8fafc);
+  border: 1px solid var(--theme-elevation-150, #e2e8f0);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chef-settings-filter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chef-settings-filter-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--theme-text, #0f172a);
+}
+
+.chef-settings-filter-count {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--theme-elevation-150, #e2e8f0);
+  color: var(--theme-text, #334155);
+}
+
+.chef-settings-filter-clear {
+  appearance: none;
+  border: 1px solid var(--theme-elevation-200, #cbd5e1);
+  background: var(--theme-bg, #ffffff);
+  color: var(--theme-text, #334155);
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+
+  &:hover:not(:disabled) {
+    background: var(--theme-elevation-100, #f1f5f9);
+    border-color: var(--theme-elevation-300, #94a3b8);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+}
+
+.chef-settings-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.chef-settings-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--theme-elevation-600, #64748b);
+  }
+
+  input,
+  select {
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--theme-elevation-200, #cbd5e1);
+    background: var(--theme-input-bg, #ffffff);
+    color: var(--theme-text, #0f172a);
+    font-size: 13px;
+    outline: none;
+    width: 100%;
+    box-sizing: border-box;
+
+    &:focus {
+      border-color: var(--theme-success-500, #2563eb);
+    }
+  }
+}
+
+.chef-settings-empty-notice {
+  font-size: 12px;
+  color: var(--theme-elevation-700, #475569);
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--theme-elevation-100, #f1f5f9);
+}
+
+/* Subtle UI polish for Chef Assignments rows */
+#field-chefAssignments {
+  .array-field__row {
+    border-radius: 8px;
+    margin-bottom: 8px;
+    border: 1px solid var(--theme-elevation-150, #e2e8f0);
+    transition: border-color 0.15s ease;
+
+    &:hover {
+      border-color: var(--theme-elevation-300, #cbd5e1);
+    }
+  }
+}
