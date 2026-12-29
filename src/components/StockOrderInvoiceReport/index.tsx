@@ -39,6 +39,8 @@ type InvoiceReportRow = {
   totalLines: number
   totalQty: number
   grandTotal: number
+  orderedQty?: number
+  orderedAmount?: number
   pickedQty?: number
   pickedAmount?: number
   receivedQty?: number
@@ -570,12 +572,19 @@ const StockOrderInvoiceReport: React.FC = () => {
       ) : (
         <div
           style={{
-            maxHeight: 'calc(100vh - 220px)',
-            overflowX: 'auto',
-            overflowY: 'auto',
             borderRadius: 12,
             border: '1px solid #e2e8f0',
             background: '#ffffff',
+            overflow: 'hidden',
+          }}
+        >
+        <div
+          style={{
+            maxHeight: 'calc(100vh - 220px)',
+            overflowX: 'auto',
+            overflowY: 'auto',
+            overscrollBehavior: 'contain',
+            overflowAnchor: 'none',
           }}
         >
           <table
@@ -587,16 +596,26 @@ const StockOrderInvoiceReport: React.FC = () => {
               margin: 0,
             }}
           >
-            <thead>
+            <thead
+              style={{
+                position: 'sticky',
+                top: 0,
+                zIndex: 4,
+                transform: 'translateZ(0)',
+                willChange: 'transform',
+              }}
+            >
               <tr style={{ background: '#0f172a', color: '#fff', textAlign: 'left' }}>
                 <th
                   style={{
                     position: 'sticky',
                     top: 0,
-                    zIndex: 3,
+                    zIndex: 4,
                     padding: '13px 14px',
                     textAlign: 'center',
                     width: 60,
+                    minWidth: 60,
+                    whiteSpace: 'nowrap',
                     background: '#0f172a',
                     borderRight: '1px solid #1e293b',
                   }}
@@ -699,6 +718,7 @@ const StockOrderInvoiceReport: React.FC = () => {
                         color: '#475569',
                         background: '#ffffff',
                         borderRight: '1px solid #e2e8f0',
+                        borderBottom: '1px solid #cbd5e1',
                       }}
                     >
                       {idx + 1}
@@ -709,6 +729,7 @@ const StockOrderInvoiceReport: React.FC = () => {
                         verticalAlign: 'middle',
                         background: '#f8fafc',
                         borderRight: '1px solid #e2e8f0',
+                        borderBottom: '1px solid #cbd5e1',
                       }}
                     >
                       <div style={{ fontWeight: 800, color: '#0f172a', fontSize: 14 }}>
@@ -729,6 +750,7 @@ const StockOrderInvoiceReport: React.FC = () => {
                         verticalAlign: 'middle',
                         background: '#ffffff',
                         borderRight: '1px solid #e2e8f0',
+                        borderBottom: '1px solid #cbd5e1',
                       }}
                     >
                       <div style={{ fontWeight: 700 }}>{row.branchName}</div>
@@ -803,6 +825,7 @@ const StockOrderInvoiceReport: React.FC = () => {
                         textAlign: 'center',
                         background: '#f8fafc',
                         borderRight: '1px solid #e2e8f0',
+                        borderBottom: '1px solid #cbd5e1',
                       }}
                     >
                       <div style={{ fontSize: 17, fontWeight: 800, color: '#0f172a' }}>
@@ -819,6 +842,7 @@ const StockOrderInvoiceReport: React.FC = () => {
                         textAlign: 'center',
                         background: '#ffffff',
                         borderRight: '1px solid #e2e8f0',
+                        borderBottom: '1px solid #cbd5e1',
                       }}
                     >
                       <div
@@ -848,6 +872,7 @@ const StockOrderInvoiceReport: React.FC = () => {
                         textAlign: 'center',
                         background: '#f8fafc',
                         borderRight: '1px solid #e2e8f0',
+                        borderBottom: '1px solid #cbd5e1',
                       }}
                     >
                       <div
@@ -875,27 +900,10 @@ const StockOrderInvoiceReport: React.FC = () => {
                         padding: '8px 14px',
                         verticalAlign: 'middle',
                         background: '#ffffff',
+                        borderBottom: '1px solid #cbd5e1',
                       }}
                     >
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            padding: '3px 9px',
-                            borderRadius: 999,
-                            fontSize: 11,
-                            fontWeight: 700,
-                            background: isVerified ? '#dcfce7' : '#fee2e2',
-                            color: isVerified ? '#15803d' : '#b91c1c',
-                            width: 'fit-content',
-                          }}
-                        >
-                          <ShieldCheck size={13} />
-                          {isVerified ? 'QR: Verified' : 'QR: Not Verified'}
-                        </span>
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                           <button
                             type="button"
                             title="View PDF"
@@ -951,19 +959,26 @@ const StockOrderInvoiceReport: React.FC = () => {
                             }}
                           >
                             <ShieldCheck size={12} style={{ flexShrink: 0 }} />
-                            <span>Verify</span>
+                            <span>{isVerified ? 'Verified' : 'Verify'}</span>
                           </button>
-                        </div>
                       </div>
                     </td>
                   </tr>
                 )
               })}
             </tbody>
-            <tfoot>
+            <tfoot
+              style={{
+                position: 'sticky',
+                bottom: 0,
+                zIndex: 4,
+                transform: 'translateZ(0)',
+                willChange: 'transform',
+              }}
+            >
               <tr style={{ background: '#0f172a', color: '#ffffff' }}>
                 <td
-                  colSpan={3}
+                  colSpan={2}
                   style={{
                     position: 'sticky',
                     bottom: 0,
@@ -971,13 +986,35 @@ const StockOrderInvoiceReport: React.FC = () => {
                     padding: '13px 18px',
                     fontWeight: 800,
                     fontSize: 14,
+                    background: '#1e293b',
+                    borderTop: '2px solid #334155',
+                    borderRight: '1px solid #334155',
+                  }}
+                >
+                  TOTAL ({displayedInvoices.length}
+                  {displayedInvoices.length < invoices.length ? ` of ${invoices.length}` : ''} Bills)
+                </td>
+                <td
+                  style={{
+                    position: 'sticky',
+                    bottom: 0,
+                    zIndex: 3,
+                    padding: '13px 18px',
                     background: '#0f172a',
                     borderTop: '2px solid #334155',
                     borderRight: '1px solid #1e293b',
                   }}
                 >
-                  TOTAL ({displayedInvoices.length}
-                  {displayedInvoices.length < invoices.length ? ` of ${invoices.length}` : ''} Bills)
+                  <div style={{ fontSize: 22, fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>
+                    ₹ {displayedInvoices.reduce((s, r) => s + (r.orderedAmount || 0), 0).toLocaleString('en-IN')}
+                  </div>
+                  <div style={{ fontSize: 11.5, fontWeight: 600, color: '#38bdf8', marginTop: 2 }}>
+                    {displayedInvoices.reduce(
+                      (s, r) => s + (r.includedOrderNumbers?.length || 0),
+                      0,
+                    )}{' '}
+                    Orders • {displayedInvoices.reduce((s, r) => s + (r.orderedQty || 0), 0)} pcs
+                  </div>
                 </td>
                 <td
                   style={{
@@ -991,7 +1028,7 @@ const StockOrderInvoiceReport: React.FC = () => {
                     borderRight: '1px solid #334155',
                   }}
                 >
-                  <div style={{ fontSize: 16, fontWeight: 800, color: '#ffffff' }}>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>
                     ₹ {totalAmount.toLocaleString('en-IN')}
                   </div>
                   <div style={{ fontSize: 11.5, fontWeight: 600, color: '#cbd5e1', marginTop: 2 }}>
@@ -1010,7 +1047,7 @@ const StockOrderInvoiceReport: React.FC = () => {
                     borderRight: '1px solid #1e293b',
                   }}
                 >
-                  <div style={{ fontSize: 16, fontWeight: 800, color: '#38bdf8' }}>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: '#38bdf8', lineHeight: 1.15 }}>
                     ₹ {displayedInvoices.reduce((s, r) => s + (r.pickedAmount || 0), 0).toLocaleString('en-IN')}
                   </div>
                   <div style={{ fontSize: 11.5, fontWeight: 600, color: '#cbd5e1', marginTop: 2 }}>
@@ -1029,7 +1066,7 @@ const StockOrderInvoiceReport: React.FC = () => {
                     borderRight: '1px solid #334155',
                   }}
                 >
-                  <div style={{ fontSize: 16, fontWeight: 800, color: '#4ade80' }}>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: '#4ade80', lineHeight: 1.15 }}>
                     ₹ {displayedInvoices.reduce((s, r) => s + (r.receivedAmount || 0), 0).toLocaleString('en-IN')}
                   </div>
                   <div style={{ fontSize: 11.5, fontWeight: 600, color: '#cbd5e1', marginTop: 2 }}>
@@ -1049,6 +1086,7 @@ const StockOrderInvoiceReport: React.FC = () => {
               </tr>
             </tfoot>
           </table>
+        </div>
         </div>
       )}
 

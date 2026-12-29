@@ -107,6 +107,11 @@
   }
 }
 
+.gps-date-input {
+  color-scheme: dark;
+  min-width: 145px;
+}
+
 .gps-refresh-btn {
   display: flex;
   align-items: center;
@@ -733,7 +738,7 @@
 }
 
 .stat-pill.driver-pill .stat-val {
-  color: #f59e0b;
+  color: #3b82f6;
 }
 
 .panel-tabs-row {
@@ -762,9 +767,9 @@
 }
 
 .inside-badge.driver-live-badge {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(37, 99, 235, 0.18);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.45);
 }
 
 .driver-marker-icon {
@@ -784,7 +789,7 @@
     width: 34px;
     height: 34px;
     border-radius: 50%;
-    background: #f59e0b;
+    background: #2563eb;
     border: 2px solid #ffffff;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
     display: flex;
@@ -803,7 +808,7 @@
     width: 44px;
     height: 44px;
     border-radius: 50%;
-    border: 2px solid rgba(245, 158, 11, 0.7);
+    border: 2px solid rgba(59, 130, 246, 0.7);
     animation: driverPulse 1.8s infinite ease-out;
     z-index: 1;
   }
@@ -814,13 +819,13 @@
     left: 50%;
     transform: translateX(-50%);
     background: rgba(15, 23, 42, 0.9);
-    color: #fef3c7;
+    color: #dbeafe;
     padding: 1px 6px;
     border-radius: 6px;
     font-size: 10px;
     font-weight: 700;
     white-space: nowrap;
-    border: 1px solid rgba(245, 158, 11, 0.5);
+    border: 1px solid rgba(59, 130, 246, 0.55);
   }
 }
 

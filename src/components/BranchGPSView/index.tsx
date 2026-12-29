@@ -177,16 +177,24 @@ function computeDispersedPositions(
   return positions
 }
 
+const getTodayIstDate = (): string => {
+  const now = new Date()
+  const ist = new Date(now.getTime() + 5.5 * 60 * 60 * 1000)
+  return ist.toISOString().slice(0, 10)
+}
+
 export default function BranchGPSView({
   initialTab = 'branches',
 }: {
   initialTab?: 'branches' | 'drivers'
 } = {}) {
+  const todayIst = getTodayIstDate()
   const [data, setData] = useState<GPSResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all')
   const [sideTab, setSideTab] = useState<'branches' | 'drivers'>(initialTab)
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null)
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIstDate())
   const [searchQuery, setSearchQuery] = useState('')
   const [isPanelOpen, setIsPanelOpen] = useState(true)
 
@@ -210,11 +218,12 @@ export default function BranchGPSView({
   const layerGroupRef = useRef<any>(null)
   const [leafletLib, setLeafletLib] = useState<any>(null)
 
-  // 1. Fetch GPS presence data
+  // 1. Fetch GPS presence data (supports date-wise driver route history)
   const fetchData = useCallback(async () => {
     try {
       setLoading(true)
-      const res = await fetch('/api/work-gps')
+      const queryDate = sideTab === 'drivers' ? selectedDate : getTodayIstDate()
+      const res = await fetch(`/api/work-gps?date=${encodeURIComponent(queryDate)}`)
       if (res.ok) {
         const json: GPSResponse = await res.json()
         setData(json)
@@ -224,7 +233,7 @@ export default function BranchGPSView({
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [sideTab, selectedDate])
 
   useEffect(() => {
     fetchData()
@@ -328,257 +337,270 @@ export default function BranchGPSView({
 
     const bounds: [number, number][] = []
 
-    filteredBranches.forEach((branch) => {
-      if (!branch.hasGps && !branch.latitude) return
+    // 4A-4C. Branch Geofences & Staff Presence Markers (Branches tab only)
+    if (sideTab === 'branches') {
+      filteredBranches.forEach((branch) => {
+        if (!branch.hasGps && !branch.latitude) return
 
-      const branchPos: [number, number] = [branch.latitude, branch.longitude]
-      bounds.push(branchPos)
+        const branchPos: [number, number] = [branch.latitude, branch.longitude]
+        bounds.push(branchPos)
 
-      // 4A. Draw Branch GPS Geofence (Circle, Square, or Rectangle)
-      const currentShape = (branch.shape || 'circle').toLowerCase()
-      const geofenceConfig: GeofenceConfig = {
-        latitude: branch.latitude,
-        longitude: branch.longitude,
-        shape: currentShape,
-        radius: branch.radius || 100,
-        squareSize: branch.squareSize,
-        rectWidth: branch.rectWidth,
-        rectLength: branch.rectLength,
-        rotation: branch.rotation,
-      }
-
-      if (currentShape === 'circle') {
-        const circle = L.circle(branchPos, {
+        // 4A. Draw Branch GPS Geofence (Circle, Square, or Rectangle)
+        const currentShape = (branch.shape || 'circle').toLowerCase()
+        const geofenceConfig: GeofenceConfig = {
+          latitude: branch.latitude,
+          longitude: branch.longitude,
+          shape: currentShape,
           radius: branch.radius || 100,
-          color: branch.personsInsideCount > 0 ? '#10b981' : '#3b82f6',
-          fillColor: branch.personsInsideCount > 0 ? '#10b981' : '#3b82f6',
-          fillOpacity: 0.18,
-          weight: 2,
-          dashArray: '5, 5',
-        })
-        circle.addTo(layerGroup)
-      } else {
-        const corners = getGeofencePolygonCorners(geofenceConfig)
-        const polygon = L.polygon(corners, {
-          color: branch.personsInsideCount > 0 ? '#10b981' : '#3b82f6',
-          fillColor: branch.personsInsideCount > 0 ? '#10b981' : '#3b82f6',
-          fillOpacity: 0.22,
-          weight: 2.5,
-          dashArray: '5, 5',
-        })
-        polygon.addTo(layerGroup)
+          squareSize: branch.squareSize,
+          rectWidth: branch.rectWidth,
+          rectLength: branch.rectLength,
+          rotation: branch.rotation,
+        }
 
-        const frontCenter = getGeofenceFrontEdgeCenter(geofenceConfig)
-        L.polyline([branchPos, frontCenter], {
-          color: '#ef4444',
-          weight: 2,
-          opacity: 0.75,
-          dashArray: '2, 3',
-        }).addTo(layerGroup)
-      }
+        if (currentShape === 'circle') {
+          const circle = L.circle(branchPos, {
+            radius: branch.radius || 100,
+            color: branch.personsInsideCount > 0 ? '#10b981' : '#3b82f6',
+            fillColor: branch.personsInsideCount > 0 ? '#10b981' : '#3b82f6',
+            fillOpacity: 0.18,
+            weight: 2,
+            dashArray: '5, 5',
+          })
+          circle.addTo(layerGroup)
+        } else {
+          const corners = getGeofencePolygonCorners(geofenceConfig)
+          const polygon = L.polygon(corners, {
+            color: branch.personsInsideCount > 0 ? '#10b981' : '#3b82f6',
+            fillColor: branch.personsInsideCount > 0 ? '#10b981' : '#3b82f6',
+            fillOpacity: 0.22,
+            weight: 2.5,
+            dashArray: '5, 5',
+          })
+          polygon.addTo(layerGroup)
 
-      // 4B. Branch Center Marker
-      const branchHtml = `
-        <div class="branch-pin-bubble">
-          <div class="branch-badge">
-            <span class="branch-name-label">${branch.name}</span>
-            <span class="staff-count-tag ${branch.personsInsideCount === 0 ? 'zero' : ''}">
-              ${branch.personsInsideCount} Inside
-            </span>
-          </div>
-          <div class="branch-pin-head">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-              <polyline points="9 22 9 12 15 12 15 22"></polyline>
-            </svg>
-          </div>
-        </div>
-      `
-
-      const branchIcon = L.divIcon({
-        className: 'branch-marker-icon',
-        html: branchHtml,
-        iconSize: [120, 50],
-        iconAnchor: [60, 50],
-      })
-
-      const branchMarker = L.marker(branchPos, { icon: branchIcon }).addTo(layerGroup)
-      branchMarker.on('click', () => {
-        map.flyTo(branchPos, 20, { duration: 1.2 })
-      })
-
-      // 4C. Disperse Person Markers within geofence footprint
-      const dispersedCoords = computeDispersedGeofencePositions(
-        geofenceConfig,
-        branch.persons.length,
-      )
-
-      // Draw subtle dashed spider lines connecting building center to each dispersed staff marker
-      if (branch.persons.length > 1) {
-        dispersedCoords.forEach((pPos) => {
-          L.polyline([branchPos, pPos], {
-            color: '#38bdf8',
-            weight: 1.5,
-            opacity: 0.45,
-            dashArray: '3, 4',
+          const frontCenter = getGeofenceFrontEdgeCenter(geofenceConfig)
+          L.polyline([branchPos, frontCenter], {
+            color: '#ef4444',
+            weight: 2,
+            opacity: 0.75,
+            dashArray: '2, 3',
           }).addTo(layerGroup)
-        })
-      }
+        }
 
-      branch.persons.forEach((person, idx) => {
-        const personPos = dispersedCoords[idx] || branchPos
-        bounds.push(personPos)
-
-        const initials = person.name
-          .split(' ')
-          .map((n) => n[0])
-          .slice(0, 2)
-          .join('')
-          .toUpperCase()
-
-        const statusClass =
-          person.status === 'on_break'
-            ? 'break'
-            : person.status === 'assigned'
-            ? 'assigned'
-            : person.status === 'active'
-            ? 'active'
-            : 'closed'
-
-        const avatarInner = person.photoUrl
-          ? `<img src="${person.photoUrl}" alt="${person.name}" />`
-          : `<span class="initials">${initials || 'ST'}</span>`
-
-        const firstName = person.name.split(' ')[0]
-
-        const personHtml = `
-          <div class="person-avatar-pin" data-person-id="${person.id}">
-            ${avatarInner}
-            <span class="status-indicator ${statusClass}"></span>
-            ${person.status === 'active' ? '<div class="radar-ring"></div>' : ''}
-            <span class="person-pin-nametag">${firstName}</span>
+        // 4B. Branch Center Marker
+        const branchHtml = `
+          <div class="branch-pin-bubble">
+            <div class="branch-badge">
+              <span class="branch-name-label">${branch.name}</span>
+              <span class="staff-count-tag ${branch.personsInsideCount === 0 ? 'zero' : ''}">
+                ${branch.personsInsideCount} Inside
+              </span>
+            </div>
+            <div class="branch-pin-head">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                <polyline points="9 22 9 12 15 12 15 22"></polyline>
+              </svg>
+            </div>
           </div>
         `
 
-        const personIcon = L.divIcon({
-          className: 'person-marker-icon',
-          html: personHtml,
-          iconSize: [36, 36],
-          iconAnchor: [18, 18],
+        const branchIcon = L.divIcon({
+          className: 'branch-marker-icon',
+          html: branchHtml,
+          iconSize: [120, 50],
+          iconAnchor: [60, 50],
         })
 
-        const personMarker = L.marker(personPos, { icon: personIcon }).addTo(layerGroup)
-
-        personMarker.on('click', () => {
-          map.flyTo(personPos, 20.5, { duration: 0.8 })
+        const branchMarker = L.marker(branchPos, { icon: branchIcon }).addTo(layerGroup)
+        branchMarker.on('click', () => {
+          map.flyTo(branchPos, 20, { duration: 1.2 })
         })
 
-        // Mouse hover on map marker -> display rich person detail card
-        personMarker.on('mouseover', (e: any) => {
-          const domEvent = e.originalEvent
-          setHoveredPerson({
-            person,
-            branchName: branch.name,
-            radius: branch.radius,
-            shape: branch.shape,
-            buildingType: branch.buildingType,
-            squareSize: branch.squareSize,
-            rectWidth: branch.rectWidth,
-            rectLength: branch.rectLength,
-            rotation: branch.rotation,
+        // 4C. Disperse Person Markers within geofence footprint
+        const dispersedCoords = computeDispersedGeofencePositions(
+          geofenceConfig,
+          branch.persons.length,
+        )
+
+        // Draw subtle dashed spider lines connecting building center to each dispersed staff marker
+        if (branch.persons.length > 1) {
+          dispersedCoords.forEach((pPos) => {
+            L.polyline([branchPos, pPos], {
+              color: '#38bdf8',
+              weight: 1.5,
+              opacity: 0.45,
+              dashArray: '3, 4',
+            }).addTo(layerGroup)
           })
-          setHoverPos({
-            x: domEvent.clientX + 16,
-            y: domEvent.clientY - 40,
-          })
-        })
+        }
 
-        personMarker.on('mousemove', (e: any) => {
-          const domEvent = e.originalEvent
-          setHoverPos({
-            x: domEvent.clientX + 16,
-            y: domEvent.clientY - 40,
-          })
-        })
+        branch.persons.forEach((person, idx) => {
+          const personPos = dispersedCoords[idx] || branchPos
+          bounds.push(personPos)
 
-        personMarker.on('mouseout', () => {
-          setHoveredPerson(null)
-          setHoverPos(null)
+          const initials = person.name
+            .split(' ')
+            .map((n) => n[0])
+            .slice(0, 2)
+            .join('')
+            .toUpperCase()
+
+          const statusClass =
+            person.status === 'on_break'
+              ? 'break'
+              : person.status === 'assigned'
+              ? 'assigned'
+              : person.status === 'active'
+              ? 'active'
+              : 'closed'
+
+          const avatarInner = person.photoUrl
+            ? `<img src="${person.photoUrl}" alt="${person.name}" />`
+            : `<span class="initials">${initials || 'ST'}</span>`
+
+          const firstName = person.name.split(' ')[0]
+
+          const personHtml = `
+            <div class="person-avatar-pin" data-person-id="${person.id}">
+              ${avatarInner}
+              <span class="status-indicator ${statusClass}"></span>
+              ${person.status === 'active' ? '<div class="radar-ring"></div>' : ''}
+              <span class="person-pin-nametag">${firstName}</span>
+            </div>
+          `
+
+          const personIcon = L.divIcon({
+            className: 'person-marker-icon',
+            html: personHtml,
+            iconSize: [36, 36],
+            iconAnchor: [18, 18],
+          })
+
+          const personMarker = L.marker(personPos, { icon: personIcon }).addTo(layerGroup)
+
+          personMarker.on('click', () => {
+            map.flyTo(personPos, 20.5, { duration: 0.8 })
+          })
+
+          // Mouse hover on map marker -> display rich person detail card
+          personMarker.on('mouseover', (e: any) => {
+            const domEvent = e.originalEvent
+            setHoveredPerson({
+              person,
+              branchName: branch.name,
+              radius: branch.radius,
+              shape: branch.shape,
+              buildingType: branch.buildingType,
+              squareSize: branch.squareSize,
+              rectWidth: branch.rectWidth,
+              rectLength: branch.rectLength,
+              rotation: branch.rotation,
+            })
+            setHoverPos({
+              x: domEvent.clientX + 16,
+              y: domEvent.clientY - 40,
+            })
+          })
+
+          personMarker.on('mousemove', (e: any) => {
+            const domEvent = e.originalEvent
+            setHoverPos({
+              x: domEvent.clientX + 16,
+              y: domEvent.clientY - 40,
+            })
+          })
+
+          personMarker.on('mouseout', () => {
+            setHoveredPerson(null)
+            setHoverPos(null)
+          })
         })
       })
-    })
+    }
 
-    // 4D. Draw Driver Live Locations & Route Polylines
-    ;(data.drivers || []).forEach((driver) => {
-      const routeLatLngs: [number, number][] = (driver.points || []).map((pt) => [pt.lat, pt.lng])
-      if (routeLatLngs.length === 0) {
-        routeLatLngs.push([driver.latitude, driver.longitude])
-      }
+    // 4D. Draw Driver Live Locations & Blue Route Path (Drivers tab only)
+    if (sideTab === 'drivers') {
+      const visibleDrivers = selectedDriverId
+        ? filteredDrivers.filter((d) => d.id === selectedDriverId)
+        : filteredDrivers
 
-      if (routeLatLngs.length > 1) {
-        L.polyline(routeLatLngs, {
-          color: driver.isLive ? '#f59e0b' : '#94a3b8',
-          weight: selectedDriverId === driver.id ? 6 : 4,
-          opacity: driver.isLive ? 0.9 : 0.65,
-          dashArray: driver.isLive ? undefined : '6, 6',
-        }).addTo(layerGroup)
+      visibleDrivers.forEach((driver) => {
+        const routeLatLngs: [number, number][] = (driver.points || []).map((pt) => [pt.lat, pt.lng])
+        if (routeLatLngs.length === 0) {
+          routeLatLngs.push([driver.latitude, driver.longitude])
+        }
 
-        L.circleMarker(routeLatLngs[0], {
-          radius: 5,
-          color: '#ffffff',
-          weight: 2,
-          fillColor: '#10b981',
-          fillOpacity: 1,
+        // Only draw the route path when a specific driver is selected
+        if (selectedDriverId === driver.id) {
+          routeLatLngs.forEach((pt) => bounds.push(pt))
+          if (routeLatLngs.length > 1) {
+            L.polyline(routeLatLngs, {
+              color: driver.isLive ? '#2563eb' : '#3b82f6',
+              weight: 5,
+              opacity: driver.isLive ? 0.92 : 0.78,
+              dashArray: driver.isLive ? undefined : '6, 6',
+            }).addTo(layerGroup)
+
+            L.circleMarker(routeLatLngs[0], {
+              radius: 5,
+              color: '#ffffff',
+              weight: 2,
+              fillColor: '#2563eb',
+              fillOpacity: 1,
+            })
+              .bindTooltip(`${driver.name} — Route Start`)
+              .addTo(layerGroup)
+          }
+        }
+
+        const livePos: [number, number] = [driver.latitude, driver.longitude]
+        bounds.push(livePos)
+
+        const firstName = driver.name.split(' ')[0]
+        const speedKmh =
+          typeof driver.speed === 'number' && driver.speed > 0
+            ? `${Math.round(driver.speed * 3.6)} km/h`
+            : 'Stationary'
+        const updatedLabel = driver.lastUpdatedAt
+          ? new Date(driver.lastUpdatedAt).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: true,
+            })
+          : ''
+
+        const driverHtml = `
+          <div class="driver-pin-wrap ${driver.isLive ? 'live' : 'idle'}">
+            ${driver.isLive ? '<div class="driver-radar-ring"></div>' : ''}
+            <div class="driver-pin-circle">🚚</div>
+            <span class="driver-pin-label">${firstName}</span>
+          </div>
+        `
+
+        const driverIcon = L.divIcon({
+          className: 'driver-marker-icon',
+          html: driverHtml,
+          iconSize: [40, 40],
+          iconAnchor: [20, 20],
         })
-          .bindTooltip(`${driver.name} — Route Start`)
-          .addTo(layerGroup)
-      }
 
-      const livePos: [number, number] = [driver.latitude, driver.longitude]
-      bounds.push(livePos)
-
-      const firstName = driver.name.split(' ')[0]
-      const speedKmh =
-        typeof driver.speed === 'number' && driver.speed > 0
-          ? `${Math.round(driver.speed * 3.6)} km/h`
-          : 'Stationary'
-      const updatedLabel = driver.lastUpdatedAt
-        ? new Date(driver.lastUpdatedAt).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: true,
-          })
-        : ''
-
-      const driverHtml = `
-        <div class="driver-pin-wrap ${driver.isLive ? 'live' : 'idle'}">
-          ${driver.isLive ? '<div class="driver-radar-ring"></div>' : ''}
-          <div class="driver-pin-circle">🚚</div>
-          <span class="driver-pin-label">${firstName}</span>
-        </div>
-      `
-
-      const driverIcon = L.divIcon({
-        className: 'driver-marker-icon',
-        html: driverHtml,
-        iconSize: [40, 40],
-        iconAnchor: [20, 20],
+        const driverMarker = L.marker(livePos, { icon: driverIcon }).addTo(layerGroup)
+        driverMarker.bindPopup(
+          `<div style="font-family:sans-serif;min-width:170px">
+            <strong>🚚 ${driver.name}</strong>${driver.employeeId ? ` <span style="opacity:.7">#${driver.employeeId}</span>` : ''}<br/>
+            <span style="color:${driver.isLive ? '#2563eb' : '#64748b'};font-weight:600">
+              ${driver.isLive ? '● Live Route Active' : '○ Shift Ended / Idle'}
+            </span><br/>
+            <small>Speed: ${speedKmh} · ${driver.pointCount} pts${updatedLabel ? ` · ${updatedLabel}` : ''}</small>
+          </div>`,
+        )
+        driverMarker.on('click', () => {
+          handleZoomToDriver(driver)
+        })
       })
-
-      const driverMarker = L.marker(livePos, { icon: driverIcon }).addTo(layerGroup)
-      driverMarker.bindPopup(
-        `<div style="font-family:sans-serif;min-width:170px">
-          <strong>🚚 ${driver.name}</strong>${driver.employeeId ? ` <span style="opacity:.7">#${driver.employeeId}</span>` : ''}<br/>
-          <span style="color:${driver.isLive ? '#16a34a' : '#64748b'};font-weight:600">
-            ${driver.isLive ? '● Live Route Active' : '○ Shift Ended / Idle'}
-          </span><br/>
-          <small>Speed: ${speedKmh} · ${driver.pointCount} pts${updatedLabel ? ` · ${updatedLabel}` : ''}</small>
-        </div>`,
-      )
-      driverMarker.on('click', () => {
-        setSelectedDriverId(driver.id)
-      })
-    })
+    }
 
     // Fit map bounds if markers exist
     if (bounds.length > 0 && !selectedDriverId) {
@@ -588,7 +610,7 @@ export default function BranchGPSView({
         map.fitBounds(bounds, { padding: [40, 40], maxZoom: 18.5 })
       }
     }
-  }, [leafletLib, filteredBranches, data, selectedDriverId])
+  }, [leafletLib, filteredBranches, filteredDrivers, data, sideTab, selectedDriverId])
 
   const handleZoomToDriver = (driver: DriverLiveRoute) => {
     setSelectedDriverId(driver.id)
@@ -633,8 +655,16 @@ export default function BranchGPSView({
             <Radio size={20} />
           </div>
           <div>
-            <h1>Branch GPS & Staff Presence</h1>
-            <p>Live geofence circles and staff count inside each branch</p>
+            <h1>
+              {sideTab === 'drivers'
+                ? 'Driver Live Routes'
+                : 'Branch GPS & Staff Presence'}
+            </h1>
+            <p>
+              {sideTab === 'drivers'
+                ? 'Select a driver to view their live location and blue route path'
+                : 'Live geofence circles and staff count inside each branch'}
+            </p>
           </div>
         </div>
 
@@ -672,25 +702,53 @@ export default function BranchGPSView({
 
         {/* Action Controls */}
         <div className="gps-actions">
-          <select
-            className="gps-select"
-            value={selectedBranchId}
-            onChange={(e) => {
-              const val = e.target.value
-              setSelectedBranchId(val)
-              if (val !== 'all') {
-                const b = data?.branches.find((br) => br.id === val)
-                if (b) handleZoomToBranch(b)
-              }
-            }}
-          >
-            <option value="all">🌐 All Branches</option>
-            {data?.branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name} ({b.personsInsideCount} inside)
-              </option>
-            ))}
-          </select>
+          {sideTab === 'branches' && (
+            <select
+              className="gps-select"
+              value={selectedBranchId}
+              onChange={(e) => {
+                const val = e.target.value
+                setSelectedBranchId(val)
+                if (val !== 'all') {
+                  const b = data?.branches.find((br) => br.id === val)
+                  if (b) handleZoomToBranch(b)
+                }
+              }}
+            >
+              <option value="all">🌐 All Branches</option>
+              {data?.branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.personsInsideCount} inside)
+                </option>
+              ))}
+            </select>
+          )}
+          {sideTab === 'drivers' && (
+            <input
+              type="date"
+              className="gps-select gps-date-input"
+              value={selectedDate}
+              max={todayIst}
+              onChange={(e) => {
+                const nextDate = e.target.value
+                if (nextDate) {
+                  setSelectedDriverId(null)
+                  setSelectedDate(nextDate)
+                }
+              }}
+              title="Filter driver routes by date"
+            />
+          )}
+          {sideTab === 'drivers' && selectedDriverId && (
+            <button
+              type="button"
+              className="gps-refresh-btn"
+              onClick={() => setSelectedDriverId(null)}
+              title="Show all drivers"
+            >
+              <span>All Drivers</span>
+            </button>
+          )}
 
           <button
             className={`gps-refresh-btn ${loading ? 'loading' : ''}`}
@@ -957,15 +1015,18 @@ export default function BranchGPSView({
             {sideTab === 'drivers' ? (
               <>
                 {filteredDrivers.map((driver) => {
-                  const speedKmh =
-                    typeof driver.speed === 'number' && driver.speed > 0
-                      ? `${Math.round(driver.speed * 3.6)} km/h`
-                      : 'Stationary'
+                  const isSelected = selectedDriverId === driver.id
                   return (
                     <div
                       key={driver.id}
-                      className={`branch-card driver-route-card ${selectedDriverId === driver.id ? 'selected' : ''}`}
-                      onClick={() => handleZoomToDriver(driver)}
+                      className={`branch-card driver-route-card ${isSelected ? 'selected' : ''}`}
+                      onClick={() => {
+                        if (isSelected) {
+                          setSelectedDriverId(null)
+                        } else {
+                          handleZoomToDriver(driver)
+                        }
+                      }}
                     >
                       <div className="branch-card-top">
                         <div>
@@ -980,19 +1041,6 @@ export default function BranchGPSView({
                           <span>{driver.isLive ? 'LIVE' : 'ENDED'}</span>
                         </span>
                       </div>
-                      <div className="branch-meta-line" style={{ marginTop: 6 }}>
-                        <span>{driver.pointCount} route pts</span>
-                        <span>• {speedKmh}</span>
-                        {driver.lastUpdatedAt && (
-                          <span>• {formatTime(driver.lastUpdatedAt)}</span>
-                        )}
-                      </div>
-                      {driver.phoneNumber && (
-                        <div className="branch-meta-line" style={{ marginTop: 4 }}>
-                          <Phone size={12} />
-                          <span>{driver.phoneNumber}</span>
-                        </div>
-                      )}
                     </div>
                   )
                 })}
@@ -1005,7 +1053,9 @@ export default function BranchGPSView({
                       fontSize: '0.9rem',
                     }}
                   >
-                    No live driver routes recorded today yet.
+                    {selectedDate === todayIst
+                      ? 'No live driver routes recorded today yet.'
+                      : `No driver routes recorded on ${selectedDate}.`}
                   </div>
                 )}
               </>

@@ -899,6 +899,8 @@ export const getStockOrderInvoiceReportHandler: PayloadHandler = async (
           }
         }
 
+        let orderedQty = 0
+        let orderedAmount = 0
         let pickedQty = 0
         let pickedAmount = 0
         let receivedQty = 0
@@ -949,9 +951,14 @@ export const getStockOrderInvoiceReportHandler: PayloadHandler = async (
               (typeof rawProd === 'object' && rawProd !== null ? String(rawProd.name || '') : '') ||
               String(oi?.name || pid)
             const rate = unitRateByProd.get(pid) ?? Number(oi?.unitPrice || 0)
+            const reqQ = Number(oi?.requiredQty || 0)
             const cQ = Number(oi?.confirmedQty || 0)
             const pQ = Number(oi?.pickedQty || 0)
             const rQ = Number(oi?.receivedQty || 0)
+            if (reqQ > 0) {
+              orderedQty += reqQ
+              orderedAmount += reqQ * rate
+            }
             if (cQ > 0 || pQ > 0 || rQ > 0) {
               breakdownItems.push({
                 productId: pid,
@@ -1004,6 +1011,8 @@ export const getStockOrderInvoiceReportHandler: PayloadHandler = async (
           totalLines: Number(snap?.totals?.totalLines ?? 0),
           totalQty: Number(snap?.totals?.totalQty ?? 0),
           grandTotal: Number(snap?.totals?.grandTotal ?? 0),
+          orderedQty: Math.round(orderedQty * 100) / 100,
+          orderedAmount: Math.round(orderedAmount),
           pickedQty: Math.round(pickedQty * 100) / 100,
           pickedAmount: Math.round(pickedAmount),
           receivedQty: Math.round(receivedQty * 100) / 100,

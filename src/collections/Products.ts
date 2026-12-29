@@ -468,6 +468,24 @@ const Products: CollectionConfig = {
       },
     },
     {
+      name: 'qrVerified',
+      type: 'checkbox',
+      defaultValue: false,
+      admin: {
+        position: 'sidebar',
+        description: 'Marked true when product QR/UPC has been verified or updated via QR Update.',
+      },
+    },
+    {
+      name: 'qrVerifiedAt',
+      type: 'date',
+      required: false,
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+      },
+    },
+    {
       name: 'createdBy',
       type: 'relationship',
       relationTo: 'users',

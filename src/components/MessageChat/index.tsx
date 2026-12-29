@@ -159,6 +159,7 @@ export default function MessageChat() {
   const [messages, setMessages] = useState<Message[]>([])
   const [selectedAssistant, setSelectedAssistant] = useState<'Maya' | 'Sarah' | null>(null)
   const [currentUserRole, setCurrentUserRole] = useState<string>('')
+  const [currentUser, setCurrentUser] = useState<StaffUser | null>(null)
   const [userRoleLoaded, setUserRoleLoaded] = useState(false)
   const [liveVerificationByRecordKey, setLiveVerificationByRecordKey] = useState<Record<string, any>>({})
   const [searchQuery, setSearchQuery] = useState('')
@@ -815,7 +816,16 @@ export default function MessageChat() {
     fetch('/api/users/me', { credentials: 'include' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        const role = data?.user?.role
+        const userObj = data?.user
+        if (userObj && typeof userObj === 'object') {
+          setCurrentUser({
+            id: String(userObj.id || ''),
+            name: userObj.name,
+            email: userObj.email,
+            role: userObj.role,
+          })
+        }
+        const role = userObj?.role
         if (typeof role === 'string') {
           setCurrentUserRole(role.trim().toLowerCase())
         }
@@ -932,6 +942,7 @@ export default function MessageChat() {
       id: tempMsgId,
       thread: selectedThread.id,
       seq: messages.length + 1,
+      senderUser: !sendAsAssistant && currentUser ? currentUser : undefined,
       senderRole: sendAsAssistant ? 'ai' : currentUserRole || 'admin',
       recipientAudience: 'staff',
       messageType: fileToSend
@@ -1369,7 +1380,14 @@ export default function MessageChat() {
                 </div>
               ) : (
                 visibleMessages.map((msg) => {
-                  const sender = resolveUser(msg.senderUser)
+                  const rawSender = resolveUser(msg.senderUser)
+                  const sender =
+                    rawSender ||
+                    (typeof msg.senderUser === 'string' &&
+                    currentUser &&
+                    msg.senderUser === currentUser.id
+                      ? currentUser
+                      : null)
                   const isOutgoing = msg.recipientAudience === 'staff' // Sent from Admin/Accounts to Staff
                   const assistantSender =
                     (msg.senderRole === 'ai' || msg.messageType === 'report_rejection') &&

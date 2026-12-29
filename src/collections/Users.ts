@@ -858,9 +858,14 @@ export const Users: CollectionConfig = {
         }
 
         if (user.id) {
+          const previousDeviceId =
+            typeof (user as { deviceId?: unknown }).deviceId === 'string'
+              ? (user as { deviceId: string }).deviceId.trim()
+              : null
+          const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : null
           const loginBranchId = await resolveLoginBranchId()
           const updateData: Record<string, unknown> = {}
-          if (deviceId) updateData.deviceId = deviceId
+          if (normalizedDeviceId) updateData.deviceId = normalizedDeviceId
           if (loginBranchId) updateData.lastLoginBranch = loginBranchId
 
           const userAdditionalRoles = Array.isArray((user as any).additionalRoles)
@@ -903,15 +908,21 @@ export const Users: CollectionConfig = {
             })
           }
 
-          // Terminate any previous active connections on other devices for this user
-          try {
-            terminateUserSession(
-              String(user.id),
-              'Logged in on another device.',
-              'session_conflict',
-            )
-          } catch (e) {
-            console.error('[Users afterLogin] Error terminating previous user sessions:', e)
+          // Terminate previous active connections only when logging in from a different device
+          const isSameDeviceReLogin =
+            Boolean(normalizedDeviceId) &&
+            Boolean(previousDeviceId) &&
+            normalizedDeviceId === previousDeviceId
+          if (!isSameDeviceReLogin) {
+            try {
+              terminateUserSession(
+                String(user.id),
+                'Logged in on another device.',
+                'session_conflict',
+              )
+            } catch (e) {
+              console.error('[Users afterLogin] Error terminating previous user sessions:', e)
+            }
           }
         }
 

@@ -60,18 +60,21 @@ export async function GET(req: NextRequest) {
       }
     })
 
-    // 3. Determine current IST date string (Asia/Kolkata)
+    // 3. Determine current IST date string (Asia/Kolkata) & optional requested ?date=YYYY-MM-DD
     const now = new Date()
     const istTime = new Date(now.getTime() + 5.5 * 60 * 60 * 1000)
     const todayStr = istTime.toISOString().slice(0, 10)
+    const requestedDate = req.nextUrl.searchParams.get('date')?.trim() || ''
+    const selectedDateStr = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : todayStr
+    const isTodaySelected = selectedDateStr === todayStr
 
-    // 4. Fetch Attendance records strictly for today
+    // 4. Fetch Attendance records strictly for selected date
     let attendanceDocs: any[] = []
     try {
       const todayAttendance = await payload.find({
         collection: 'attendance',
         where: {
-          dateString: { equals: todayStr },
+          dateString: { equals: selectedDateStr },
         },
         limit: 500,
         depth: 2,
@@ -282,13 +285,13 @@ export async function GET(req: NextRequest) {
       }
     })
 
-    // 6.5 Fetch today's Driver Live Routes
+    // 6.5 Fetch Driver Routes for selected date
     let driverRouteDocs: any[] = []
     try {
       const routesRes = await payload.find({
         collection: 'driver-routes' as any,
         where: {
-          dateString: { equals: todayStr },
+          dateString: { equals: selectedDateStr },
         },
         limit: 100,
         depth: 1,
@@ -374,8 +377,8 @@ export async function GET(req: NextRequest) {
           name: emp?.name || u?.name || 'Driver',
           phoneNumber: emp?.phoneNumber || u?.phoneNumber || '',
           photoUrl,
-          isLive: Boolean(routeDoc.isLive) && activeUserIds.has(userId),
-          isPunchedIn: activeUserIds.has(userId),
+          isLive: isTodaySelected && Boolean(routeDoc.isLive) && activeUserIds.has(userId),
+          isPunchedIn: isTodaySelected && activeUserIds.has(userId),
           latitude: lat,
           longitude: lng,
           speed: typeof routeDoc.lastSpeed === 'number' ? routeDoc.lastSpeed : null,
@@ -386,70 +389,72 @@ export async function GET(req: NextRequest) {
       })
       .filter((d: any) => d.latitude !== null && d.longitude !== null)
 
-    // Fallback: include active clocked-in drivers who don't have a driver-routes doc yet
+    // Fallback: include active clocked-in drivers who don't have a driver-routes doc yet (today only)
     const driversFromActiveAttendance: any[] = []
-    for (const [attUserId, { att, liveSess }] of activeAttendanceByUser.entries()) {
-      if (seenDriverUserIds.has(attUserId)) continue
-      const u = typeof att.user === 'object' ? att.user : userMap.get(attUserId)
-      const emp =
-        typeof att.employee === 'object'
-          ? att.employee
-          : att.employee
-          ? employeeMap.get(String(att.employee))
-          : null
-      if (!userHasDriverRole(u, emp)) continue
+    if (isTodaySelected) {
+      for (const [attUserId, { att, liveSess }] of activeAttendanceByUser.entries()) {
+        if (seenDriverUserIds.has(attUserId)) continue
+        const u = typeof att.user === 'object' ? att.user : userMap.get(attUserId)
+        const emp =
+          typeof att.employee === 'object'
+            ? att.employee
+            : att.employee
+            ? employeeMap.get(String(att.employee))
+            : null
+        if (!userHasDriverRole(u, emp)) continue
 
-      const sessionLat =
-        typeof liveSess?.latitude === 'number'
-          ? liveSess.latitude
-          : typeof att.location?.latitude === 'number'
-          ? att.location.latitude
-          : null
-      const sessionLng =
-        typeof liveSess?.longitude === 'number'
-          ? liveSess.longitude
-          : typeof att.location?.longitude === 'number'
-          ? att.location.longitude
-          : null
+        const sessionLat =
+          typeof liveSess?.latitude === 'number'
+            ? liveSess.latitude
+            : typeof att.location?.latitude === 'number'
+            ? att.location.latitude
+            : null
+        const sessionLng =
+          typeof liveSess?.longitude === 'number'
+            ? liveSess.longitude
+            : typeof att.location?.longitude === 'number'
+            ? att.location.longitude
+            : null
 
-      const loginBranchId = String(
-        (typeof att.loginBranch === 'object' ? att.loginBranch?.id : att.loginBranch) ||
-          (typeof u?.lastLoginBranch === 'object' ? u.lastLoginBranch?.id : u?.lastLoginBranch) ||
-          (typeof u?.branch === 'object' ? u.branch?.id : u?.branch) ||
-          '',
-      )
-      const branchGeo = loginBranchId ? branchGeoMap.get(loginBranchId) : undefined
+        const loginBranchId = String(
+          (typeof att.loginBranch === 'object' ? att.loginBranch?.id : att.loginBranch) ||
+            (typeof u?.lastLoginBranch === 'object' ? u.lastLoginBranch?.id : u?.lastLoginBranch) ||
+            (typeof u?.branch === 'object' ? u.branch?.id : u?.branch) ||
+            '',
+        )
+        const branchGeo = loginBranchId ? branchGeoMap.get(loginBranchId) : undefined
 
-      const lat = sessionLat ?? branchGeo?.latitude ?? null
-      const lng = sessionLng ?? branchGeo?.longitude ?? null
-      if (lat === null || lng === null) continue
+        const lat = sessionLat ?? branchGeo?.latitude ?? null
+        const lng = sessionLng ?? branchGeo?.longitude ?? null
+        if (lat === null || lng === null) continue
 
-      const punchInTs = liveSess?.punchIn || att.firstPunchIn || att.createdAt || null
-      const photoUrl =
-        typeof liveSess?.capturedImage === 'object' && liveSess.capturedImage?.url
-          ? liveSess.capturedImage.url
-          : typeof emp?.photo === 'object' && emp.photo?.url
-          ? emp.photo.url
-          : typeof u?.photo === 'object' && u.photo?.url
-          ? u.photo.url
-          : null
+        const punchInTs = liveSess?.punchIn || att.firstPunchIn || att.createdAt || null
+        const photoUrl =
+          typeof liveSess?.capturedImage === 'object' && liveSess.capturedImage?.url
+            ? liveSess.capturedImage.url
+            : typeof emp?.photo === 'object' && emp.photo?.url
+            ? emp.photo.url
+            : typeof u?.photo === 'object' && u.photo?.url
+            ? u.photo.url
+            : null
 
-      driversFromActiveAttendance.push({
-        id: `att-${attUserId}`,
-        userId: attUserId,
-        employeeId: emp?.employeeId || null,
-        name: emp?.name || u?.name || 'Driver',
-        phoneNumber: emp?.phoneNumber || u?.phoneNumber || '',
-        photoUrl,
-        isLive: true,
-        isPunchedIn: true,
-        latitude: lat,
-        longitude: lng,
-        speed: null,
-        lastUpdatedAt: punchInTs,
-        pointCount: 1,
-        points: [{ lat, lng, ts: punchInTs || '' }],
-      })
+        driversFromActiveAttendance.push({
+          id: `att-${attUserId}`,
+          userId: attUserId,
+          employeeId: emp?.employeeId || null,
+          name: emp?.name || u?.name || 'Driver',
+          phoneNumber: emp?.phoneNumber || u?.phoneNumber || '',
+          photoUrl,
+          isLive: true,
+          isPunchedIn: true,
+          latitude: lat,
+          longitude: lng,
+          speed: null,
+          lastUpdatedAt: punchInTs,
+          pointCount: 1,
+          points: [{ lat, lng, ts: punchInTs || '' }],
+        })
+      }
     }
 
     const drivers = [...driversFromRoutes, ...driversFromActiveAttendance]
@@ -474,6 +479,7 @@ export async function GET(req: NextRequest) {
         totalActiveClockedIn,
         totalDriversTracking,
         today: todayStr,
+        selectedDate: selectedDateStr,
       },
     })
   } catch (error: any) {
