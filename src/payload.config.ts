@@ -1322,6 +1322,11 @@ if (rawR2Env.S3_ENDPOINT && !r2Env.S3_ENDPOINT) {
       handler: withReportSecondDb('report-card', getReportCardDataHandler),
     },
     {
+      path: '/report-card-data',
+      method: 'get',
+      handler: withReportSecondDb('report-card', getReportCardDataHandler),
+    },
+    {
       path: '/trigger-database-sync',
       method: 'post',
       handler: triggerDatabaseSyncHandler,
