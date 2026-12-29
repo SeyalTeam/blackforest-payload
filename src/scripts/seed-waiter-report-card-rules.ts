@@ -100,7 +100,7 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '💬 Customer Product Reviews (Positive/Negative)',
+    title: '💬 Customer Product Reviews',
     enabled: true,
     roles: ['chef', 'kitchen', 'waiter'],
     role: 'chef',

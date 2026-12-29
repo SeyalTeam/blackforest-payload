@@ -102,6 +102,7 @@ export const getReviewReportHandler: PayloadHandler = async (
           itemId: item.id,
           status: item.status || 'waiting',
           reviewStatus: item.reviewStatus || 'pending',
+          responsibility: item.responsibility || 'auto',
           reviewDate: review.createdAt,
         })
       })

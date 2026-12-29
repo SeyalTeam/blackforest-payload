@@ -11,6 +11,8 @@ import { updateReviewStatus } from '@/app/actions/updateReviewStatus'
 import { getBill } from '@/app/actions/getBill'
 import BillReceipt, { BillData } from '@/components/BillReceipt'
 
+type ReviewResponsibility = 'auto' | 'chef' | 'waiter' | 'both'
+
 type ReviewStat = {
   sNo: number
   customerName: string
@@ -24,7 +26,8 @@ type ReviewStat = {
   reviewId: string
   itemId: string
   status: string
-  reviewStatus?: string
+  reviewStatus?: 'positive' | 'negative' | 'pending' | string
+  responsibility?: ReviewResponsibility | string
 }
 
 type ReportData = {
@@ -185,6 +188,9 @@ const ReviewReport: React.FC = () => {
   // Bill Modal State
   const [selectedBill, setSelectedBill] = useState<BillData | null>(null)
   const [loadingBill, setLoadingBill] = useState(false)
+  const [dirtyRows, setDirtyRows] = useState<Record<string, boolean>>({})
+  const [savingRows, setSavingRows] = useState<Record<string, boolean>>({})
+  const [savedRows, setSavedRows] = useState<Record<string, boolean>>({})
 
   const toLocalDateStr = (d: Date) => {
     const year = d.getFullYear()
@@ -254,45 +260,78 @@ const ReviewReport: React.FC = () => {
     }
   }
 
-  const handleReviewStatusChange = async (
-    e: React.MouseEvent | React.ChangeEvent<HTMLSelectElement>,
+  const getRowKey = (stat: ReviewStat) => `${stat.reviewId}:${stat.itemId}`
+
+  const handleDraftReviewStatusChange = (
+    e: React.MouseEvent,
     stat: ReviewStat,
-    newStatus: 'positive' | 'negative' | 'pending',
+    newStatus: 'positive' | 'negative',
   ) => {
     e.stopPropagation()
-    const previousStatus = stat.reviewStatus || 'pending'
-    if (previousStatus === newStatus) return
-
-    // Optimistic Update
+    const key = getRowKey(stat)
+    const nextStatus = stat.reviewStatus === newStatus ? 'pending' : newStatus
     if (data) {
-      const updatedStats = data.stats.map((s) => {
-        if (s.sNo === stat.sNo) {
-          return { ...s, reviewStatus: newStatus }
-        }
-        return s
+      setData({
+        ...data,
+        stats: data.stats.map((s) => (s.sNo === stat.sNo ? { ...s, reviewStatus: nextStatus } : s)),
       })
-      setData({ ...data, stats: updatedStats })
     }
+    setDirtyRows((prev) => ({ ...prev, [key]: true }))
+    setSavedRows((prev) => ({ ...prev, [key]: false }))
+  }
 
+  const handleDraftResponsibilityChange = (
+    e: React.ChangeEvent<HTMLSelectElement>,
+    stat: ReviewStat,
+  ) => {
+    e.stopPropagation()
+    const key = getRowKey(stat)
+    const newResp = e.target.value as ReviewResponsibility
+    if (data) {
+      setData({
+        ...data,
+        stats: data.stats.map((s) => (s.sNo === stat.sNo ? { ...s, responsibility: newResp } : s)),
+      })
+    }
+    setDirtyRows((prev) => ({ ...prev, [key]: true }))
+    setSavedRows((prev) => ({ ...prev, [key]: false }))
+  }
+
+  const handleSaveRowReview = async (e: React.MouseEvent, stat: ReviewStat) => {
+    e.stopPropagation()
+    const key = getRowKey(stat)
+    const statusToSave = (
+      stat.reviewStatus === 'positive' || stat.reviewStatus === 'negative'
+        ? stat.reviewStatus
+        : 'pending'
+    ) as 'positive' | 'negative' | 'pending'
+    const respToSave = (
+      stat.responsibility === 'chef' ||
+      stat.responsibility === 'waiter' ||
+      stat.responsibility === 'both' ||
+      stat.responsibility === 'auto'
+        ? stat.responsibility
+        : 'auto'
+    ) as ReviewResponsibility
+
+    setSavingRows((prev) => ({ ...prev, [key]: true }))
     try {
-      const result = await updateReviewStatus(stat.reviewId, stat.itemId, newStatus)
+      const result = await updateReviewStatus(
+        stat.reviewId,
+        stat.itemId,
+        statusToSave,
+        respToSave,
+      )
       if (!result.success) {
-        throw new Error(result.error || 'Failed to update review status')
+        throw new Error(result.error || 'Failed to save review classification')
       }
+      setDirtyRows((prev) => ({ ...prev, [key]: false }))
+      setSavedRows((prev) => ({ ...prev, [key]: true }))
     } catch (error: any) {
-      console.error('Failed to update review status', error)
-      alert(`Failed to update review status: ${error.message}`)
-
-      // Revert Optimistic Update
-      if (data) {
-        const revertedStats = data.stats.map((s) => {
-          if (s.sNo === stat.sNo) {
-            return { ...s, reviewStatus: previousStatus }
-          }
-          return s
-        })
-        setData({ ...data, stats: revertedStats })
-      }
+      console.error('Failed to save review classification', error)
+      alert(`Failed to save review classification: ${error.message}`)
+    } finally {
+      setSavingRows((prev) => ({ ...prev, [key]: false }))
     }
   }
 
@@ -326,6 +365,7 @@ const ReviewReport: React.FC = () => {
         'REVIEW MESSAGE',
         'CHEF REPLY',
         'CHEF STATUS',
+        'ASSIGNED TO',
         'REVIEW STATUS',
       ].join(','),
     )
@@ -341,6 +381,7 @@ const ReviewReport: React.FC = () => {
           `"${row.reviewMessage.replace(/"/g, '""')}"`, // Escape quotes
           `"${(row.chefReply || '').replace(/"/g, '""')}"`,
           `"${row.status}"`,
+          `"${row.responsibility || 'auto'}"`,
           `"${row.reviewStatus || 'pending'}"`,
         ].join(','),
       )
@@ -497,7 +538,8 @@ const ReviewReport: React.FC = () => {
                 <th style={{ width: '18%' }}>REVIEW MESSAGE</th>
                 <th style={{ width: '18%' }}>CHEF REPLY</th>
                 <th>CHEF STATUS</th>
-                <th style={{ minWidth: '170px' }}>REVIEW STATUS</th>
+                <th style={{ minWidth: '130px' }}>ASSIGNED TO</th>
+                <th style={{ minWidth: '240px' }}>REVIEW STATUS</th>
               </tr>
             </thead>
             <tbody>
@@ -594,10 +636,33 @@ const ReviewReport: React.FC = () => {
                     </span>
                   </td>
                   <td onClick={(e) => e.stopPropagation()}>
+                    <select
+                      value={row.responsibility || 'auto'}
+                      onChange={(e) => handleDraftResponsibilityChange(e, row)}
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '4px',
+                        border: '1px solid #d1d5db',
+                        backgroundColor: '#ffffff',
+                        color: '#111827',
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                      title="Choose who this review applies to in Report Card"
+                    >
+                      <option value="auto">Auto</option>
+                      <option value="chef">Chef</option>
+                      <option value="waiter">Waiter</option>
+                      <option value="both">Both (Chef & Waiter)</option>
+                    </select>
+                  </td>
+                  <td onClick={(e) => e.stopPropagation()}>
                     <div style={{ display: 'inline-flex', gap: '5px', alignItems: 'center' }}>
                       <button
                         type="button"
-                        onClick={(e) => handleReviewStatusChange(e, row, 'positive')}
+                        onClick={(e) => handleDraftReviewStatusChange(e, row, 'positive')}
                         style={{
                           padding: '3px 8px',
                           borderRadius: '4px',
@@ -619,7 +684,7 @@ const ReviewReport: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={(e) => handleReviewStatusChange(e, row, 'negative')}
+                        onClick={(e) => handleDraftReviewStatusChange(e, row, 'negative')}
                         style={{
                           padding: '3px 8px',
                           borderRadius: '4px',
@@ -638,6 +703,33 @@ const ReviewReport: React.FC = () => {
                         title="Mark as Negative"
                       >
                         👎 Negative
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(savingRows[getRowKey(row)])}
+                        onClick={(e) => handleSaveRowReview(e, row)}
+                        style={{
+                          padding: '3px 10px',
+                          borderRadius: '4px',
+                          border: 'none',
+                          backgroundColor: dirtyRows[getRowKey(row)]
+                            ? '#2563eb'
+                            : savedRows[getRowKey(row)]
+                              ? '#16a34a'
+                              : '#4b5563',
+                          color: '#ffffff',
+                          fontWeight: 600,
+                          fontSize: '0.78rem',
+                          cursor: savingRows[getRowKey(row)] ? 'wait' : 'pointer',
+                          opacity: savingRows[getRowKey(row)] ? 0.7 : 1,
+                        }}
+                        title="Save Assigned To & Positive/Negative selection"
+                      >
+                        {savingRows[getRowKey(row)]
+                          ? 'Saving...'
+                          : savedRows[getRowKey(row)] && !dirtyRows[getRowKey(row)]
+                            ? 'Saved ✓'
+                            : 'Save'}
                       </button>
                     </div>
                   </td>

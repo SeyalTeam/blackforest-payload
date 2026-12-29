@@ -1824,6 +1824,8 @@ export async function calculateReportCardData(
       title = '💰 Stock Value'
     } else if (cat === 'chef_stock_qty') {
       title = '📦 Stock Volume'
+    } else if (cat === 'reviews') {
+      title = title.replace(/\s*\(Positive\s*[\/vs]+\s*Negative\)/gi, '').trim() || '💬 Customer Product Reviews'
     }
     const score =
       maxMarks === 100
@@ -3039,22 +3041,27 @@ export async function calculateReportCardData(
   const positiveRatePercent =
     classifiedReviewsCount > 0
       ? Number(((positiveReviewsCount / classifiedReviewsCount) * 100).toFixed(2))
-      : 100
-  const rule11Score = classifiedReviewsCount > 0 ? positiveRatePercent : 100
+      : 0
+  const rule11Score =
+    classifiedReviewsCount > 0
+      ? Math.max(0, Math.min(100, positiveReviewsCount * 10 - negativeReviewsCount * 15))
+      : 0
   const avgReviewRating =
     ratedItemsCount > 0 ? Number((ratingSum / ratedItemsCount).toFixed(1)) : 0
 
-  let ratingLabel11 = '⚪ No Classified Reviews (100% Clean)'
+  let ratingLabel11 = '⚪ No Classified Reviews'
   if (classifiedReviewsCount > 0) {
     if (rule11Score >= 90) ratingLabel11 = '🌟 Guest Delight (Positive)'
-    else if (rule11Score >= 75) ratingLabel11 = '🟢 Mostly Positive'
-    else if (rule11Score >= 50) ratingLabel11 = '🟡 Mixed Feedback'
-    else ratingLabel11 = '🔴 High Negative Reviews'
+    else if (rule11Score >= 70) ratingLabel11 = '🟢 Growing Positive Score'
+    else if (rule11Score >= 40) ratingLabel11 = '🟡 Building Positive Reviews'
+    else ratingLabel11 = '🔴 Negative / Low Review Score'
   }
 
   const reviewsConfigRule = getConfiguredRule('reviews')
   const rule11Result: Rule11ReviewsResult = {
-    ruleTitle: reviewsConfigRule?.title || '💬 Customer Product Reviews (Positive/Negative)',
+    ruleTitle:
+      reviewsConfigRule?.title?.replace(/\s*\(Positive\s*[\/vs]+\s*Negative\)/gi, '').trim() ||
+      '💬 Customer Product Reviews',
     score: rule11Score,
     totalReviews: totalReviewsCount,
     positiveCount: positiveReviewsCount,
@@ -4033,10 +4040,90 @@ export async function calculateReportCardData(
       returnOrderCount = matchedOrderIds.size
       rejectedReturnOrdersCount = rejectedMatchedIds.size
     } else {
-      // Branch / Floor Staff attribution (Waiter, Cashier, Supervisor, Manager)
+      // Branch / Waiter / Floor Staff attribution (Waiter, Cashier, Supervisor, Manager)
+      // Attribute BOTH direct return-orders created by this staff AND branch returns for stock orders placed by this waiter
+      let waiterOrderedValue = 0
+      const waiterOrderedByBranchProd = new Map<string, number>()
+      const allBranchOrderedByProd = new Map<string, number>()
+
+      if (resolvedUserId) {
+        const stockForWaiterRes = await req.payload.find({
+          collection: 'stock-orders',
+          where: {
+            and: [
+              { createdAt: { greater_than_equal: startDate.toISOString() } },
+              { createdAt: { less_than_equal: endDate.toISOString() } },
+            ],
+          },
+          limit: 500,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        })
+
+        for (const order of (stockForWaiterRes.docs || []) as any[]) {
+          const bId =
+            typeof order.branch === 'string'
+              ? order.branch
+              : order.branch?.id || (order.branch as any)?._id
+          if (!bId) continue
+          const orderCreatedBy =
+            typeof order.createdBy === 'string'
+              ? order.createdBy
+              : order.createdBy?.id || (order.createdBy as any)?._id
+          const orderCashierId = String(order.cashierId || '')
+
+          for (const item of Array.isArray(order.items) ? order.items : []) {
+            const pId =
+              typeof item.product === 'string'
+                ? item.product
+                : item.product?.id || (item.product as any)?._id
+            if (!pId) continue
+
+            const itemVal =
+              typeof item.requiredAmount === 'number' && item.requiredAmount > 0
+                ? item.requiredAmount
+                : typeof item.sendingAmount === 'number' && item.sendingAmount > 0
+                  ? item.sendingAmount
+                  : typeof item.requiredQty === 'number' && item.requiredQty > 0
+                    ? item.requiredQty
+                    : typeof item.sendingQty === 'number' && item.sendingQty > 0
+                      ? item.sendingQty
+                      : 0
+            if (itemVal <= 0) continue
+
+            const bpKey = `${String(bId)}:${String(pId)}`
+            allBranchOrderedByProd.set(bpKey, (allBranchOrderedByProd.get(bpKey) || 0) + itemVal)
+
+            const reqBy =
+              typeof item.requiredUpdatedBy === 'string'
+                ? item.requiredUpdatedBy
+                : item.requiredUpdatedBy?.id || (item.requiredUpdatedBy as any)?._id
+            const isWaiterStockOrderer =
+              String(reqBy || '') === strUserId ||
+              (!reqBy &&
+                (String(orderCreatedBy || '') === strUserId ||
+                  (strUserId && orderCashierId === strUserId) ||
+                  (employeeId && orderCashierId === String(employeeId))))
+
+            if (isWaiterStockOrderer) {
+              waiterOrderedByBranchProd.set(
+                bpKey,
+                (waiterOrderedByBranchProd.get(bpKey) || 0) + itemVal,
+              )
+              waiterOrderedValue += itemVal
+            }
+          }
+        }
+      }
+
       returnSuppliedValue = Math.round(
-        isSupervisor ? branchTableRevenue + branchCounterRevenue : empTableRevenue + empCounterRevenue,
+        (isSupervisor ? branchTableRevenue + branchCounterRevenue : empTableRevenue + empCounterRevenue) +
+          waiterOrderedValue,
       )
+
+      const matchedOrderIds = new Set<string>()
+      const rejectedMatchedIds = new Set<string>()
       for (const ro of returnDocs as any[]) {
         const bId =
           typeof ro.branch === 'string'
@@ -4047,27 +4134,49 @@ export async function calculateReportCardData(
             ? ro.createdBy
             : ro.createdBy?.id || (ro.createdBy as any)?._id
         const isBranchMatch = resolvedBranchId && String(bId || '') === String(resolvedBranchId)
-        const isStaffMatch =
+        const isDirectStaffMatch =
           String(roCreatedBy || '') === strUserId ||
           String(ro.cashierId || '') === String(employeeId) ||
           (isSupervisor && isBranchMatch)
 
-        if (!isStaffMatch) continue
-        returnOrderCount += 1
-        if (ro.verification?.overallStatus === 'rejected') {
-          rejectedReturnOrdersCount += 1
-        }
         for (const rItem of Array.isArray(ro.items) ? ro.items : []) {
+          const pId =
+            typeof rItem.product === 'string'
+              ? rItem.product
+              : rItem.product?.id || (rItem.product as any)?._id
           const qty = typeof rItem.quantity === 'number' ? rItem.quantity : 0
           const subtotal =
             typeof rItem.subtotal === 'number' && rItem.subtotal > 0
               ? rItem.subtotal
               : qty * (typeof rItem.unitPrice === 'number' ? rItem.unitPrice : 0)
-          returnedItemsCount += 1
-          returnedQty += qty
-          returnedValue += subtotal
+
+          if (isDirectStaffMatch) {
+            matchedOrderIds.add(String(ro.id))
+            if (ro.verification?.overallStatus === 'rejected') {
+              rejectedMatchedIds.add(String(ro.id))
+            }
+            returnedItemsCount += 1
+            returnedQty += qty
+            returnedValue += subtotal
+          } else if (bId && pId) {
+            const bpKey = `${String(bId)}:${String(pId)}`
+            const waiterOrdered = waiterOrderedByBranchProd.get(bpKey) || 0
+            if (waiterOrdered > 0) {
+              const totalOrdered = Math.max(waiterOrdered, allBranchOrderedByProd.get(bpKey) || waiterOrdered)
+              const shareRatio = waiterOrdered / totalOrdered
+              matchedOrderIds.add(String(ro.id))
+              if (ro.verification?.overallStatus === 'rejected') {
+                rejectedMatchedIds.add(String(ro.id))
+              }
+              returnedItemsCount += 1
+              returnedQty += qty * shareRatio
+              returnedValue += subtotal * shareRatio
+            }
+          }
         }
       }
+      returnOrderCount = matchedOrderIds.size
+      rejectedReturnOrdersCount = rejectedMatchedIds.size
     }
   } catch (roErr) {
     req.payload.logger.error({ msg: 'Error calculating return orders score', roErr })
@@ -4077,28 +4186,29 @@ export async function calculateReportCardData(
   returnedValue = Math.round(returnedValue)
 
   let returnRatePercent = 0
-  let rule15Score = 100
+  let rawReturnDeduction = 0
   const rejectedPenaltyMarks = rejectedReturnOrdersCount * 5
-  if (returnSuppliedValue > 0) {
+  if (returnSuppliedValue > 0 && returnedValue > 0) {
     returnRatePercent = Number(((returnedValue / returnSuppliedValue) * 100).toFixed(2))
-    rule15Score = Math.max(0, Number((100 - returnRatePercent - rejectedPenaltyMarks).toFixed(2)))
+    rawReturnDeduction = Math.max(1, returnRatePercent + rejectedPenaltyMarks)
   } else if (returnedValue > 0) {
     returnRatePercent = 100
-    rule15Score = Math.max(0, 100 - Math.min(100, Math.round(returnedValue / 100) + rejectedPenaltyMarks))
+    rawReturnDeduction = Math.max(1, Math.round(returnedValue / 100) + rejectedPenaltyMarks)
   } else if (rejectedPenaltyMarks > 0) {
-    rule15Score = Math.max(0, 100 - rejectedPenaltyMarks)
+    rawReturnDeduction = rejectedPenaltyMarks
   }
 
-  const returnDeductedMarks = Number((100 - rule15Score).toFixed(2))
+  const returnDeductedMarks = Math.min(100, Math.max(0, Number(rawReturnDeduction.toFixed(2))))
+  const rule15Score = returnDeductedMarks > 0 ? -returnDeductedMarks : 0
 
-  let ratingLabel15 = '🌟 Zero Returns (100% Retained)'
+  let ratingLabel15 = '✅ No Returns (0 Deduction)'
   if (rejectedReturnOrdersCount > 0 && returnedValue === 0) {
-    ratingLabel15 = `⚠️ ${rejectedReturnOrdersCount} Rejected Return(s)`
-  } else if (returnedValue > 0) {
-    if (returnRatePercent <= 2) ratingLabel15 = '🟢 Minimal Returns (≤2%)'
-    else if (returnRatePercent <= 5) ratingLabel15 = '🔵 Acceptable Returns (2–5%)'
-    else if (returnRatePercent <= 10) ratingLabel15 = '🟡 Moderate Return Loss (5–10%)'
-    else ratingLabel15 = '🔴 High Return Value Loss (>10%)'
+    ratingLabel15 = `⚠️ ${rejectedReturnOrdersCount} Rejected Return(s) (-${returnDeductedMarks})`
+  } else if (returnDeductedMarks > 0) {
+    if (returnDeductedMarks <= 2) ratingLabel15 = '🟢 Minimal Return Deduction (-1 to -2)'
+    else if (returnDeductedMarks <= 5) ratingLabel15 = '🔵 Minor Return Deduction (-2 to -5)'
+    else if (returnDeductedMarks <= 10) ratingLabel15 = '🟡 Moderate Return Deduction (-5 to -10)'
+    else ratingLabel15 = '🔴 High Return Value Deduction'
   }
 
   const returnOrdersConfigRule = getConfiguredRule('return_orders')
@@ -4630,7 +4740,6 @@ export async function calculateReportCardData(
       rule7Result.score,
     )
     if (!isRuleExplicitlyDisabled('reviews')) activeRuleScores.push(rule11Result.score)
-    if (!isRuleExplicitlyDisabled('return_orders')) activeRuleScores.push(rule15Result.score)
     if (!isRuleExplicitlyDisabled('waiter_stock_order')) activeRuleScores.push(rule19Result.score)
     if (!isRuleExplicitlyDisabled('waiter_stock_receive')) activeRuleScores.push(rule20Result.score)
     if (!isRuleExplicitlyDisabled('waiter_phone_capture')) activeRuleScores.push(rule21Result.score)
@@ -4658,9 +4767,6 @@ export async function calculateReportCardData(
     if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('chef_recipe_variance')) {
       activeRuleScores.push(rule18Result.score)
     }
-    if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('return_orders')) {
-      activeRuleScores.push(rule15Result.score)
-    }
     if (!isKitchenChef && !isStockChef) {
       activeRuleScores.push(rule5Result.score)
     }
@@ -4668,12 +4774,17 @@ export async function calculateReportCardData(
     activeRuleScores.push(rule5Result.score)
   }
 
-  if (!isChef && !isWaiter && getConfiguredRule('return_orders')) {
-    activeRuleScores.push(rule15Result.score)
-  }
-
-  const rawOverall =
+  const baseRawOverall =
     activeRuleScores.reduce((sum, s) => sum + s, 0) / activeRuleScores.length
+  const preReturnPenalty =
+    (isChef
+      ? (isKitchenChef || isStockChef) && isRuleActive('return_orders', true)
+      : isWaiter
+        ? isRuleActive('return_orders', true)
+        : Boolean(getConfiguredRule('return_orders'))) && rule15Result.score < 0
+      ? Math.abs(rule15Result.score)
+      : 0
+  const rawOverall = baseRawOverall - preReturnPenalty
   let overallScore = Math.min(100, Math.max(0, Number(rawOverall.toFixed(2))))
 
   let grade = 'Grade B'
@@ -4945,8 +5056,8 @@ export async function calculateReportCardData(
       ratingLabel: rule11Result.ratingLabel,
       summary:
         classifiedReviewsCount > 0
-          ? `${rule11Result.positiveCount} positive / ${rule11Result.negativeCount} negative (${rule11Result.positiveRatePercent}% positive)`
-          : '0 classified reviews (100% clean)',
+          ? `${rule11Result.positiveCount} positive (+${rule11Result.positiveCount * 10}) / ${rule11Result.negativeCount} negative (-${rule11Result.negativeCount * 15})`
+          : '0 classified reviews',
       details: rule11Result,
     })
   }
@@ -5040,7 +5151,7 @@ export async function calculateReportCardData(
       rule15Result.score,
       rule15Result.ruleTitle,
     )
-    rule15Result.maxMarks = c15.maxMarks
+    rule15Result.maxMarks = 0
     rule15Result.marks = c15.score
     rule15Result.ruleTitle = c15.title
     if (c15.id) rule15Result.ruleId = c15.id
@@ -5049,15 +5160,15 @@ export async function calculateReportCardData(
       id: c15.id || 'rule-return-orders',
       title: c15.title,
       category: 'return_orders',
-      maxMarks: c15.maxMarks,
+      maxMarks: 0,
       score: c15.score,
       ratingLabel: rule15Result.ratingLabel,
       summary:
         rule15Result.returnedValue > 0
-          ? `₹${rule15Result.returnedValue.toLocaleString('en-IN')} returned (${rule15Result.returnRatePercent}% of ₹${rule15Result.suppliedValue.toLocaleString('en-IN')}) • -${rule15Result.deductedMarks} pts${rejectedReturnOrdersCount > 0 ? ` (${rejectedReturnOrdersCount} rejected)` : ''}`
+          ? `₹${rule15Result.returnedValue.toLocaleString('en-IN')} returned (${rule15Result.returnRatePercent}% of ₹${rule15Result.suppliedValue.toLocaleString('en-IN')}) • -${Math.abs(c15.score)} pts${rejectedReturnOrdersCount > 0 ? ` (${rejectedReturnOrdersCount} rejected)` : ''}`
           : rejectedReturnOrdersCount > 0
             ? `0 value returned • ${rejectedReturnOrdersCount} rejected verification (-${rejectedPenaltyMarks} pts)`
-            : `₹0 returned (${rule15Result.returnOrderCount} return orders)`,
+            : '₹0 returned (0 deduction)',
       details: rule15Result,
     })
   }
@@ -5253,10 +5364,14 @@ export async function calculateReportCardData(
     })
   }
 
-  const totalScore = Number(
-    rulesList.reduce((sum, r) => sum + (r.score || 0), 0).toFixed(1)
+  const totalScore = Math.max(
+    0,
+    Number(rulesList.reduce((sum, r) => sum + (r.score || 0), 0).toFixed(1)),
   )
-  const totalMaxMarks = rulesList.reduce((sum, r) => sum + (r.maxMarks || 100), 0)
+  const totalMaxMarks = rulesList.reduce(
+    (sum, r) => sum + (r.category === 'return_orders' ? 0 : r.maxMarks || 100),
+    0,
+  )
 
   // Mathematically scale overallScore from totalScore and totalMaxMarks
   if (totalMaxMarks > 0) {

@@ -948,7 +948,7 @@ export default function ReportCardDashboard() {
             },
             {
               id: 'def-11',
-              title: '💬 Customer Product Reviews (Positive/Negative)',
+              title: '💬 Customer Product Reviews',
               enabled: true,
               roles: ['chef', 'kitchen'],
               role: 'chef',
@@ -1496,10 +1496,14 @@ export default function ReportCardDashboard() {
       }
     })
 
-    const totalScore = Number(
-      ruleScores.reduce((sum, r) => sum + (r.score ?? 0), 0).toFixed(1)
+    const totalScore = Math.max(
+      0,
+      Number(ruleScores.reduce((sum, r) => sum + (r.score ?? 0), 0).toFixed(1)),
     )
-    const totalMaxMarks = ruleScores.reduce((sum, r) => sum + (r.maxMarks ?? 100), 0)
+    const totalMaxMarks = ruleScores.reduce(
+      (sum, r) => sum + (r.category === 'return_orders' ? 0 : r.maxMarks ?? 100),
+      0,
+    )
     const totalAvg = Math.round(
       totalMaxMarks > 0 ? (totalScore / totalMaxMarks) * 100 : 0
     )
@@ -1668,7 +1672,7 @@ export default function ReportCardDashboard() {
           ruleScores.push(
             { key: 'chef_new_products', label: 'New Products', score: 0 },
             { key: 'chef_recipe_variance', label: 'Recipe Variance', score: 90 },
-            { key: 'return_orders', label: 'Return Orders', score: 96 },
+            { key: 'return_orders', label: 'Return Orders', score: 0 },
           )
         }
         if (!isKitchenChef && !isStockChef) {
@@ -2517,9 +2521,12 @@ export default function ReportCardDashboard() {
 
             <div className="rules-grid">
               {calculatedScores.ruleScores.map((rule) => {
-                const isExcellent = rule.score >= 90
-                const isGood = rule.score >= 80 && rule.score < 90
-                const isAverage = rule.score >= 65 && rule.score < 80
+                const isReturnDeduction = rule.category === 'return_orders'
+                const isExcellent = isReturnDeduction ? rule.score === 0 : rule.score >= 90
+                const isGood = !isReturnDeduction && rule.score >= 80 && rule.score < 90
+                const isAverage = isReturnDeduction
+                  ? rule.score < 0 && rule.score >= -5
+                  : rule.score >= 65 && rule.score < 80
                 const fillClass = isExcellent
                   ? 'bg-a-plus'
                   : isGood
@@ -2534,7 +2541,11 @@ export default function ReportCardDashboard() {
                   : isAverage
                   ? 'grade-b'
                   : 'grade-c'
-                const statusLabel = isExcellent
+                const statusLabel = isReturnDeduction
+                  ? rule.score < 0
+                    ? `🔴 ${rule.score} Deduction`
+                    : '🟢 0 Deduction'
+                  : isExcellent
                   ? '🟢 Excellent'
                   : isGood
                   ? '🔵 Good'
@@ -2562,7 +2573,9 @@ export default function ReportCardDashboard() {
                                       ? '💰 Stock Value'
                                       : rule.category === 'chef_stock_qty'
                                         ? '📦 Stock Volume'
-                                        : rule.title}
+                                        : rule.category === 'reviews'
+                                          ? rule.title.replace(/\s*\(Positive\s*[\/vs]+\s*Negative\)/gi, '').trim()
+                                          : rule.title}
                       </span>
                       <span className="rule-category-pill">
                         Category: {rule.category.replace('_', ' ')}
@@ -3053,12 +3066,26 @@ export default function ReportCardDashboard() {
                       <div className="bar-wrap">
                         <div
                           className={`bar-fill ${fillClass}`}
-                          style={{ width: `${rule.score}%` }}
+                          style={{
+                            width: `${
+                              isReturnDeduction
+                                ? Math.min(100, Math.abs(rule.score))
+                                : Math.max(0, Math.min(100, rule.score))
+                            }%`,
+                          }}
                         />
                       </div>
 
                       <div className="score-val">
-                        {rule.score} <span className="denom">/ {rule.maxMarks || 100}</span>
+                        {isReturnDeduction ? (
+                          <>
+                            {rule.score} <span className="denom">/ -100</span>
+                          </>
+                        ) : (
+                          <>
+                            {rule.score} <span className="denom">/ {rule.maxMarks || 100}</span>
+                          </>
+                        )}
                       </div>
 
                       <div className={`status-pill ${statusPillClass}`}>

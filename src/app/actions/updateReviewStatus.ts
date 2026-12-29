@@ -7,6 +7,7 @@ export async function updateReviewStatus(
   reviewId: string,
   itemId: string,
   reviewStatus: 'positive' | 'negative' | 'pending',
+  responsibility?: 'auto' | 'chef' | 'waiter' | 'both',
 ) {
   const payload = await getPayload({ config: configPromise })
 
@@ -28,6 +29,7 @@ export async function updateReviewStatus(
         return {
           ...item,
           reviewStatus,
+          ...(responsibility ? { responsibility } : {}),
         }
       }
       return item

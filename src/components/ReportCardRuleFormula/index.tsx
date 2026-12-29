@@ -1072,68 +1072,67 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
     icon: '↩️',
     title: 'Return Order Value Deduction',
     description:
-      'Deducts marks based on the monetary value (₹) of branch return orders relative to originally supplied or billed product value.',
+      'Deducts negative marks (0 down to -100) from total marks based on the monetary value (₹) of branch return orders relative to supplied, prepared, or ordered stock value.',
     formulaDisplay:
-      'Return Rate % = (Attributed Return Value ₹ / Supplied or Requested Value ₹) × 100\nScore = max(0, 100 - Return Rate %)\nMarks = (Score / 100) × Max Marks',
+      'Return Rate % = (Attributed Return Value ₹ / Supplied or Ordered Value ₹) × 100\nScore = 0 (when 0 returns) or -min(100, max(1, Return Rate % + Rejected × 5))',
     formulaExplanation:
-      'Evaluates non-cancelled branch return orders matching products supplied by the chef (via stock-orders / billings) or handled by branch staff. Higher return value deducts marks proportionally.',
-    metricLabel: 'Return Value Ratio (% of Supplied)',
+      'Starts at 0 (no bonus +100 and excluded from total max marks denominator). Whenever returns occur, deducts -1 down to -100 for both Kitchen/Stock Chefs (by supplied/prepared items) and Waiters/Branch Staff (who placed the stock order in the Waiter App or submitted returns).',
+    metricLabel: 'Negative Deduction (0 to -100)',
     tiers: [
       {
         threshold: '0% Returns (₹0)',
-        score: 100,
-        rating: '🌟 Zero Returns (100% Retained)',
+        score: 0,
+        rating: '✅ No Returns (0 Deduction)',
         color: '#10b981',
-        note: 'Zero branch returns for supplied items',
+        note: 'No return penalty deducted from total score',
       },
       {
         threshold: '0.01% – 2.0% Return Value',
-        score: 98,
-        rating: '🟢 Minimal Returns (≤2%)',
+        score: -2,
+        rating: '🟢 Minimal Return Deduction (-1 to -2)',
         color: '#22c55e',
         note: 'Very low return loss against supplied value',
       },
       {
         threshold: '2.01% – 5.0% Return Value',
-        score: 95,
-        rating: '🔵 Acceptable Returns (2–5%)',
+        score: -5,
+        rating: '🔵 Minor Return Deduction (-2 to -5)',
         color: '#3b82f6',
         note: 'Minor spoilage or unsold return deduction',
       },
       {
         threshold: '5.01% – 10.0% Return Value',
-        score: 90,
-        rating: '🟡 Moderate Return Loss (5–10%)',
+        score: -10,
+        rating: '🟡 Moderate Return Deduction (-5 to -10)',
         color: '#eab308',
         note: 'Noticeable branch return value deduction',
       },
       {
         threshold: '> 10.0% Return Value',
-        score: 75,
-        rating: '🔴 High Return Value Loss',
+        score: -25,
+        rating: '🔴 High Return Value Deduction (-10 to -100)',
         color: '#ef4444',
-        note: 'Significant return value relative to supplied stock',
+        note: 'Heavy return value loss relative to supplied/ordered stock',
       },
     ],
     roleNotes: [
       {
-        role: 'Chefs & Branch Staff',
-        badge: '↩️ Return Value Control',
-        slaTarget: '0% Return Value Loss',
+        role: 'Chefs & Waiters (Stock Order Placers)',
+        badge: '↩️ Return Value Deduction',
+        slaTarget: '0 Deduction (0 Returns)',
         criteria:
-          'Attributes return-orders item subtotals by (branch, product) supply share for chefs, and branch/cashier attribution for staff.',
+          'Attributes return-orders item subtotals to Chefs (by supplied/prepared branch products) and to Waiters (by stock-orders placed in Waiter App / direct returns).',
       },
     ],
-    example: (maxMarks: number) => {
+    example: (_maxMarks: number) => {
       const supplied = 50000
       const returned = 2500
       const returnRate = Number(((returned / supplied) * 100).toFixed(2)) // 5%
-      const score = Number((100 - returnRate).toFixed(2)) // 95
-      const marks = Number(((score / 100) * maxMarks).toFixed(2))
+      const deduction = -Math.min(100, Math.max(1, returnRate)) // -5
       return {
-        scenario: `Chef supplied ₹50,000 worth of bakery stock to branches; branches logged ₹2,500 in return orders.`,
-        calculation: `Return Rate % = (₹2,500 / ₹50,000) × 100 = 5.0%\nScore = 100 - 5.0 = 95\nMarks = (95 / 100) × ${maxMarks} = ${marks} Marks`,
-        finalMarks: marks,
+        scenario: `Supplied/ordered stock worth ₹50,000 resulted in ₹2,500 returned (5% return rate).`,
+        calculation: `Return Rate % = (₹2,500 / ₹50,000) × 100 = 5.0%\nDeduction = -5 pts (reduces total marks directly; 0 returns = 0 pts)`,
+        finalMarks: deduction,
       }
     },
   },
@@ -1199,14 +1198,14 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   reviews: {
     key: 'reviews',
     icon: '💬',
-    title: 'Customer Feedback & Positive/Negative Reviews',
+    title: 'Customer Product Reviews',
     description:
-      'Evaluates customer review sentiment (positive vs negative) from the Reviews collection for Chef (food preparation) and Waiter (billing/service).',
+      'Evaluates customer review sentiment assigned to Chef (food preparation) or Waiter (table/billing service) from the Reviews collection.',
     formulaDisplay:
-      'Score = (Positive Reviews / (Positive + Negative Reviews)) × 100\nMarks = (Score / 100) × Max Marks',
+      'Score = max(0, min(100, (Positive Reviews × 10) − (Negative Reviews × 15)))\nMarks = (Score / 100) × Max Marks',
     formulaExplanation:
-      'Matches Reviews.bill → billings.items.preparedBy for Chef, and bill.createdBy/cashierId for Waiter. Admin/Supervisor responsibility overrides (chef / waiter / both) are respected. If 0 classified reviews exist, 100% clean score is retained.',
-    metricLabel: 'Positive Review Ratio (%)',
+      'Starts at 0 when 0 classified reviews exist, increases by +10 per Positive review (up to 100), and deducts −15 per Negative review. Dashboard Admin/Accounts team chooses whether each review applies to Chef, Waiter, Both, or Auto (Reviews.bill → billings.items.preparedBy for Chef / bill.createdBy & cashierId for Waiter).',
+    metricLabel: 'Customer Review Points (0–100)',
     tiers: [
       {
         threshold: '4.8 – 5.0 Stars',
