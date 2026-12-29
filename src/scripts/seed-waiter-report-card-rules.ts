@@ -12,7 +12,7 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '⏰ Shift Attendance & Punctuality',
+    title: '⏰ Attendance',
     enabled: true,
     roles: ['all'],
     role: 'all', // Universal rule for ALL roles
@@ -20,7 +20,7 @@ const WAITER_RULES_SEED = [
     maxMarks: 100,
   },
   {
-    title: '📋 Daily Tasks & Routine Checklist',
+    title: '📋 My Tasks',
     enabled: true,
     roles: ['all'],
     role: 'all', // Universal rule for ALL roles
@@ -124,14 +124,6 @@ const WAITER_RULES_SEED = [
     category: 'chef_stock_time',
     maxMarks: 100,
     stockCutoffTime: '10:00',
-  },
-  {
-    title: '🥣 Raw Material Usage (Request vs Issued)',
-    enabled: true,
-    roles: ['chef', 'kitchen'],
-    role: 'chef',
-    category: 'chef_raw_material_usage',
-    maxMarks: 100,
   },
   {
     title: '📐 Recipe Variance (Actual vs Scaled Recipe)',

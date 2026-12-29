@@ -131,7 +131,6 @@ export const ReportCardRules: CollectionConfig = {
             { label: '💰 Stock Order Production Value (₹)', value: 'chef_stock_volume' },
             { label: '📦 Stock Order Production Volume (Units)', value: 'chef_stock_qty' },
             { label: '⏰ Stock Order Production / Confirm Time', value: 'chef_stock_time' },
-            { label: '🥣 Raw Material Usage (Request vs Issued)', value: 'chef_raw_material_usage' },
             { label: '📐 Recipe Variance (Actual vs Scaled Recipe)', value: 'chef_recipe_variance' },
             { label: '↩️ Return Order Value Deduction', value: 'return_orders' },
             { label: '⭐ Grooming, Hygiene & Cleanliness', value: 'hygiene' },

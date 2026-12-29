@@ -260,6 +260,23 @@ const Products: CollectionConfig = {
       },
     },
     {
+      name: 'stockCutoffTime',
+      type: 'text',
+      label: 'Stock Order Cutoff Time (HH:mm IST)',
+      admin: {
+        position: 'sidebar',
+        placeholder: 'e.g. 10:00',
+        description:
+          'Optional daily cutoff time (24h HH:mm IST, e.g. 08:30 or 10:00) for confirming stock orders of this product. Falls back to the Report Card Rule cutoff if left blank.',
+      },
+      validate: (value: unknown) => {
+        if (value === undefined || value === null || String(value).trim() === '') return true
+        return /^([01]?\d|2[0-3]):[0-5]\d$/.test(String(value).trim())
+          ? true
+          : 'Enter valid 24h time in HH:mm format (e.g. 08:30 or 10:00)'
+      },
+    },
+    {
       name: 'standardStockLevel',
       type: 'number',
       label: 'Standard Stock Level',

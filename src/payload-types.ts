@@ -493,6 +493,10 @@ export interface Product {
    */
   waiterDeliverTime?: number | null;
   /**
+   * Optional daily cutoff time (24h HH:mm IST, e.g. 08:30 or 10:00) for confirming stock orders of this product. Falls back to the Report Card Rule cutoff if left blank.
+   */
+  stockCutoffTime?: string | null;
+  /**
    * Target or standard stock level to maintain.
    */
   standardStockLevel?: number | null;
@@ -3816,6 +3820,7 @@ export interface ProductsSelect<T extends boolean = true> {
   preparationTime?: T;
   supervisorConfirmingTime?: T;
   waiterDeliverTime?: T;
+  stockCutoffTime?: T;
   standardStockLevel?: T;
   minimumStockLevel?: T;
   maximumStockLevel?: T;

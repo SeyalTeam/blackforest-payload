@@ -720,6 +720,8 @@ export default function ReportCardDashboard() {
         roleList.includes('all') || roleList.includes(employeeRole.toLowerCase())
       if (!applies) return false
 
+      if (r.category === 'chef_raw_material_usage') return false
+
       if (isChefRole) {
         if (
           r.category === 'call_speed' ||
@@ -757,7 +759,7 @@ export default function ReportCardDashboard() {
       const universalRules = [
         {
           id: 'def-2',
-          title: '⏰ Shift Attendance & Punctuality',
+          title: '⏰ Attendance',
           enabled: true,
           roles: ['all'],
           role: 'all',
@@ -766,7 +768,7 @@ export default function ReportCardDashboard() {
         },
         {
           id: 'def-3',
-          title: '📋 Daily Tasks & Routine Checklist',
+          title: '📋 My Tasks',
           enabled: true,
           roles: ['all'],
           role: 'all',
@@ -919,7 +921,7 @@ export default function ReportCardDashboard() {
           rulesList.push(
             {
               id: 'def-5',
-              title: '⏱️ Kitchen KOT Preparation Time Progress',
+              title: '⏱️ Preparation Time',
               enabled: true,
               roles: ['chef', 'supervisor', 'waiter'],
               role: 'chef',
@@ -928,7 +930,7 @@ export default function ReportCardDashboard() {
             },
             {
               id: 'def-8',
-              title: '🍳 Kitchen Order Production Value (₹)',
+              title: '🍳 Production Value',
               enabled: true,
               roles: ['chef', 'kitchen'],
               role: 'chef',
@@ -937,7 +939,7 @@ export default function ReportCardDashboard() {
             },
             {
               id: 'def-16',
-              title: '🍽️ Kitchen Order Production Volume (Qty)',
+              title: '🍽️ Production Volume',
               enabled: true,
               roles: ['chef', 'kitchen'],
               role: 'chef',
@@ -953,22 +955,13 @@ export default function ReportCardDashboard() {
               category: 'reviews',
               maxMarks: 100,
             },
-            {
-              id: 'def-12',
-              title: '🆕 New Product Introduction & Reach',
-              enabled: true,
-              roles: ['chef', 'kitchen'],
-              role: 'chef',
-              category: 'chef_new_products',
-              maxMarks: 100,
-            },
           )
         }
         if (chefAssignment.isStock) {
           rulesList.push(
             {
               id: 'def-9',
-              title: '📦 Stock Order Fulfillment & Accuracy',
+              title: '📦 Stock Fulfillment',
               enabled: true,
               roles: ['chef', 'kitchen', 'store_keeper'],
               role: 'chef',
@@ -977,7 +970,7 @@ export default function ReportCardDashboard() {
             },
             {
               id: 'def-10',
-              title: '💰 Stock Order Production Value (₹)',
+              title: '💰 Stock Value',
               enabled: true,
               roles: ['chef', 'kitchen', 'store_keeper'],
               role: 'chef',
@@ -986,7 +979,7 @@ export default function ReportCardDashboard() {
             },
             {
               id: 'def-17',
-              title: '📦 Stock Order Production Volume (Units)',
+              title: '📦 Stock Volume',
               enabled: true,
               roles: ['chef', 'kitchen', 'store_keeper'],
               role: 'chef',
@@ -1007,12 +1000,12 @@ export default function ReportCardDashboard() {
         if (chefAssignment.isKitchen || chefAssignment.isStock) {
           rulesList.push(
             {
-              id: 'def-14',
-              title: '🥣 Raw Material Usage (Request vs Issued)',
+              id: 'def-12',
+              title: '🆕 New Product Introduction & Reach',
               enabled: true,
-              roles: ['chef', 'kitchen'],
+              roles: ['chef', 'kitchen', 'store_keeper'],
               role: 'chef',
-              category: 'chef_raw_material_usage',
+              category: 'chef_new_products',
               maxMarks: 100,
             },
             {
@@ -1038,7 +1031,7 @@ export default function ReportCardDashboard() {
         if (!chefAssignment.isKitchen && !chefAssignment.isStock) {
           rulesList.push({
             id: 'def-5',
-            title: '⏱️ Kitchen KOT Preparation Time Progress',
+            title: '⏱️ Preparation Time',
             enabled: true,
             roles: ['chef', 'supervisor', 'waiter'],
             role: 'chef',
@@ -1657,24 +1650,23 @@ export default function ReportCardDashboard() {
         ]
         if (isKitchenChef) {
           ruleScores.push(
-            { key: 'kot_time', label: 'KOT Prep', score: kotTimeScore },
-            { key: 'chef_kitchen_volume', label: 'Kitchen Value', score: kitchenVolumeScore },
-            { key: 'chef_kitchen_qty', label: 'Kitchen Volume (Qty)', score: kitchenVolumeScore },
+            { key: 'kot_time', label: 'Preparation Time', score: kotTimeScore },
+            { key: 'chef_kitchen_volume', label: 'Production Value', score: kitchenVolumeScore },
+            { key: 'chef_kitchen_qty', label: 'Production Volume', score: kitchenVolumeScore },
             { key: 'reviews', label: 'Reviews', score: 100 },
-            { key: 'chef_new_products', label: 'New Products', score: 0 },
           )
         }
         if (isStockChef) {
           ruleScores.push(
             { key: 'chef_stock_fulfillment', label: 'Stock Fulfillment', score: stockFulfillmentScore },
             { key: 'chef_stock_volume', label: 'Stock Value', score: stockVolumeScore },
-            { key: 'chef_stock_qty', label: 'Stock Volume (Units)', score: stockVolumeScore },
+            { key: 'chef_stock_qty', label: 'Stock Volume', score: stockVolumeScore },
             { key: 'chef_stock_time', label: 'Stock Time Target', score: 85 },
           )
         }
         if (isKitchenChef || isStockChef) {
           ruleScores.push(
-            { key: 'chef_raw_material_usage', label: 'Raw Material Usage', score: 90 },
+            { key: 'chef_new_products', label: 'New Products', score: 0 },
             { key: 'chef_recipe_variance', label: 'Recipe Variance', score: 90 },
             { key: 'return_orders', label: 'Return Orders', score: 96 },
           )
@@ -2553,7 +2545,25 @@ export default function ReportCardDashboard() {
                 return (
                   <div key={rule.id} className="rule-card-row">
                     <div className="rule-title-group">
-                      <span className="rule-name">{rule.title}</span>
+                      <span className="rule-name" style={{ fontWeight: 800 }}>
+                        {rule.category === 'attendance'
+                          ? '⏰ Attendance'
+                          : rule.category === 'tasks'
+                            ? '📋 My Tasks'
+                            : rule.category === 'kot_time' && isChefRole
+                              ? '⏱️ Preparation Time'
+                              : rule.category === 'chef_kitchen_volume'
+                                ? '🍳 Production Value'
+                                : rule.category === 'chef_kitchen_qty'
+                                  ? '🍽️ Production Volume'
+                                  : rule.category === 'chef_stock_fulfillment'
+                                    ? '📦 Stock Fulfillment'
+                                    : rule.category === 'chef_stock_volume'
+                                      ? '💰 Stock Value'
+                                      : rule.category === 'chef_stock_qty'
+                                        ? '📦 Stock Volume'
+                                        : rule.title}
+                      </span>
                       <span className="rule-category-pill">
                         Category: {rule.category.replace('_', ' ')}
                       </span>
@@ -2585,6 +2595,9 @@ export default function ReportCardDashboard() {
                           ⏰ Attendance: {rule.attendanceDetails.presentDays} shifts (
                           {rule.attendanceDetails.onTimeDays} on-time,{' '}
                           {rule.attendanceDetails.lateDays} late
+                          {(rule.attendanceDetails as any).isActiveShiftToday
+                            ? `, live ${(rule.attendanceDetails as any).activeShiftHoursCompleted}h/${(rule.attendanceDetails as any).activeShiftTotalHours}h`
+                            : ''}
                           {rule.attendanceDetails.missedManualPunchOutDays > 0
                             ? `, ${rule.attendanceDetails.missedManualPunchOutDays} missed manual punch-out`
                             : ''}
@@ -2880,7 +2893,9 @@ export default function ReportCardDashboard() {
                             marginTop: '0.2rem',
                           }}
                         >
-                          ⏰ Stock Cutoff (≤ {(rule as any).stockTimeDetails.cutoffTime} IST): {(rule as any).stockTimeDetails.onTimeCount} / {(rule as any).stockTimeDetails.totalItems} on-time ({(rule as any).stockTimeDetails.onTimeRatePercent}%)
+                          {(rule as any).stockTimeDetails.cutoffTime === 'Product Cutoff'
+                            ? `⏰ Stock Cutoff (Per-Product): ${(rule as any).stockTimeDetails.onTimeCount} / ${(rule as any).stockTimeDetails.totalItems} on-time (${(rule as any).stockTimeDetails.onTimeRatePercent}%)`
+                            : `⏰ Stock Cutoff (≤ ${(rule as any).stockTimeDetails.cutoffTime} IST): ${(rule as any).stockTimeDetails.onTimeCount} / ${(rule as any).stockTimeDetails.totalItems} on-time (${(rule as any).stockTimeDetails.onTimeRatePercent}%)`}
                         </span>
                       )}
                       {(rule as any).rawMaterialUsageDetails && (

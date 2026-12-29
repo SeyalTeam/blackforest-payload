@@ -61,6 +61,7 @@ export type TaskItem = {
   assignedUser?: any
   dueDate?: string
   frequency?: 'daily' | 'weekly' | 'monthly' | 'hourly' | 'random'
+  taskTiming?: 'after_punch_in' | 'before_punch_out'
   randomIntervalValue?: number
   randomIntervalUnit?: 'hours' | 'minutes'
   chefType?: 'kitchen' | 'stock' | 'both'
@@ -188,6 +189,7 @@ export default function WorkTasksBoard({ isStandalone = false }: WorkTasksBoardP
   const [roleFilter, setRoleFilter] = useState('all')
   const [individualFilter, setIndividualFilter] = useState('all')
   const [priorityFilter, setPriorityFilter] = useState('all')
+  const [timingFilter, setTimingFilter] = useState<'all' | 'after_punch_in' | 'before_punch_out'>('all')
 
   // Superadmin new list inline form state
   const [isAddingList, setIsAddingList] = useState(false)
@@ -304,9 +306,13 @@ export default function WorkTasksBoard({ isStandalone = false }: WorkTasksBoardP
       if (priorityFilter !== 'all' && task.priority !== priorityFilter) {
         return false
       }
+      if (timingFilter !== 'all') {
+        const effTiming = task.taskTiming || 'after_punch_in'
+        if (effTiming !== timingFilter) return false
+      }
       return true
     })
-  }, [tasks, searchQuery, roleFilter, individualFilter, priorityFilter])
+  }, [tasks, searchQuery, roleFilter, individualFilter, priorityFilter, timingFilter])
 
   // Active roles that have been created in columns or used in tasks
   const availableRoles = useMemo(() => {
@@ -747,6 +753,7 @@ export default function WorkTasksBoard({ isStandalone = false }: WorkTasksBoardP
       assignedRole: assignedRoleVal,
       assignedEmployee: assignedEmpVal,
       priority: 'medium',
+      taskTiming: timingFilter === 'before_punch_out' ? 'before_punch_out' : 'after_punch_in',
     }
 
     try {
@@ -797,6 +804,7 @@ export default function WorkTasksBoard({ isStandalone = false }: WorkTasksBoardP
       dataToSave.icon = activeModalCard.icon || ''
       dataToSave.customIcon = activeModalCard.customIcon || ''
       dataToSave.yesText = activeModalCard.yesText || ''
+      dataToSave.taskTiming = activeModalCard.taskTiming || 'after_punch_in'
 
       if (id.startsWith('new-')) {
         // Create new card from modal
@@ -1100,7 +1108,17 @@ export default function WorkTasksBoard({ isStandalone = false }: WorkTasksBoardP
             <option value="low">Low</option>
           </select>
 
-          {(searchQuery || roleFilter !== 'all' || individualFilter !== 'all' || priorityFilter !== 'all') && (
+          <select
+            className="filter-select"
+            value={timingFilter}
+            onChange={(e) => setTimingFilter(e.target.value as any)}
+          >
+            <option value="all">All Punch Timings</option>
+            <option value="after_punch_in">☀️ After Punch-In</option>
+            <option value="before_punch_out">🌙 Before Punch-Out</option>
+          </select>
+
+          {(searchQuery || roleFilter !== 'all' || individualFilter !== 'all' || priorityFilter !== 'all' || timingFilter !== 'all') && (
             <button
               className="clear-filter-btn"
               onClick={() => {
@@ -1108,6 +1126,7 @@ export default function WorkTasksBoard({ isStandalone = false }: WorkTasksBoardP
                 setRoleFilter('all')
                 setIndividualFilter('all')
                 setPriorityFilter('all')
+                setTimingFilter('all')
               }}
             >
               Clear Filters
@@ -1336,6 +1355,44 @@ export default function WorkTasksBoard({ isStandalone = false }: WorkTasksBoardP
                                 : task.frequency
                                   ? task.frequency.charAt(0).toUpperCase() + task.frequency.slice(1)
                                   : 'Daily'}
+                            </span>
+                          </span>
+
+                          {/* Punch Timing Badge (After Punch-In vs Before Punch-Out) */}
+                          <span
+                            className="badge-item badge-timing"
+                            title={
+                              task.taskTiming === 'before_punch_out'
+                                ? 'Required Before Punch-Out'
+                                : 'Required After Punch-In'
+                            }
+                            style={{
+                              backgroundColor:
+                                task.taskTiming === 'before_punch_out'
+                                  ? 'rgba(245, 158, 11, 0.2)'
+                                  : 'rgba(16, 185, 129, 0.16)',
+                              color:
+                                task.taskTiming === 'before_punch_out'
+                                  ? '#fbbf24'
+                                  : '#34d399',
+                              border: `1px solid ${
+                                task.taskTiming === 'before_punch_out'
+                                  ? 'rgba(245, 158, 11, 0.4)'
+                                  : 'rgba(16, 185, 129, 0.35)'
+                              }`,
+                              fontWeight: 600,
+                              fontSize: '11px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '3px',
+                              padding: '2px 7px',
+                              borderRadius: '4px',
+                            }}
+                          >
+                            <span>
+                              {task.taskTiming === 'before_punch_out'
+                                ? '🌙 Before Punch-Out'
+                                : '☀️ After Punch-In'}
                             </span>
                           </span>
 
@@ -2153,6 +2210,27 @@ export default function WorkTasksBoard({ isStandalone = false }: WorkTasksBoardP
                         <option value="monthly">🗓️ Monthly</option>
                         <option value="hourly">⏰ Hourly</option>
                         <option value="random">🎲 Randomly</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Punch Timing (After Punch-In vs Before Punch-Out) */}
+                  <div className="meta-group">
+                    <span className="meta-title">Punch Timing</span>
+                    <div className="meta-value-chips">
+                      <select
+                        style={{ padding: '4px 8px', borderRadius: '4px', border: '1px solid #ccc', fontWeight: 600 }}
+                        value={activeModalCard.taskTiming || 'after_punch_in'}
+                        disabled={!isSuperAdmin}
+                        onChange={(e) =>
+                          setActiveModalCard({
+                            ...activeModalCard,
+                            taskTiming: e.target.value as any,
+                          })
+                        }
+                      >
+                        <option value="after_punch_in">☀️ After Punch-In</option>
+                        <option value="before_punch_out">🌙 Before Punch-Out</option>
                       </select>
                     </div>
                   </div>

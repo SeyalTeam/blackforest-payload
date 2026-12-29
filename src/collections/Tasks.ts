@@ -293,6 +293,21 @@ export const Tasks: CollectionConfig = {
       },
     },
     {
+      name: 'taskTiming',
+      type: 'select',
+      label: 'Punch Timing',
+      defaultValue: 'after_punch_in',
+      options: [
+        { label: '☀️ After Punch-In (Start Work)', value: 'after_punch_in' },
+        { label: '🌙 Before Punch-Out (End Work)', value: 'before_punch_out' },
+      ],
+      admin: {
+        position: 'sidebar',
+        description:
+          'Choose whether employees complete this task right after Punch-In or before Punch-Out.',
+      },
+    },
+    {
       name: 'randomIntervalValue',
       type: 'number',
       label: 'Random Interval Time Value',

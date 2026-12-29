@@ -213,13 +213,13 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   attendance: {
     key: 'attendance',
     icon: '⏰',
-    title: 'Shift Attendance, Manual Punch & Duty Hours',
+    title: 'Attendance',
     description:
-      'Evaluates manual punch-in punctuality (vs loginTime), lunch/break handling, mandatory manual end-of-day punch-out, and logoutTime completion.',
+      'Evaluates manual punch-in punctuality (vs loginTime), progressive hourly shift completion (20% punch-in base + 80% earned per shift hour), break handling, mandatory manual punch-out, and logoutTime completion.',
     formulaDisplay:
-      'Day Score = Punctuality (100/90/75/60) - Missed Manual Punch-Out (25) - Early Exit (15)\nAttendance Score = round( ∑ Day Scores / Present Days )\nMarks = (Attendance Score / 100) × Max Marks',
+      'Punctuality Base = 100 / 90 / 75 / 60 (Auto Punch-In: -15)\nActive Today = Punctuality Base × (0.20 + 0.80 × Completed Hours / Total Shift Hours)\nCompleted Day = Punctuality Base - Missed Manual Punch-Out (25) - Early Exit (15)\nMarks = (∑ Day Scores / Present Days / 100) × Max Marks',
     formulaExplanation:
-      'First punch-in must be manual against loginTime. Intermediate auto punch-outs followed by another punch-in on the same day are treated as break time (no deduction). Leaving without a manual final punch-out (-25 pts) or leaving early before logoutTime (-15 pts) reduces the day score.',
+      'Full 100 marks are not awarded right at punch-in: 20% unlocks on punch-in and the remaining 80% accumulates hourly as shift time progresses until scheduled logoutTime. Intermediate auto punch-outs followed by re-punch are break time (no deduction). Leaving without manual final punch-out (-25 pts) or leaving >15m before logoutTime (-15 pts) reduces completed day marks.',
     metricLabel: 'Punch-In Punctuality Tiers',
     tiers: [
       {
@@ -275,7 +275,7 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
   tasks: {
     key: 'tasks',
     icon: '📋',
-    title: 'Daily Floor Tasks & Station Checklist',
+    title: 'My Tasks',
     description:
       'Evaluates execution of daily opening, station readiness, food safety, and shift closing checklists.',
     formulaDisplay:
@@ -905,11 +905,11 @@ const CATEGORY_CONFIGS: Record<CategoryKey, CategoryConfig> = {
     icon: '⏰',
     title: 'Stock Order Production / Confirm Time',
     description:
-      'Evaluates whether Stock Chef prepared and confirmed stock orders before the configured daily cutoff time (default 10:00 AM IST).',
+      'Evaluates whether Stock Chef prepared and confirmed stock orders before each product’s configured daily cutoff time (falling back to the rule cutoff, default 10:00 AM IST).',
     formulaDisplay:
       'On-Time Rate = (Stock Items Confirmed/Sent ≤ Cutoff Time / Total Stock Items) × 100\nMarks = (On-Time Rate / 100) × Max Marks',
     formulaExplanation:
-      'Compares each stock order item confirmedDate / sendingDate against the target cutoff time (e.g. 10:00 AM IST) on its deliveryDate.',
+      'Compares each stock order item confirmedDate / sendingDate against the product’s stockCutoffTime (or the rule’s stockCutoffTime fallback, e.g. 10:00 AM IST) on its deliveryDate.',
     metricLabel: 'On-Time Stock Dispatch Rate (%)',
     tiers: [
       {

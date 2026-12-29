@@ -368,6 +368,8 @@ export const getMyDailyTasksHandler: PayloadHandler = async (req): Promise<Respo
         yesText: task.yesText || null,
         priority: task.priority || 'medium',
         frequency: taskFreq,
+        taskTiming:
+          task.taskTiming === 'before_punch_out' ? 'before_punch_out' : 'after_punch_in',
         randomIntervalValue: task.randomIntervalValue || 2,
         randomIntervalUnit: task.randomIntervalUnit || 'hours',
         chefType: task.chefType || 'both',

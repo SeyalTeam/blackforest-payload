@@ -37,6 +37,10 @@ export type Rule2AttendanceResult = {
   totalLateMinutes: number
   avgLateMinutes: number
   attendanceRatePercent: number
+  isActiveShiftToday?: boolean
+  activeShiftProgressPercent?: number
+  activeShiftHoursCompleted?: number
+  activeShiftTotalHours?: number
   ratingLabel: string
   workStartTime?: string | null
   logoutTime?: string | null
@@ -874,6 +878,10 @@ export async function calculateReportCardData(
   let totalLateMinutes = 0
   let totalAttendancePoints = 0
   let todayWorkStartTime: string | null = null
+  let isActiveShiftToday = false
+  let activeShiftProgressPercent = 0
+  let activeShiftHoursCompleted = 0
+  let activeShiftTotalHours = 0
   const attendanceStatusByDate = new Map<
     string,
     { hasManualPunchOut: boolean; workCompleted: boolean; isTodayActiveShift: boolean }
@@ -1004,10 +1012,35 @@ export async function calculateReportCardData(
         const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000)
         const todayIstStr = nowIst.toISOString().split('T')[0]
         const nowIstMinutes = nowIst.getUTCHours() * 60 + nowIst.getUTCMinutes()
+
+        const firstInIst = firstSession?.punchIn
+          ? new Date(new Date(firstSession.punchIn).getTime() + 5.5 * 60 * 60 * 1000)
+          : null
+        const firstInMinutes = firstInIst
+          ? firstInIst.getUTCHours() * 60 + firstInIst.getUTCMinutes()
+          : scheduledLoginMinutes ?? nowIstMinutes
+
+        const shiftStartMinutes = scheduledLoginMinutes !== null ? scheduledLoginMinutes : firstInMinutes
+        let targetOutMinutes =
+          scheduledLogoutMinutes !== null ? scheduledLogoutMinutes : shiftStartMinutes + 720
+        const isOvernightShift = targetOutMinutes <= shiftStartMinutes
+        if (isOvernightShift) {
+          targetOutMinutes += 1440
+        }
+
+        const adjustedNowMinutes =
+          isOvernightShift && nowIstMinutes < shiftStartMinutes
+            ? nowIstMinutes + 1440
+            : nowIstMinutes
+        const adjustedFirstInMinutes =
+          isOvernightShift && firstInMinutes < shiftStartMinutes
+            ? firstInMinutes + 1440
+            : firstInMinutes
+
         const isTodayActiveShift =
           docDateStr === todayIstStr &&
           !lastSession?.punchOut &&
-          (scheduledLogoutMinutes === null || nowIstMinutes < scheduledLogoutMinutes)
+          (scheduledLogoutMinutes === null || adjustedNowMinutes < targetOutMinutes)
 
         const hasManualFinalPunchOut =
           Boolean(lastSession?.punchOut) && lastSession?.punchOutType !== 'auto'
@@ -1020,35 +1053,49 @@ export async function calculateReportCardData(
           })
         }
 
-        if (!isTodayActiveShift) {
+        if (isTodayActiveShift) {
+          // Do not grant 100% immediately on punch-in: award 20% base for punctuality + 80% hourly across shift duty hours
+          const effectiveStartMinutes = Math.max(shiftStartMinutes, adjustedFirstInMinutes)
+          const totalShiftMinutes = Math.max(60, targetOutMinutes - effectiveStartMinutes)
+          const totalHours = Math.max(1, Number((totalShiftMinutes / 60).toFixed(1)))
+          const elapsedMinutes = Math.max(
+            0,
+            Math.min(totalShiftMinutes, adjustedNowMinutes - effectiveStartMinutes),
+          )
+          const completedHours = Math.floor(elapsedMinutes / 60)
+          const hourlyRatio = Math.min(1, completedHours / totalHours)
+
+          isActiveShiftToday = true
+          activeShiftHoursCompleted = completedHours
+          activeShiftTotalHours = totalHours
+          activeShiftProgressPercent = Number((hourlyRatio * 100).toFixed(1))
+
+          dayScore = Math.max(0, dayScore) * (0.2 + 0.8 * hourlyRatio)
+        } else {
           if (!hasManualFinalPunchOut) {
             missedManualPunchOutDays += 1
             dayScore -= 25
           }
-        }
 
-        // 4. Early Exit check against scheduled logoutTime (when punched out)
-        if (lastSession?.punchOut && scheduledLogoutMinutes !== null) {
-          const punchOutDate = new Date(lastSession.punchOut)
-          const istOut = new Date(punchOutDate.getTime() + 5.5 * 60 * 60 * 1000)
-          let outMinutes = istOut.getUTCHours() * 60 + istOut.getUTCMinutes()
+          // 4. Early Exit check against scheduled logoutTime (when punched out)
+          if (lastSession?.punchOut && scheduledLogoutMinutes !== null) {
+            const punchOutDate = new Date(lastSession.punchOut)
+            const istOut = new Date(punchOutDate.getTime() + 5.5 * 60 * 60 * 1000)
+            let outMinutes = istOut.getUTCHours() * 60 + istOut.getUTCMinutes()
 
-          let targetOutMinutes = scheduledLogoutMinutes
-          if (
-            scheduledLoginMinutes !== null &&
-            scheduledLogoutMinutes < scheduledLoginMinutes
-          ) {
-            // Overnight shift
-            targetOutMinutes += 1440
-            if (outMinutes < scheduledLoginMinutes) {
+            if (
+              scheduledLoginMinutes !== null &&
+              scheduledLogoutMinutes < scheduledLoginMinutes &&
+              outMinutes < scheduledLoginMinutes
+            ) {
               outMinutes += 1440
             }
-          }
 
-          const earlyByMinutes = targetOutMinutes - outMinutes
-          if (earlyByMinutes > 15) {
-            earlyExitDays += 1
-            dayScore -= 15
+            const earlyByMinutes = targetOutMinutes - outMinutes
+            if (earlyByMinutes > 15) {
+              earlyExitDays += 1
+              dayScore -= 15
+            }
           }
         }
       } else {
@@ -1091,6 +1138,8 @@ export async function calculateReportCardData(
 
   let ratingLabel2 = '🟢 Perfect / Manual Punch & On-Time'
   if (presentDays === 0) ratingLabel2 = '🔴 Absent / No Punch In'
+  else if (isActiveShiftToday)
+    ratingLabel2 = `⏳ Shift In Progress (${activeShiftHoursCompleted}h / ${activeShiftTotalHours}h)`
   else if (missedManualPunchOutDays > 0 && rule2Score < 85)
     ratingLabel2 = `🟠 Missed Manual Punch-Out (${missedManualPunchOutDays}d)`
   else if (rule2Score < 70) ratingLabel2 = '🔴 Frequent Late / Punch Gaps'
@@ -1098,7 +1147,7 @@ export async function calculateReportCardData(
   else if (rule2Score < 95) ratingLabel2 = '🔵 Highly Punctual'
 
   const rule2Result: Rule2AttendanceResult = {
-    ruleTitle: '⏰ Shift Attendance, Manual Punch & Duty Hours',
+    ruleTitle: '⏰ Attendance',
     score: Math.min(100, Math.max(0, rule2Score)),
     presentDays,
     totalDaysInMonth,
@@ -1113,6 +1162,10 @@ export async function calculateReportCardData(
     totalLateMinutes,
     avgLateMinutes,
     attendanceRatePercent: attendanceRatePercent || 95,
+    isActiveShiftToday,
+    activeShiftProgressPercent: isActiveShiftToday ? activeShiftProgressPercent : undefined,
+    activeShiftHoursCompleted: isActiveShiftToday ? activeShiftHoursCompleted : undefined,
+    activeShiftTotalHours: isActiveShiftToday ? activeShiftTotalHours : undefined,
     ratingLabel: ratingLabel2,
     workStartTime: todayWorkStartTime,
     logoutTime: scheduledLogoutTime,
@@ -1328,7 +1381,7 @@ export async function calculateReportCardData(
   else if (rule3Score < 100) ratingLabel3 = '🔵 High Checklist Discipline'
 
   const rule3Result: Rule3TasksResult = {
-    ruleTitle: '📋 Daily Floor Tasks & Station Checklist',
+    ruleTitle: '📋 My Tasks',
     score: Math.min(100, Math.max(0, rule3Score)),
     totalAssigned,
     totalCompleted,
@@ -1684,7 +1737,7 @@ export async function calculateReportCardData(
   else if (rule5Score < 100) ratingLabel5 = '🟢 High On-Time Discipline'
 
   const rule5Title = isChef
-    ? '⏱️ Kitchen KOT Preparation Time Progress'
+    ? '⏱️ Preparation Time'
     : isSupervisor
     ? '⏱️ Supervisor KOT Confirmation Time'
     : isWaiter
@@ -1754,7 +1807,24 @@ export async function calculateReportCardData(
       typeof config?.maxMarks === 'number' && config.maxMarks > 0
         ? config.maxMarks
         : 100
-    const title = config?.title || defaultTitle
+    let title = config?.title || defaultTitle
+    if (cat === 'attendance') {
+      title = '⏰ Attendance'
+    } else if (cat === 'tasks') {
+      title = '📋 My Tasks'
+    } else if (cat === 'kot_time' && isChef) {
+      title = '⏱️ Preparation Time'
+    } else if (cat === 'chef_kitchen_volume') {
+      title = '🍳 Production Value'
+    } else if (cat === 'chef_kitchen_qty') {
+      title = '🍽️ Production Volume'
+    } else if (cat === 'chef_stock_fulfillment') {
+      title = '📦 Stock Fulfillment'
+    } else if (cat === 'chef_stock_volume') {
+      title = '💰 Stock Value'
+    } else if (cat === 'chef_stock_qty') {
+      title = '📦 Stock Volume'
+    }
     const score =
       maxMarks === 100
         ? rawScore100
@@ -2101,11 +2171,84 @@ export async function calculateReportCardData(
   const strBranchId = resolvedBranchId ? String(resolvedBranchId) : null
   const strCompanyId = resolvedCompanyId ? String(resolvedCompanyId) : null
 
-  // A. Calculate Kitchen Order Items prepared by this Chef from billings
+  // A. Calculate Kitchen Order Items prepared by this Chef from billings (filtered by Kitchen & its categories)
   if (isChef || lowerRole === 'kitchen') {
     try {
       const BillingModel = (req.payload.db as any)?.collections?.['billings']
-      if (BillingModel && typeof BillingModel.aggregate === 'function') {
+      const extractRelIdList = (raw: unknown): string[] => {
+        if (!raw) return []
+        const list = Array.isArray(raw) ? raw : [raw]
+        return list
+          .map((item: any) =>
+            typeof item === 'string'
+              ? item
+              : String(item?.id || item?._id || item?.value || ''),
+          )
+          .filter(Boolean)
+      }
+
+      const kitchenCatIds = new Set<string>([
+        ...extractRelIdList((resolvedUserDoc as any)?.categories),
+        ...extractRelIdList((resolvedUserDoc as any)?.kitchenCategories),
+      ])
+
+      const userKitchenIds = extractRelIdList((resolvedUserDoc as any)?.kitchen)
+      if (kitchenCatIds.size === 0 && userKitchenIds.length > 0) {
+        try {
+          const kitchensRes = await req.payload.find({
+            collection: 'kitchens',
+            where: { id: { in: userKitchenIds } },
+            limit: 50,
+            depth: 0,
+            pagination: false,
+            overrideAccess: true,
+          })
+          for (const kDoc of kitchensRes.docs || []) {
+            for (const cId of extractRelIdList((kDoc as any)?.categories)) {
+              kitchenCatIds.add(cId)
+            }
+          }
+        } catch (_kCatErr) {}
+      }
+
+      let allowedProductIds: any[] | null = null
+      try {
+        const mongooseObj = (await import('mongoose')).default
+        const prodWhere: any =
+          kitchenCatIds.size > 0
+            ? { category: { in: Array.from(kitchenCatIds) } }
+            : { preparationTime: { greater_than: 0 } }
+        const kitchenProdsRes = await req.payload.find({
+          collection: 'products',
+          where: prodWhere,
+          limit: 2000,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        })
+        const prodObjIds: any[] = []
+        for (const p of kitchenProdsRes.docs || []) {
+          const pid = String(p.id)
+          if (mongooseObj.Types.ObjectId.isValid(pid)) {
+            prodObjIds.push(new mongooseObj.Types.ObjectId(pid))
+          }
+          prodObjIds.push(pid)
+        }
+        allowedProductIds = prodObjIds
+      } catch (_prodErr) {}
+
+      if (
+        BillingModel &&
+        typeof BillingModel.aggregate === 'function' &&
+        (allowedProductIds === null || allowedProductIds.length > 0)
+      ) {
+        const itemMatchStage: any = {
+          'items.status': { $ne: 'cancelled' },
+          ...(allowedProductIds !== null && allowedProductIds.length > 0
+            ? { 'items.product': { $in: allowedProductIds } }
+            : {}),
+        }
+
         const kitchenAgg: Array<{
           _id: {
             branch: string
@@ -2124,9 +2267,7 @@ export async function calculateReportCardData(
           },
           { $unwind: '$items' },
           {
-            $match: {
-              'items.status': { $ne: 'cancelled' },
-            },
+            $match: itemMatchStage,
           },
           {
             $project: {
@@ -2204,11 +2345,49 @@ export async function calculateReportCardData(
     }
   }
 
-  // B. Calculate Stock Order Items prepared/dispatched by this Chef
+  // B. Calculate Stock Order Items prepared/dispatched by this Chef (filtered by Chef's stockCategories when configured)
   if (isChef || lowerRole === 'kitchen' || lowerRole === 'store_keeper') {
     try {
       const StockOrderModel = (req.payload.db as any)?.collections?.['stock-orders']
-      if (StockOrderModel && typeof StockOrderModel.aggregate === 'function') {
+      const stockCatIds: string[] = Array.isArray((resolvedUserDoc as any)?.stockCategories)
+        ? (resolvedUserDoc as any).stockCategories
+            .map((item: any) =>
+              typeof item === 'string'
+                ? item
+                : String(item?.id || item?._id || item?.value || ''),
+            )
+            .filter(Boolean)
+        : []
+
+      let allowedStockProductIds: any[] | null = null
+      if (stockCatIds.length > 0) {
+        try {
+          const mongooseObj = (await import('mongoose')).default
+          const stockProdsRes = await req.payload.find({
+            collection: 'products',
+            where: { category: { in: stockCatIds } },
+            limit: 2000,
+            depth: 0,
+            pagination: false,
+            overrideAccess: true,
+          })
+          const prodObjIds: any[] = []
+          for (const p of stockProdsRes.docs || []) {
+            const pid = String(p.id)
+            if (mongooseObj.Types.ObjectId.isValid(pid)) {
+              prodObjIds.push(new mongooseObj.Types.ObjectId(pid))
+            }
+            prodObjIds.push(pid)
+          }
+          allowedStockProductIds = prodObjIds
+        } catch (_spErr) {}
+      }
+
+      if (
+        StockOrderModel &&
+        typeof StockOrderModel.aggregate === 'function' &&
+        (allowedStockProductIds === null || allowedStockProductIds.length > 0)
+      ) {
         const stockAgg: Array<{
           _id: {
             branch: string
@@ -2228,6 +2407,9 @@ export async function calculateReportCardData(
             },
           },
           { $unwind: '$items' },
+          ...(allowedStockProductIds !== null && allowedStockProductIds.length > 0
+            ? [{ $match: { 'items.product': { $in: allowedStockProductIds } } }]
+            : []),
           {
             $project: {
               branch: { $toString: '$branch' },
@@ -2400,7 +2582,7 @@ export async function calculateReportCardData(
   }
 
   const rule8Result: Rule8ChefKitchenVolumeResult = {
-    ruleTitle: kitchenConfigRule?.title || '🍳 Kitchen Order Production Value (₹)',
+    ruleTitle: '🍳 Production Value',
     score: rule8Score,
     totalItemsPrepared: empKitchenItemsCount,
     totalOutputValue: empKitchenPreparedValue,
@@ -2473,7 +2655,7 @@ export async function calculateReportCardData(
   }
 
   const rule16Result: Rule16ChefKitchenQtyResult = {
-    ruleTitle: kitchenQtyConfigRule?.title || '🍽️ Kitchen Order Production Volume (Qty)',
+    ruleTitle: '🍽️ Production Volume',
     score: rule16Score,
     totalItemsPrepared: empKitchenItemsCount,
     totalQtyPrepared: empKitchenTotalQty,
@@ -2532,7 +2714,7 @@ export async function calculateReportCardData(
   }
 
   const rule9Result: Rule9ChefStockFulfillmentResult = {
-    ruleTitle: stockFulfillConfigRule?.title || '📦 Stock Order Fulfillment & Accuracy',
+    ruleTitle: '📦 Stock Fulfillment',
     score: rule9Score,
     totalStockOrders: empStockOrdersCount,
     totalItems: empStockItemsCount,
@@ -2602,7 +2784,7 @@ export async function calculateReportCardData(
   }
 
   const rule10Result: Rule10ChefStockVolumeResult = {
-    ruleTitle: stockVolConfigRule?.title || '💰 Stock Order Production Value (₹)',
+    ruleTitle: '💰 Stock Value',
     score: rule10Score,
     totalOrdersDispatched: empStockOrdersCount,
     totalDispatchedValue: empStockSendingAmount,
@@ -2675,7 +2857,7 @@ export async function calculateReportCardData(
   }
 
   const rule17Result: Rule17ChefStockQtyResult = {
-    ruleTitle: stockQtyConfigRule?.title || '📦 Stock Order Production Volume (Units)',
+    ruleTitle: '📦 Stock Volume',
     score: rule17Score,
     totalOrdersDispatched: empStockOrdersCount,
     totalDispatchedQty: empStockSendingQty,
@@ -3040,15 +3222,14 @@ export async function calculateReportCardData(
   const stockTimeConfigRule = getConfiguredRule('chef_stock_time')
   const stockCutoffTime =
     typeof (stockTimeConfigRule as any)?.stockCutoffTime === 'string' &&
-    (stockTimeConfigRule as any).stockCutoffTime.trim().match(/^\d{1,2}:\d{2}$/)
+    (stockTimeConfigRule as any).stockCutoffTime.trim().match(/^([01]?\d|2[0-3]):[0-5]\d$/)
       ? (stockTimeConfigRule as any).stockCutoffTime.trim()
       : '10:00'
-  const [cutoffHStr, cutoffMStr] = stockCutoffTime.split(':')
-  const cutoffMinutes = parseInt(cutoffHStr, 10) * 60 + parseInt(cutoffMStr, 10)
 
   let stockTimeTotalItems = 0
   let stockTimeOnTimeCount = 0
   let stockTimeLateCount = 0
+  const usedStockCutoffs = new Set<string>()
 
   if (resolvedUserId && (isChef || lowerRole === 'kitchen' || lowerRole === 'store_keeper')) {
     try {
@@ -3066,7 +3247,39 @@ export async function calculateReportCardData(
         overrideAccess: true,
       })
 
-      for (const order of (stockTimeOrdersRes.docs || []) as any[]) {
+      const orderDocs = (stockTimeOrdersRes.docs || []) as any[]
+      const stockTimeProdIds = new Set<string>()
+      for (const order of orderDocs) {
+        const items = Array.isArray(order.items) ? order.items : []
+        for (const item of items) {
+          const pId =
+            typeof item.product === 'string'
+              ? item.product
+              : item.product?.id || (item.product as any)?._id
+          if (pId) stockTimeProdIds.add(String(pId))
+        }
+      }
+
+      const productCutoffMap = new Map<string, string>()
+      if (stockTimeProdIds.size > 0) {
+        const stockProdsRes = await req.payload.find({
+          collection: 'products',
+          where: { id: { in: Array.from(stockTimeProdIds) } },
+          limit: 1000,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+        })
+        for (const prod of (stockProdsRes.docs || []) as any[]) {
+          const rawProdCutoff =
+            typeof prod.stockCutoffTime === 'string' ? prod.stockCutoffTime.trim() : ''
+          if (rawProdCutoff.match(/^([01]?\d|2[0-3]):[0-5]\d$/)) {
+            productCutoffMap.set(String(prod.id), rawProdCutoff)
+          }
+        }
+      }
+
+      for (const order of orderDocs) {
         const items = Array.isArray(order.items) ? order.items : []
         const orderCreatedBy =
           typeof order.createdBy === 'string'
@@ -3094,6 +3307,15 @@ export async function calculateReportCardData(
           const targetDateRaw = order.deliveryDate || item.requiredDate || order.createdAt
           if (!targetDateRaw) continue
 
+          const pId =
+            typeof item.product === 'string'
+              ? item.product
+              : item.product?.id || (item.product as any)?._id
+          const itemCutoffStr =
+            (pId && productCutoffMap.get(String(pId))) || stockCutoffTime
+          const [itemHStr, itemMStr] = itemCutoffStr.split(':')
+          const itemCutoffMinutes = parseInt(itemHStr, 10) * 60 + parseInt(itemMStr, 10)
+
           const targetIst = new Date(new Date(targetDateRaw).getTime() + 5.5 * 60 * 60 * 1000)
           const targetIstDateStr = targetIst.toISOString().split('T')[0]
 
@@ -3102,8 +3324,8 @@ export async function calculateReportCardData(
               targetIst.getUTCFullYear(),
               targetIst.getUTCMonth(),
               targetIst.getUTCDate(),
-              Math.floor(cutoffMinutes / 60),
-              cutoffMinutes % 60,
+              Math.floor(itemCutoffMinutes / 60),
+              itemCutoffMinutes % 60,
               0,
               0,
             ) -
@@ -3111,6 +3333,7 @@ export async function calculateReportCardData(
 
           if (actionDateRaw) {
             stockTimeTotalItems += 1
+            usedStockCutoffs.add(itemCutoffStr)
             const actionMs = new Date(actionDateRaw).getTime()
             if (actionMs <= cutoffUtcMs) {
               stockTimeOnTimeCount += 1
@@ -3119,6 +3342,7 @@ export async function calculateReportCardData(
             }
           } else if (Date.now() > cutoffUtcMs && targetIstDateStr <= todayDateStrSafe()) {
             stockTimeTotalItems += 1
+            usedStockCutoffs.add(itemCutoffStr)
             stockTimeLateCount += 1
           }
         }
@@ -3133,6 +3357,13 @@ export async function calculateReportCardData(
     return ist.toISOString().split('T')[0]
   }
 
+  const displayStockCutoffTime =
+    usedStockCutoffs.size === 1
+      ? Array.from(usedStockCutoffs)[0]
+      : usedStockCutoffs.size > 1
+        ? 'Product Cutoff'
+        : stockCutoffTime
+
   const stockTimeOnTimeRate =
     stockTimeTotalItems > 0
       ? Number(((stockTimeOnTimeCount / stockTimeTotalItems) * 100).toFixed(2))
@@ -3141,20 +3372,32 @@ export async function calculateReportCardData(
 
   let ratingLabel13 = '⚪ No Timed Stock Orders'
   if (stockTimeTotalItems > 0) {
-    if (rule13Score >= 95) ratingLabel13 = `🌟 On-Time (≤ ${stockCutoffTime} IST)`
-    else if (rule13Score >= 85) ratingLabel13 = '🟢 Good Dispatch Speed'
+    if (rule13Score >= 95) {
+      ratingLabel13 =
+        displayStockCutoffTime === 'Product Cutoff'
+          ? '🌟 On-Time (Per-Product Cutoff)'
+          : `🌟 On-Time (≤ ${displayStockCutoffTime} IST)`
+    } else if (rule13Score >= 85) ratingLabel13 = '🟢 Good Dispatch Speed'
     else if (rule13Score >= 70) ratingLabel13 = '🟡 Occasional Cutoff Delay'
-    else ratingLabel13 = `🔴 Late After ${stockCutoffTime} IST`
+    else {
+      ratingLabel13 =
+        displayStockCutoffTime === 'Product Cutoff'
+          ? '🔴 Late Past Product Cutoff'
+          : `🔴 Late After ${displayStockCutoffTime} IST`
+    }
   }
 
   const rule13Result: Rule13ChefStockTimeResult = {
     ruleTitle:
-      stockTimeConfigRule?.title || `⏰ Stock Order Confirm Time (≤ ${stockCutoffTime})`,
+      stockTimeConfigRule?.title ||
+      (displayStockCutoffTime === 'Product Cutoff'
+        ? '⏰ Stock Order Confirm Time'
+        : `⏰ Stock Order Confirm Time (≤ ${displayStockCutoffTime})`),
     score: rule13Score,
     totalItems: stockTimeTotalItems,
     onTimeCount: stockTimeOnTimeCount,
     lateCount: stockTimeLateCount,
-    cutoffTime: stockCutoffTime,
+    cutoffTime: displayStockCutoffTime,
     onTimeRatePercent: stockTimeOnTimeRate,
     ratingLabel: ratingLabel13,
   }
@@ -4358,7 +4601,6 @@ export async function calculateReportCardData(
     'reviews',
     'chef_new_products',
     'chef_stock_time',
-    'chef_raw_material_usage',
     'chef_recipe_variance',
     'return_orders',
     'waiter_stock_order',
@@ -4404,15 +4646,14 @@ export async function calculateReportCardData(
       activeRuleScores.push(rule5Result.score, rule8Result.score)
       if (!isRuleExplicitlyDisabled('chef_kitchen_qty')) activeRuleScores.push(rule16Result.score)
       if (!isRuleExplicitlyDisabled('reviews')) activeRuleScores.push(rule11Result.score)
-      if (!isRuleExplicitlyDisabled('chef_new_products')) activeRuleScores.push(rule12Result.score)
     }
     if (isStockChef) {
       activeRuleScores.push(rule9Result.score, rule10Result.score)
       if (!isRuleExplicitlyDisabled('chef_stock_qty')) activeRuleScores.push(rule17Result.score)
       if (!isRuleExplicitlyDisabled('chef_stock_time')) activeRuleScores.push(rule13Result.score)
     }
-    if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('chef_raw_material_usage')) {
-      activeRuleScores.push(rule14Result.score)
+    if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('chef_new_products')) {
+      activeRuleScores.push(rule12Result.score)
     }
     if ((isKitchenChef || isStockChef) && !isRuleExplicitlyDisabled('chef_recipe_variance')) {
       activeRuleScores.push(rule18Result.score)
@@ -4492,7 +4733,7 @@ export async function calculateReportCardData(
       maxMarks: c2.maxMarks,
       score: c2.score,
       ratingLabel: rule2Result.ratingLabel,
-      summary: `${rule2Result.presentDays} shifts (${rule2Result.onTimeDays} on-time, ${rule2Result.lateDays} late${rule2Result.missedManualPunchOutDays > 0 ? `, ${rule2Result.missedManualPunchOutDays} missed manual punch-out` : ''}${rule2Result.earlyExitDays > 0 ? `, ${rule2Result.earlyExitDays} early exit` : ''})`,
+      summary: '',
       details: rule2Result,
     })
   }
@@ -4710,7 +4951,7 @@ export async function calculateReportCardData(
     })
   }
 
-  if (isKitchenChef && isRuleActive('chef_new_products', true)) {
+  if ((isKitchenChef || isStockChef) && isRuleActive('chef_new_products', true)) {
     const c12 = computeRuleScoreAndMax(
       'chef_new_products',
       rule12Result.score,
@@ -4751,36 +4992,11 @@ export async function calculateReportCardData(
       maxMarks: c13.maxMarks,
       score: c13.score,
       ratingLabel: rule13Result.ratingLabel,
-      summary: `${rule13Result.onTimeCount}/${rule13Result.totalItems} confirmed ≤ ${rule13Result.cutoffTime} IST (${rule13Result.onTimeRatePercent}%)`,
-      details: rule13Result,
-    })
-  }
-
-  if ((isKitchenChef || isStockChef) && isRuleActive('chef_raw_material_usage', true)) {
-    const c14 = computeRuleScoreAndMax(
-      'chef_raw_material_usage',
-      rule14Result.score,
-      rule14Result.ruleTitle,
-    )
-    rule14Result.maxMarks = c14.maxMarks
-    rule14Result.marks = c14.score
-    rule14Result.ruleTitle = c14.title
-    if (c14.id) rule14Result.ruleId = c14.id
-
-    rulesList.push({
-      id: c14.id || 'rule-chef-raw-material-usage',
-      title: c14.title,
-      category: 'chef_raw_material_usage',
-      maxMarks: c14.maxMarks,
-      score: c14.score,
-      ratingLabel: rule14Result.ratingLabel,
       summary:
-        rule14Result.issuedTotalQty > 0
-          ? `Requested ${rule14Result.requestedTotalQty} vs ${rule14Result.issuedTotalQty} issued (${rule14Result.accuracyPercent}% match)`
-          : rule14Result.requestedTotalQty > 0
-            ? `Requested ${rule14Result.requestedTotalQty} (Pending Store Issue)`
-            : '0 raw material requests recorded',
-      details: rule14Result,
+        rule13Result.cutoffTime === 'Product Cutoff'
+          ? `${rule13Result.onTimeCount}/${rule13Result.totalItems} confirmed on time (per-product cutoff, ${rule13Result.onTimeRatePercent}%)`
+          : `${rule13Result.onTimeCount}/${rule13Result.totalItems} confirmed ≤ ${rule13Result.cutoffTime} IST (${rule13Result.onTimeRatePercent}%)`,
+      details: rule13Result,
     })
   }
 
