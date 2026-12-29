@@ -556,6 +556,11 @@ export interface Product {
   hsnCode?: string | null;
   productId?: string | null;
   upc?: string | null;
+  /**
+   * Marked true when product QR/UPC has been verified or updated via QR Update.
+   */
+  qrVerified?: boolean | null;
+  qrVerifiedAt?: string | null;
   createdBy?: (string | null) | User;
   recipeStatus?: ('none' | 'draft' | 'pending' | 'approved' | 'send_back') | null;
   activeRecipe?: (string | null) | Recipe;
@@ -1316,6 +1321,10 @@ export interface Task {
    * How often this task recurs (Daily, Weekly, Monthly, Hourly, or Randomly).
    */
   frequency?: ('daily' | 'weekly' | 'monthly' | 'hourly' | 'random') | null;
+  /**
+   * Choose whether employees complete this task right after Punch-In or before Punch-Out.
+   */
+  taskTiming?: ('after_punch_in' | 'before_punch_out') | null;
   /**
    * E.g. 2 for 2 hours or 90 for 90 minutes interval.
    */
@@ -3369,7 +3378,6 @@ export interface ReportCardRule {
     | 'chef_stock_volume'
     | 'chef_stock_qty'
     | 'chef_stock_time'
-    | 'chef_raw_material_usage'
     | 'chef_recipe_variance'
     | 'return_orders'
     | 'hygiene'
@@ -3848,6 +3856,8 @@ export interface ProductsSelect<T extends boolean = true> {
   hsnCode?: T;
   productId?: T;
   upc?: T;
+  qrVerified?: T;
+  qrVerifiedAt?: T;
   createdBy?: T;
   recipeStatus?: T;
   activeRecipe?: T;
@@ -4191,6 +4201,7 @@ export interface TasksSelect<T extends boolean = true> {
       };
   completedBy?: T;
   frequency?: T;
+  taskTiming?: T;
   randomIntervalValue?: T;
   randomIntervalUnit?: T;
   isDaily?: T;

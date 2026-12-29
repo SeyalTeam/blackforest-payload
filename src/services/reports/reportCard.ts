@@ -4720,6 +4720,8 @@ export async function calculateReportCardData(
     'waiter_cleaning',
   ])
 
+  const hasConfiguredRules = configuredRulesDocs.length > 0
+
   const isRuleActive = (cat: string, defaultRoleEligible: boolean) => {
     if (!defaultRoleEligible) return false
     if (!hasConfiguredRules) return defaultRoleEligible
@@ -4809,7 +4811,6 @@ export async function calculateReportCardData(
   }
 
   const rulesList: RuleSummaryItem[] = []
-  const hasConfiguredRules = configuredRulesDocs.length > 0
 
   if (isRuleActive('call_speed', isWaiter)) {
     const c1 = computeRuleScoreAndMax('call_speed', rule1Result.score, rule1Result.ruleTitle)
